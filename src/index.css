@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   Self-hosted Myanmar Typography (WOFF2)
+   ========================================================================== */
 @font-face {
   font-family: "MM Khyay";
   src: url("/fonts/myanmarkhyay.woff2") format("woff2");
@@ -40,44 +43,92 @@
   font-display: swap;
 }
 
+/* ==========================================================================
+   Warm Kyoto Studio Color Tokens (Sumi-Ink Charcoal & Cedar Lacquer)
+   ========================================================================== */
 :root {
-  --bg-void: #070B14;
-  --bg-surface: #0E1525;
-  --bg-elevated: #151F35;
-  --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.28);
-  --accent-crimson: #E64860;
-  --accent-jade: #22C59B;
-  --accent-gold: #EAB354;
-  --ink-primary: #F2F5FA;
-  --ink-muted: #93A3BC;
+  /* Core surfaces */
+  --canvas: #12141A;          /* Warm sumi-ink app canvas */
+  --surface: #1B1E27;         /* Primary card / sheet surface */
+  --surface-raised: #242836;  /* Tactile neutral tile / elevated control */
+  --surface-sunken: #0D0F14;  /* Inputs, progress tracks, recessed wells */
+  --lip-neutral: #0A0C10;     /* 3D bottom lip for dark neutral controls */
+  --border-tile: #2E3342;     /* 2px structural edge on interactive tiles */
+  --border-soft: rgba(245, 242, 236, 0.08);
+
+  /* Warm washi inks */
+  --ink: #F5F2EC;             /* Primary warm washi text */
+  --ink-1: #F5F2EC;           /* Spec alias for primary text */
+  --ink-muted: #A1A6B4;       /* Secondary muted copy */
+  --ink-2: #ABA8A1;           /* Spec alias for secondary copy */
+  --ink-3: #6E6C67;           /* Locked / inactive states */
+
+  /* Semantic accents & tactile bottom lips */
+  --jade: #28C295;
+  --jade-lip: #157D5E;
+  --vermilion: #E5534B;
+  --vermilion-lip: #9E2D28;
+  --gold: #F0B44C;
+  --gold-lip: #A6721A;
+  --amber: #F0B44C;
+  --amber-lip: #A6721A;
+
+  /* Slide-up feedback drawers */
+  --sheet-ok: #132A23;
+  --sheet-err: #2D151B;
+
+  /* Backwards-compatible aliases (e.g. Admin panel) */
+  --bg-void: var(--canvas);
+  --bg-surface: var(--surface);
+  --bg-elevated: var(--surface-raised);
+  --border-subtle: rgba(245, 242, 236, 0.1);
+  --border-strong: rgba(245, 242, 236, 0.22);
+  --accent-crimson: var(--vermilion);
+  --accent-jade: var(--jade);
+  --accent-gold: var(--gold);
+  --ink-primary: var(--ink);
 }
 
-html, body {
-  background-color: #070B14;
-  color: #F2F5FA;
+/* ==========================================================================
+   Base Document Canvas & Typography Hygiene
+   ========================================================================== */
+html,
+body {
+  background-color: var(--canvas);
+  color: var(--ink);
+  color-scheme: dark;
   overflow-x: hidden;
   max-width: 100vw;
   font-family: "Plus Jakarta Sans", "MM Padauk", "Noto Sans JP", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background-color: rgba(40, 194, 149, 0.28);
+  color: #F5F2EC;
 }
 
 /* Strict Burmese Typography Hygiene: NEVER apply letter-spacing to Myanmar Unicode */
 .font-my-display {
   font-family: "MM Khyay", "MM Sanpya", "MM Padauk", sans-serif;
   letter-spacing: 0 !important;
+  text-transform: none;
   line-height: 1.52;
 }
 
 .font-my-heading {
   font-family: "MM Sanpya", "MM Padauk", sans-serif;
   letter-spacing: 0 !important;
-  line-height: 1.56;
+  text-transform: none;
+  line-height: 1.58;
 }
 
 .font-my-body {
   font-family: "MM Padauk", "Plus Jakarta Sans", sans-serif;
   letter-spacing: 0 !important;
+  text-transform: none;
   line-height: 1.82;
 }
 
@@ -90,31 +141,239 @@ html, body {
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
-/* Deep midnight studio atmospheric backdrop */
-.studio-backdrop {
-  background:
-    radial-gradient(ellipse 80% 50% at 80% -10%, rgba(230, 72, 96, 0.13), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 10% 15%, rgba(34, 197, 155, 0.08), transparent 55%),
-    radial-gradient(ellipse 90% 60% at 50% 100%, rgba(234, 179, 84, 0.06), transparent 65%),
-    #070B14;
+/* ==========================================================================
+   Tactile Physical Push Buttons & Interactive Choice Tiles (Zero Layout Reflow)
+   Placed in @layer components so Tailwind utilities (rounded-full, sizes, etc.)
+   can compose cleanly without specificity conflicts.
+   ========================================================================== */
+@layer components {
+  .btn-tactile,
+  .btn-jade,
+  .btn-vermilion,
+  .btn-gold,
+  .btn-neutral {
+    min-height: 48px;
+    border-radius: 16px;
+    font-weight: 700;
+    border: none;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      transform 65ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 65ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      filter 120ms ease,
+      background-color 120ms ease;
+  }
+
+  .btn-tactile:focus-visible,
+  .btn-jade:focus-visible,
+  .btn-vermilion:focus-visible,
+  .btn-gold:focus-visible,
+  .btn-neutral:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+
+  .btn-tactile:disabled,
+  .btn-jade:disabled,
+  .btn-vermilion:disabled,
+  .btn-gold:disabled,
+  .btn-neutral:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    filter: saturate(0.45);
+    transform: none;
+  }
+
+  @media (hover: hover) {
+    .btn-jade:hover:not(:disabled),
+    .btn-vermilion:hover:not(:disabled),
+    .btn-gold:hover:not(:disabled),
+    .btn-neutral:hover:not(:disabled) {
+      filter: brightness(1.06);
+    }
+  }
+
+  /* Primary Jade CTA & Correct Action */
+  .btn-jade {
+    background-color: var(--jade);
+    color: #081C15;
+    box-shadow:
+      0 4px 0 var(--jade-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+
+  .btn-jade:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 var(--jade-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+
+  /* Vermilion CTA, Pro, Mic Record, & Wrong Continue */
+  .btn-vermilion {
+    background-color: var(--vermilion);
+    color: #FFF8F7;
+    box-shadow:
+      0 4px 0 var(--vermilion-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .btn-vermilion:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 var(--vermilion-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  /* Gold / Amber Milestone, Streak, & Reward Action */
+  .btn-gold {
+    background-color: var(--gold);
+    color: #1F1504;
+    box-shadow:
+      0 4px 0 var(--gold-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+
+  .btn-gold:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 var(--gold-lip),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  /* Neutral Tactile Surface Control */
+  .btn-neutral {
+    background-color: var(--surface-raised);
+    color: var(--ink);
+    box-shadow:
+      0 4px 0 var(--lip-neutral),
+      inset 0 1px 0 rgba(245, 242, 236, 0.08);
+  }
+
+  .btn-neutral:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 var(--lip-neutral),
+      inset 0 1px 0 rgba(245, 242, 236, 0.04);
+  }
+
+  /* Tactile Answer & Plan Choice Tile (2px crisp rim + physical press) */
+  .choice-tile {
+    min-height: 56px;
+    border-radius: 16px;
+    background-color: var(--surface);
+    color: var(--ink);
+    border: 2px solid var(--border-tile);
+    box-shadow: 0 3px 0 var(--lip-neutral);
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      transform 65ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 65ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+
+  .choice-tile:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    .choice-tile:hover:not(:disabled):not([data-state="selected"]):not([data-state="correct"]):not([data-state="wrong"]):not(.is-selected):not(.is-correct):not(.is-wrong) {
+      background-color: var(--surface-raised);
+      border-color: #3E455B;
+    }
+  }
+
+  .choice-tile:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: 0 0 0 var(--lip-neutral);
+  }
+
+  .choice-tile[data-state="selected"],
+  .choice-tile.is-selected {
+    border-color: var(--gold);
+    background-color: rgba(240, 180, 76, 0.12);
+    box-shadow: 0 3px 0 #7C5413;
+  }
+
+  .choice-tile[data-state="selected"]:active:not(:disabled),
+  .choice-tile.is-selected:active:not(:disabled) {
+    box-shadow: 0 0 0 #7C5413;
+  }
+
+  .choice-tile[data-state="correct"],
+  .choice-tile.is-correct {
+    border-color: var(--jade);
+    background-color: rgba(40, 194, 149, 0.14);
+    box-shadow: 0 3px 0 var(--jade-lip);
+  }
+
+  .choice-tile[data-state="wrong"],
+  .choice-tile.is-wrong {
+    border-color: var(--vermilion);
+    background-color: rgba(229, 83, 75, 0.14);
+    box-shadow: 0 3px 0 var(--vermilion-lip);
+  }
+
+  .choice-tile:disabled {
+    cursor: default;
+  }
+
+  /* Warm Kyoto Studio Surfaces & Navigation */
+  .studio-backdrop {
+    background:
+      radial-gradient(ellipse 85% 45% at 50% -10%, rgba(92, 51, 70, 0.16), transparent 62%),
+      radial-gradient(ellipse 60% 40% at 90% 100%, rgba(40, 194, 149, 0.05), transparent 58%),
+      var(--canvas);
+  }
+
+  .glass-bar {
+    background: rgba(18, 20, 26, 0.9);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .desk-card {
+    background-color: var(--surface);
+    border: 1px solid var(--border-soft);
+  }
+
+  .world-panel {
+    background-color: rgba(27, 30, 39, 0.92);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-soft);
+  }
+
+  .progress-sheen {
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.24);
+  }
 }
 
-.glass-bar {
-  background: rgba(7, 11, 20, 0.86);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+/* ==========================================================================
+   Motion & Feedback Drawers
+   ========================================================================== */
+@keyframes feedbackDrawerEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.desk-card {
-  background: linear-gradient(180deg, rgba(21, 31, 53, 0.76) 0%, rgba(12, 18, 33, 0.92) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-}
-
-.world-panel {
-  background: linear-gradient(180deg, rgba(10, 16, 30, 0.84) 0%, rgba(7, 11, 22, 0.92) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(148, 163, 184, 0.18);
+.feedback-drawer-enter {
+  animation: feedbackDrawerEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
 }
 
 @keyframes kpToastIn {
@@ -132,19 +391,183 @@ html, body {
   animation: kpToastIn 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes nodePulseRing {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.52;
+  }
+  50% {
+    transform: scale(1.13);
+    opacity: 0.16;
+  }
+}
+
+.node-pulse-ring {
+  animation: nodePulseRing 2.6s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Walkable 3D Town: Floating Touch Joystick & Circular Iris Transition
+   ========================================================================== */
+.joy-ring {
+  position: fixed;
+  width: 112px;
+  height: 112px;
+  margin-left: -56px;
+  margin-top: -56px;
+  border-radius: 9999px;
+  border: 2px solid rgba(240, 180, 76, 0.55);
+  background: radial-gradient(
+    circle,
+    rgba(27, 30, 39, 0.42) 0%,
+    rgba(18, 20, 26, 0.68) 100%
+  );
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.45),
+    inset 0 0 14px rgba(240, 180, 76, 0.14);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+  z-index: 25;
+  opacity: 0;
+  transform: scale(0.84);
+  transition: opacity 120ms ease, transform 120ms ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.joy-ring.on {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.joy-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #FFE09E 0%, #F0B44C 68%, #B87B1F 100%);
+  border: 2px solid rgba(255, 248, 232, 0.85);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  will-change: transform;
+}
+
+/* Smooth circular iris wipe for stepping into / out of 3D town buildings */
+.iris-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background-color: var(--canvas);
+  clip-path: circle(0% at 50% 50%);
+  opacity: 0;
+  transition:
+    clip-path 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.iris-overlay.is-active,
+.iris-overlay.closing {
+  clip-path: circle(150% at 50% 50%);
+  opacity: 1;
+}
+
+.iris-overlay.opening {
+  clip-path: circle(0% at 50% 50%);
+  opacity: 0;
+}
+
+/* ==========================================================================
+   Screen-Space Pink Sakura Falling Leaves & Volumetric Sun Glare Overlay
+   ========================================================================== */
+@keyframes sakuraScreenFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg) rotateY(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(var(--sway, 48px), 52vh, 0) rotate(175deg) rotateY(180deg);
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.82;
+  }
+  100% {
+    transform: translate3d(calc(var(--sway, 48px) * 1.65), 112vh, 0) rotate(350deg) rotateY(360deg);
+    opacity: 0;
+  }
+}
+
+.sakura-petal-overlay {
+  position: absolute;
+  top: -28px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation-name: sakuraScreenFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes sunGlareBreathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.06) rotate(2deg);
+  }
+}
+
+.sun-glare-breathe {
+  animation: sunGlareBreathe 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feedback-drawer-enter,
+  .kp-toast-in,
+  .node-pulse-ring,
+  .sakura-petal-overlay,
+  .sun-glare-breathe {
+    animation: none !important;
+  }
+  .iris-overlay {
+    transition: opacity 120ms ease;
+    clip-path: none;
+  }
+}
+
+/* Safe-area bottom padding for mobile docks & pinned quiz bars */
 .safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
-/* Print styling for JIS Rirekisho PDF export */
+/* Hide clunky desktop/mobile scrollbars on horizontal filter pill strips */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ==========================================================================
+   Print Styling for JIS Rirekisho PDF Export
+   ========================================================================== */
 @media print {
   body {
     background: #ffffff !important;
     color: #111111 !important;
   }
+
   .no-print {
     display: none !important;
   }
+
   .print-only-sheet {
     display: block !important;
     box-shadow: none !important;

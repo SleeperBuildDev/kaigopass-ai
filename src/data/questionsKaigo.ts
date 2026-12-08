@@ -16,6 +16,7 @@ export interface SSWQuestion {
   explanation_my: string;
   key_terms: KeyTerm[];
   isFree?: boolean;
+  batch?: number;
 }
 
 export const KAIGO_QUESTIONS: SSWQuestion[] = [

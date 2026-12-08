@@ -1,32 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Compass,
-  Swords,
-  Mic,
   BookOpen,
+  Mic,
+  FileText,
   Crown,
   Download,
   User,
   Volume2,
   VolumeX,
   CheckCircle2,
-  XCircle,
-  ShieldCheck,
-  Smartphone,
   Award,
   LogOut,
   Flame,
   Sparkles,
   ArrowLeft,
-  ChevronDown,
-  FileText,
-  Lock,
-  Move3d,
-  ScrollText,
-  RotateCcw,
+  ArrowRight,
+  X,
+  DoorOpen,
+  GraduationCap,
+  Settings,
+  Sun,
+  Sunrise,
+  Sunset,
+  Moon,
+  MessageCircle,
+  Navigation,
 } from 'lucide-react';
-import { KAIGO_QUESTIONS, type SSWQuestion } from './data/questionsKaigo';
-import { SECTOR_QUESTIONS } from './data/questionsSectors';
+import type { SSWQuestion } from './data/questionsKaigo';
+import {
+  CORE_QUESTIONS,
+  EXPECTED_TOTAL_QUESTIONS,
+  loadFullQuestionBank,
+} from './data/questionBank';
+import { LESSON_MODULES } from './data/lessonModules';
 import { KEIGO_SCENARIOS } from './data/keigoScenarios';
 import { VOCAB_DECK } from './data/vocabDeck';
 import {
@@ -53,85 +59,137 @@ import {
   awardXp,
   claimQuest,
   getRankInfo,
-  getJourneyMilestones,
   type GameState,
   type QuestEvent,
 } from './lib/gameState';
 import {
   KaigoWorld3D,
+  type BuildingId,
   type WorldStation,
   type WorldEffectSignal,
+  type WalkTargetCommand,
+  type PlayerMapSnapshot,
+  type DayPeriodMode,
+  type ResolvedDayPeriod,
 } from './components/KaigoWorld3D';
+import type { NpcProfile } from './components/kaigoNpcs';
 import { InstallSheet } from './components/InstallSheet';
 import { AuthModal } from './components/AuthModal';
-import { ExamSimulator } from './components/ExamSimulator';
+import { ExamSimulator, EXAM_SECTORS } from './components/ExamSimulator';
 import { KeigoDojo } from './components/KeigoDojo';
 import { VocabAndResume } from './components/VocabAndResume';
 import { KpayUpgrade } from './components/KpayUpgrade';
 
-interface ShrineNavMeta {
-  id: Exclude<WorldStation, 'home'>;
+interface BuildingMeta {
+  id: BuildingId;
   accent: string;
+  mapX: number;
+  mapZ: number;
   jp: string;
-  my: string;
-  en: string;
+  dockMy: string;
+  dockEn: string;
+  titleMy: string;
+  titleEn: string;
   descMy: string;
   descEn: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
-const SHRINE_DIRECTORY: readonly ShrineNavMeta[] = [
+const TOWN_BUILDINGS: readonly BuildingMeta[] = [
   {
     id: 'exam',
-    accent: '#E64860',
-    jp: '試験塔',
-    my: 'CBT စာမေးပွဲ',
-    en: 'CBT Pagoda',
-    descMy: 'Prometric မေးခွန်း ၁၂၀+',
-    descEn: '120+ Boss Trials',
-    icon: Swords,
+    accent: '#E5534B',
+    mapX: 0,
+    mapZ: -9.8,
+    jp: '試験場',
+    dockMy: 'စာမေးပွဲ',
+    dockEn: 'Exam',
+    titleMy: 'စာမေးပွဲခန်းမ',
+    titleEn: 'Prometric Exam Hall',
+    descMy: 'Prometric CBT မေးခွန်း ၁,၂၅၀+ (အသုတ် ၁၀ သုတ်) နှင့် သင်ခန်းစာ ၂၅ ခန်း',
+    descEn: '1,250+ Prometric CBT questions across 10 batches & 25 study lessons',
+    icon: GraduationCap,
   },
   {
     id: 'keigo',
-    accent: '#22C59B',
+    accent: '#F59E0B',
+    mapX: -10.6,
+    mapZ: -3.2,
     jp: '敬語道場',
-    my: 'Keigo ဒိုဂျို',
-    en: 'Keigo Dojo',
-    descMy: 'AI ဂျပန်စကားပြော ၁၂ ခု',
-    descEn: '12 AI Voice Drills',
+    dockMy: 'စကားပြော',
+    dockEn: 'Keigo',
+    titleMy: 'စကားပြောဒိုဂျို',
+    titleEn: 'Keigo Interview Dojo',
+    descMy: 'AI ဂျပန်လုပ်ငန်းခွင် Keigo အင်တာဗျူး ၃၀ မျိုး',
+    descEn: '30 AI-graded Japanese workplace Keigo dialogues',
     icon: Mic,
   },
   {
     id: 'vocab',
-    accent: '#EAB354',
-    jp: '漢字碑',
-    my: 'Kanji ဝေါဟာရ',
-    en: 'Kanji Relics',
-    descMy: 'ဝေါဟာရကတ် ၁၂၀',
-    descEn: '120 Audio Cards',
+    accent: '#28C295',
+    mapX: 10.6,
+    mapZ: -3.2,
+    jp: '漢字図書館',
+    dockMy: 'ဝေါဟာရ',
+    dockEn: 'Vocab',
+    titleMy: 'ဝေါဟာရစာကြည့်တိုက်',
+    titleEn: 'Kanji Vocab Library',
+    descMy: 'အသံထွက်ပါ Offline SSW ဝေါဟာရ Flashcards ၃၀၀',
+    descEn: '300 offline SSW Kanji flashcards with Japanese audio',
     icon: BookOpen,
   },
   {
     id: 'resume',
-    accent: '#818CF8',
-    jp: '履歴書殿',
-    my: 'JIS ကိုယ်ရေး',
-    en: 'JIS Forge',
-    descMy: 'ဂျပန် CV PDF ထုတ်ရန်',
-    descEn: 'JIS Rirekisho PDF',
+    accent: '#38BDF8',
+    mapX: -10.4,
+    mapZ: 6.6,
+    jp: '履歴書工房',
+    dockMy: '履歴書',
+    dockEn: 'Resume',
+    titleMy: 'အလုပ်လျှောက်လွှာရုံး',
+    titleEn: 'JIS Career Office',
+    descMy: 'ဂျပန် JIS စံချိန်မီ ကိုယ်ရေးရာဇဝင် PDF ဖန်တီးရန်',
+    descEn: 'Build and print your Japanese JIS Rirekisho PDF',
     icon: FileText,
   },
   {
     id: 'pro',
-    accent: '#F59E0B',
-    jp: '東京門',
-    my: 'Tokyo Pro ဂိတ်',
-    en: 'Tokyo Pro Gate',
-    descMy: 'KBZPay ဖြင့် Pro ဖွင့်ရန်',
-    descEn: 'Unlock Full Pro',
+    accent: '#F0B44C',
+    mapX: 10.4,
+    mapZ: 6.6,
+    jp: 'ゲート',
+    dockMy: 'Pro',
+    dockEn: 'Pro',
+    titleMy: 'KBZPay ဝင်ပေါက်',
+    titleEn: 'Tokyo Pro Ticket Gate',
+    descMy: 'KBZPay ဖြင့် မေးခွန်း ၁,၂၅၀+ နှင့် Keigo ၃၀ မျိုးလုံးဖွင့်ရန်',
+    descEn: 'Unlock 1,250+ CBT questions, 25 lessons & 30 Keigo drills',
     icon: Crown,
   },
 ];
+
+const DAY_PERIOD_CYCLE: readonly DayPeriodMode[] = [
+  'auto',
+  'morning',
+  'afternoon',
+  'evening',
+  'night',
+];
+
+const DAY_PERIOD_META: Record<
+  ResolvedDayPeriod,
+  {
+    my: string;
+    en: string;
+    color: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }
+> = {
+  morning: { my: 'မနက်', en: 'AM', color: '#F59E0B', icon: Sunrise },
+  afternoon: { my: 'နေ့လယ်', en: 'Day', color: '#FACC15', icon: Sun },
+  evening: { my: 'ညနေ', en: 'Dusk', color: '#F0B44C', icon: Sunset },
+  night: { my: 'ည', en: 'Night', color: '#93C5FD', icon: Moon },
+};
 
 interface ToastNotice {
   id: number;
@@ -143,21 +201,76 @@ interface ToastNotice {
   titleEn?: string;
 }
 
+function loadUnitScores(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem('kp_unit_scores_v1');
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadClaimedNpcTips(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem('kp_claimed_npc_tips_v1');
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function App() {
-  const [lang, setLang] = useState<'my' | 'en'>(() => (localStorage.getItem('kp_lang') as 'my' | 'en') || 'my');
+  const [lang, setLang] = useState<'my' | 'en'>(
+    () => (localStorage.getItem('kp_lang') as 'my' | 'en') || 'my',
+  );
   const [station, setStation] = useState<WorldStation>('home');
-  const [examInitSector, setExamInitSector] = useState<string>('diagnostic');
-  const [orbitMode, setOrbitMode] = useState<boolean>(true);
+  const [examQuizActive, setExamQuizActive] = useState(false);
 
   const [gameState, setGameState] = useState<GameState>(() => loadGameState());
+  const [unitScores, setUnitScores] = useState<Record<string, number>>(() => loadUnitScores());
   const [sfxMuted, setSfxMutedState] = useState<boolean>(() => isSfxMuted());
   const [effectSignal, setEffectSignal] = useState<WorldEffectSignal | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
-  const [customQs, setCustomQs] = useState<SSWQuestion[]>([]);
+  // 4-Cycle Time-of-Day Engine
+  const [dayPeriod, setDayPeriod] = useState<DayPeriodMode>('auto');
+  const [resolvedPeriod, setResolvedPeriod] = useState<ResolvedDayPeriod>('evening');
 
+  // 3D Walkable Town + Talkable NPCs state
+  const [walkCommand, setWalkCommand] = useState<WalkTargetCommand | null>(null);
+  const [nearbyBuilding, setNearbyBuilding] = useState<BuildingId | null>(null);
+  const [nearbyNpc, setNearbyNpc] = useState<NpcProfile | null>(null);
+  const [activeNpc, setActiveNpc] = useState<NpcProfile | null>(null);
+  const [npcLineIdx, setNpcLineIdx] = useState(0);
+  const [npcJustRewarded, setNpcJustRewarded] = useState(false);
+  const [claimedNpcTips, setClaimedNpcTips] = useState<Record<string, boolean>>(() =>
+    loadClaimedNpcTips(),
+  );
+  const [playerSnap, setPlayerSnap] = useState<PlayerMapSnapshot>({
+    x: 0,
+    z: 3.2,
+    heading: 0,
+    nearbyBuilding: null,
+  });
+  const [hasMoved, setHasMoved] = useState(false);
+  const [irisClosing, setIrisClosing] = useState(false);
+  const irisTimerRef = useRef<number | null>(null);
+  const irisOpenTimerRef = useRef<number | null>(null);
+  const earnedInsideRef = useRef<'correct' | 'levelup' | null>(null);
+
+  // Modals & Drawers
+  const [installOpen, setInstallOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<{ prompt: () => Promise<void> } | null>(
+    null,
+  );
+
+  // Live backend & full 1,250+ curriculum bank
+  const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
+  const [baseQuestions, setBaseQuestions] = useState<SSWQuestion[]>(CORE_QUESTIONS);
+  const [customQs, setCustomQs] = useState<SSWQuestion[]>([]);
   const [student, setStudent] = useState<StudentProfile | null>(() => {
     try {
       const raw = localStorage.getItem('kp_student');
@@ -166,31 +279,56 @@ export default function App() {
       return null;
     }
   });
-  const [studentToken, setStudentToken] = useState<string>(() => localStorage.getItem('kp_student_token') || '');
+  const [studentToken, setStudentToken] = useState<string>(
+    () => localStorage.getItem('kp_student_token') || '',
+  );
   const [attempts, setAttempts] = useState<ExamAttemptRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
-
-  const [installOpen, setInstallOpen] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
-
-  // Warm-Up Boss Encounter state
-  const [sampleChoice, setSampleChoice] = useState<number | null>(null);
-  const [sampleRewarded, setSampleRewarded] = useState<boolean>(false);
 
   const isMy = lang === 'my';
 
   const allQuestions = useMemo<SSWQuestion[]>(() => {
-    return [...KAIGO_QUESTIONS, ...SECTOR_QUESTIONS, ...customQs];
-  }, [customQs]);
+    if (customQs.length === 0) return baseQuestions;
+    const seen = new Set(baseQuestions.map((q) => q.id));
+    const merged = [...baseQuestions];
+    for (const q of customQs) {
+      if (q && q.id && !seen.has(q.id)) {
+        seen.add(q.id);
+        merged.push({ ...q, batch: q.batch ?? 1 });
+      }
+    }
+    return merged;
+  }, [baseQuestions, customQs]);
 
-  const heroSampleQ = KAIGO_QUESTIONS[0];
+  const totalQuestionDisplay = Math.max(allQuestions.length, EXPECTED_TOTAL_QUESTIONS);
+
   const rankInfo = useMemo(() => getRankInfo(gameState.xp), [gameState.xp]);
-  const milestones = useMemo(() => getJourneyMilestones(gameState), [gameState]);
+
   const claimableQuestCount = useMemo(
     () => gameState.dailyQuests.filter((q) => !q.claimed && q.progress >= q.target).length,
     [gameState.dailyQuests],
   );
+
+  const litLanterns = useMemo(() => {
+    const passedUnits = EXAM_SECTORS.filter((s) => (unitScores[s.id] ?? 0) >= 60).length;
+    return Math.max(1, Math.min(6, Math.max(passedUnits, Math.min(6, rankInfo.level))));
+  }, [unitScores, rankInfo.level]);
+
+  const recommendedBuilding = useMemo<BuildingId>(() => {
+    if ((unitScores.diagnostic ?? 0) < 60 && gameState.stats.questionsAnswered < 5) {
+      return 'exam';
+    }
+    if (gameState.stats.keigoCompleted < 1) {
+      return 'keigo';
+    }
+    if (gameState.stats.vocabMastered < 5) {
+      return 'vocab';
+    }
+    if (!student?.is_pro) {
+      return 'pro';
+    }
+    return 'exam';
+  }, [unitScores, gameState.stats, student]);
 
   useEffect(() => {
     localStorage.setItem('kp_lang', lang);
@@ -198,7 +336,6 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
-    // Register offline PWA Service Worker
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
@@ -211,12 +348,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let activeMount = true;
+    loadFullQuestionBank().then((full) => {
+      if (activeMount && full.length > 0) {
+        setBaseQuestions(full);
+      }
+    });
     fetchBootstrap().then((data) => {
+      if (!activeMount) return;
       if (data?.settings) setSettings(data.settings);
       if (Array.isArray(data?.custom_questions)) {
         setCustomQs(data.custom_questions as SSWQuestion[]);
       }
     });
+    return () => {
+      activeMount = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -228,9 +375,9 @@ export default function App() {
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
+      if (irisOpenTimerRef.current !== null) window.clearTimeout(irisOpenTimerRef.current);
     };
   }, []);
 
@@ -247,6 +394,85 @@ export default function App() {
 
   const triggerWorldEffect = useCallback((type: WorldEffectSignal['type']) => {
     setEffectSignal((prev) => ({ type, seq: (prev?.seq || 0) + 1 }));
+  }, []);
+
+  const runIrisTransition = useCallback((nextStation: WorldStation, afterSwitch?: () => void) => {
+    if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
+    if (irisOpenTimerRef.current !== null) window.clearTimeout(irisOpenTimerRef.current);
+
+    setIrisClosing(true);
+    irisTimerRef.current = window.setTimeout(() => {
+      setStation(nextStation);
+      setProfileOpen(false);
+      setActiveNpc(null);
+      irisOpenTimerRef.current = window.setTimeout(() => {
+        setIrisClosing(false);
+        afterSwitch?.();
+      }, 110);
+    }, 130);
+  }, []);
+
+  const handleEnterBuilding = useCallback(
+    (building: BuildingId) => {
+      playPortal();
+      earnedInsideRef.current = null;
+      runIrisTransition(building);
+    },
+    [runIrisTransition],
+  );
+
+  const handleExitToTown = useCallback(() => {
+    playClick();
+    setExamQuizActive(false);
+    const pendingCelebration = earnedInsideRef.current;
+    earnedInsideRef.current = null;
+    runIrisTransition('home', () => {
+      if (pendingCelebration) {
+        triggerWorldEffect(pendingCelebration);
+      }
+    });
+  }, [runIrisTransition, triggerWorldEffect]);
+
+  const handleWalkToBuilding = useCallback(
+    (building: BuildingId) => {
+      playClick();
+      setHasMoved(true);
+      setActiveNpc(null);
+      if (station !== 'home') {
+        handleEnterBuilding(building);
+        return;
+      }
+      setWalkCommand({ building, autoEnter: true, seq: Date.now() });
+    },
+    [station, handleEnterBuilding],
+  );
+
+  const handlePlayerMove = useCallback((snap: PlayerMapSnapshot) => {
+    setPlayerSnap(snap);
+    if (Math.hypot(snap.x, snap.z - 3.2) > 0.65) {
+      setHasMoved(true);
+    }
+  }, []);
+
+  const handleTalkNpc = useCallback((npc: NpcProfile) => {
+    playClick();
+    setHasMoved(true);
+    setActiveNpc(npc);
+    setNpcLineIdx(0);
+    setNpcJustRewarded(false);
+  }, []);
+
+  const handleUnitCompleted = useCallback((sectorId: string, scorePct: number) => {
+    setUnitScores((prev) => {
+      const nextBest = Math.max(prev[sectorId] ?? 0, scorePct);
+      const updated = { ...prev, [sectorId]: nextBest };
+      try {
+        localStorage.setItem('kp_unit_scores_v1', JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
+      return updated;
+    });
   }, []);
 
   const handleGameEvent = useCallback(
@@ -269,6 +495,7 @@ export default function App() {
         const res = awardXp(prev, xp, questEvent);
         if (res.leveledUp) {
           playLevelUp();
+          earnedInsideRef.current = 'levelup';
           triggerWorldEffect('levelup');
           showToastNotice(
             {
@@ -279,19 +506,23 @@ export default function App() {
               titleMy: res.rank.titleMy,
               titleEn: res.rank.titleEn,
             },
-            3600,
+            3200,
           );
         } else if (type === 'levelup') {
           playLevelUp();
+          earnedInsideRef.current = 'levelup';
           triggerWorldEffect('levelup');
           if (res.xpAwarded > 0) {
-            showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2400);
+            showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2200);
           }
         } else {
           playCorrect(Math.max(1, res.state.combo));
+          if (earnedInsideRef.current !== 'levelup') {
+            earnedInsideRef.current = 'correct';
+          }
           triggerWorldEffect('correct');
           if (res.xpAwarded > 0) {
-            showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2000);
+            showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 1800);
           }
         }
         return res.state;
@@ -299,6 +530,38 @@ export default function App() {
     },
     [showToastNotice, triggerWorldEffect],
   );
+
+  // Auto-award NPC tip XP once the player reaches the final dialogue line
+  useEffect(() => {
+    if (!activeNpc || station !== 'home') return;
+    if (npcLineIdx < activeNpc.lines.length - 1) return;
+    if (claimedNpcTips[activeNpc.id]) return;
+
+    const updated = { ...claimedNpcTips, [activeNpc.id]: true };
+    setClaimedNpcTips(updated);
+    setNpcJustRewarded(true);
+    try {
+      localStorage.setItem('kp_claimed_npc_tips_v1', JSON.stringify(updated));
+    } catch {
+      // ignore storage errors
+    }
+
+    if (activeNpc.tipXpReward > 0) {
+      handleGameEvent('correct', activeNpc.tipXpReward);
+    }
+  }, [activeNpc, npcLineIdx, station, claimedNpcTips, handleGameEvent]);
+
+  // Allow Escape to close NPC Dialogue cleanly
+  useEffect(() => {
+    if (!activeNpc) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveNpc(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeNpc]);
 
   const handleClaimQuest = useCallback(
     (questId: string) => {
@@ -317,10 +580,10 @@ export default function App() {
               titleMy: res.rank.titleMy,
               titleEn: res.rank.titleEn,
             },
-            3600,
+            3200,
           );
         } else {
-          showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2400);
+          showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2200);
         }
         return res.state;
       });
@@ -328,25 +591,19 @@ export default function App() {
     [showToastNotice, triggerWorldEffect],
   );
 
-  const navigateToStation = useCallback((next: WorldStation) => {
-    setStation((prev) => {
-      if (prev !== next) {
-        playPortal();
-      } else {
-        playClick();
-      }
-      return next;
+  function cycleDayPeriod() {
+    playClick();
+    setDayPeriod((prev) => {
+      const idx = DAY_PERIOD_CYCLE.indexOf(prev);
+      return DAY_PERIOD_CYCLE[(idx + 1) % DAY_PERIOD_CYCLE.length];
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }
 
   function toggleMute() {
     const nextMuted = !sfxMuted;
     setSfxMuted(nextMuted);
     setSfxMutedState(nextMuted);
-    if (!nextMuted) {
-      playClick();
-    }
+    if (!nextMuted) playClick();
   }
 
   async function syncStudentProfile(phone: string, token: string) {
@@ -385,6 +642,7 @@ export default function App() {
     setPayments([]);
     localStorage.removeItem('kp_student');
     localStorage.removeItem('kp_student_token');
+    setProfileOpen(false);
   }
 
   async function triggerAndroidInstall() {
@@ -394,90 +652,93 @@ export default function App() {
     setInstallOpen(false);
   }
 
-  function openExamTrack(sectorId: string) {
-    setExamInitSector(sectorId);
-    navigateToStation('exam');
-  }
+  const nearbyMeta = nearbyBuilding
+    ? TOWN_BUILDINGS.find((b) => b.id === nearbyBuilding) || null
+    : null;
+  const activeBuildingMeta =
+    station !== 'home' ? TOWN_BUILDINGS.find((b) => b.id === station) || null : null;
 
-  function handleWarmUpChoice(choiceIndex: number) {
-    if (!heroSampleQ) return;
-    setSampleChoice(choiceIndex);
-    const isRight = choiceIndex === heroSampleQ.correctIndex;
-    if (isRight) {
-      if (!sampleRewarded) {
-        setSampleRewarded(true);
-        handleGameEvent('correct', 25, 'answer');
-      } else {
-        playCorrect(2);
-        triggerWorldEffect('correct');
-      }
-    } else {
-      handleGameEvent('wrong', 0, 'answer');
-    }
-  }
+  const periodMeta = DAY_PERIOD_META[resolvedPeriod];
+  const PeriodIcon = periodMeta.icon;
 
-  function scrollToWorldCards() {
-    playClick();
-    const el = document.getElementById('world-cards');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }
+  // Map updated orthogonal town coords (x in [-17..17], z in [-13.5..16]) to 72x72 minimap
+  const toMiniX = (wx: number) => Math.max(8, Math.min(64, 36 + (wx / 17) * 26));
+  const toMiniY = (wz: number) => Math.max(8, Math.min(64, 36 + (wz / 16) * 26));
+  const playerMiniX = toMiniX(playerSnap.x);
+  const playerMiniY = toMiniY(playerSnap.z);
+  const playerDeg = (playerSnap.heading * 180) / Math.PI;
 
-  const activeShrineMeta = station !== 'home' ? SHRINE_DIRECTORY.find((s) => s.id === station) : null;
-
-  const dockItems: Array<{
-    id: WorldStation;
-    icon: React.ComponentType<{ className?: string }>;
-    my: string;
-    en: string;
-    matchStations: WorldStation[];
-  }> = [
-    { id: 'home', icon: Compass, my: 'ကမ္ဘာ', en: 'World', matchStations: ['home'] },
-    { id: 'exam', icon: Swords, my: 'စာမေးပွဲ', en: 'Arena', matchStations: ['exam'] },
-    { id: 'keigo', icon: Mic, my: 'Keigo', en: 'Dojo', matchStations: ['keigo'] },
-    { id: 'vocab', icon: BookOpen, my: 'ဝေါဟာရ', en: 'Relics', matchStations: ['vocab', 'resume'] },
-    { id: 'pro', icon: Crown, my: 'Pro', en: 'Pro', matchStations: ['pro'] },
-  ];
+  const activeNpcLine = activeNpc ? activeNpc.lines[npcLineIdx] || activeNpc.lines[0] : null;
+  const isNpcLastLine = Boolean(activeNpc && npcLineIdx >= activeNpc.lines.length - 1);
+  const suggestedBuildingMeta = activeNpc?.suggestedBuilding
+    ? TOWN_BUILDINGS.find((b) => b.id === activeNpc.suggestedBuilding) || null
+    : null;
 
   return (
-    <div className="relative min-h-screen text-[#F2F5FA] pb-24 md:pb-12 overflow-x-clip">
-      {/* Persistent Full-Viewport Three.js 3D Kyoto Sanctuary World */}
+    <div className="relative min-h-screen w-full bg-[#12141A] text-[#F5F2EC] overflow-x-hidden">
+      {/* ===== FULL-SCREEN WALKABLE 3D KYOTO STUDY TOWN ===== */}
       <div className="fixed inset-0 z-0 no-print">
         <KaigoWorld3D
           activeStation={station}
           lang={lang}
           level={rankInfo.level}
+          litLanterns={litLanterns}
+          recommendedBuilding={recommendedBuilding}
+          dayPeriod={dayPeriod}
+          activeNpcId={activeNpc?.id ?? null}
           effectSignal={effectSignal}
-          interactive={station === 'home' && orbitMode && !installOpen && !authOpen}
-          onSelectStation={navigateToStation}
+          walkCommand={walkCommand}
+          interactive={station === 'home' && !installOpen && !authOpen && !profileOpen && !activeNpc}
+          onEnterBuilding={handleEnterBuilding}
+          onNearbyBuildingChange={setNearbyBuilding}
+          onPlayerMove={handlePlayerMove}
+          onDayPeriodResolved={setResolvedPeriod}
+          onTalkNpc={handleTalkNpc}
+          onNearbyNpcChange={setNearbyNpc}
+          onSelectStation={(st) => {
+            if (st !== 'home') handleEnterBuilding(st);
+          }}
         />
       </div>
 
-      {/* Floating +XP & Level-Up Celebration Toast */}
+      {/* ===== SMOOTH 240MS CIRCULAR IRIS WIPE TRANSITION ===== */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-[70] pointer-events-none bg-[#12141A] no-print transition-all duration-[220ms] ease-out"
+        style={{
+          clipPath: irisClosing ? 'circle(125% at 50% 50%)' : 'circle(0% at 50% 50%)',
+          opacity: irisClosing ? 1 : 0,
+        }}
+      />
+
+      {/* ===== FLOATING +XP / LEVEL-UP TOAST ===== */}
       {toast && (
         <div
           key={toast.id}
-          className="fixed top-24 md:top-20 left-1/2 z-50 pointer-events-none kp-toast-in max-w-[92vw] no-print"
+          className="fixed top-16 left-1/2 z-[65] pointer-events-none kp-toast-in max-w-[90vw] no-print"
         >
           {toast.kind === 'levelup' ? (
-            <div className="px-5 py-3 rounded-2xl bg-[#0A1122]/95 border border-[#EAB354] shadow-[0_0_32px_rgba(234,179,84,0.38)] backdrop-blur-md flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#EAB354]/20 border border-[#EAB354]/60 flex items-center justify-center shrink-0">
-                <Sparkles className="w-5 h-5 text-[#EAB354]" />
+            <div className="px-5 py-3 rounded-2xl bg-[#1B1E27]/95 border border-[#F0B44C]/70 shadow-2xl backdrop-blur-md flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#F0B44C]/18 flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5 text-[#F0B44C]" strokeWidth={2.2} />
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-extrabold font-latin text-[#EAB354]">
-                  LEVEL UP · LV {toast.level} {toast.xp > 0 ? `(+${toast.xp} XP)` : ''}
+                <div className="text-xs font-extrabold font-latin text-[#F0B44C]">
+                  LV {toast.level} {toast.xp > 0 ? `+${toast.xp} XP` : ''}
                 </div>
-                <div className={`text-xs sm:text-sm font-bold text-white truncate ${isMy ? 'font-my-heading' : ''}`}>
+                <div
+                  className={`text-sm font-bold text-[#F5F2EC] truncate ${
+                    isMy ? 'font-my-heading' : ''
+                  }`}
+                >
                   <span className="font-jp mr-1.5">{toast.titleJp}</span>
                   <span>{isMy ? toast.titleMy : toast.titleEn}</span>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="px-4 py-2 rounded-full bg-[#09161D]/92 border border-[#22C59B]/70 shadow-[0_0_24px_rgba(34,197,155,0.3)] backdrop-blur-md flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#22C59B] shrink-0" />
+            <div className="px-4 py-2 rounded-full bg-[#132A23]/95 border border-[#28C295]/60 shadow-xl backdrop-blur-md flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.2} />
               <span className="text-xs font-extrabold font-latin text-[#6EE7C8]">
                 +{toast.xp} XP
               </span>
@@ -486,731 +747,547 @@ export default function App() {
         </div>
       )}
 
-      {/* Compact Translucent RPG HUD Header */}
-      <header className="sticky top-0 z-40 bg-[#060A15]/78 backdrop-blur-md border-b border-slate-700/45 no-print">
-        <div className="max-w-6xl mx-auto px-3 sm:px-4 h-14 md:h-16 flex items-center justify-between gap-2">
-          {/* Brand Emblem */}
-          <button
-            type="button"
-            onClick={() => navigateToStation('home')}
-            className="flex items-center gap-2 text-left cursor-pointer shrink-0"
-          >
-            <img
-              src="./icons/icon-192.png"
-              alt="KaigoPass AI"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-700/80"
-            />
-            <div className="min-w-0">
-              <div className="font-latin font-extrabold text-sm sm:text-base tracking-tight text-white leading-none">
-                KaigoPass AI
-              </div>
-              <div className="text-[10px] text-[#EAB354] font-medium mt-0.5 hidden sm:block">
-                Kyoto 3D SSW Studio
-              </div>
-            </div>
-          </button>
-
-          {/* Desktop Inline RPG LV + Rank + XP Progress HUD */}
-          <div className="hidden md:flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#0A1222]/85 border border-slate-700/55 min-w-0">
-            <div
-              className="px-2 py-0.5 rounded-lg text-[11px] font-extrabold font-latin shrink-0 border"
-              style={{
-                color: rankInfo.accentColor,
-                borderColor: `${rankInfo.accentColor}55`,
-                backgroundColor: `${rankInfo.accentColor}18`,
-              }}
-            >
-              LV {rankInfo.level}
-            </div>
-            <div className="min-w-[140px] max-w-[205px]">
-              <div className="flex items-center justify-between gap-2 text-[11px] leading-tight">
-                <span className={`font-semibold text-white truncate ${isMy ? 'font-my-heading' : ''}`}>
-                  <span className="font-jp text-slate-300 mr-1">{rankInfo.titleJp}</span>
-                  <span>{isMy ? rankInfo.titleMy : rankInfo.titleEn}</span>
-                </span>
-                <span className="font-latin text-[10px] text-slate-400 shrink-0">
-                  {rankInfo.xp} XP
-                </span>
-              </div>
-              <div className="mt-1 h-1.5 rounded-full bg-slate-800/90 overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${rankInfo.progressPercent}%`,
-                    background: `linear-gradient(90deg, ${rankInfo.accentColor}, #EAB354)`,
-                  }}
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-1 pl-2 border-l border-slate-700/60 text-xs font-bold font-latin shrink-0">
-              <Flame className={`w-3.5 h-3.5 ${gameState.combo >= 2 || gameState.streakDays > 0 ? 'text-[#EAB354]' : 'text-slate-500'}`} />
-              <span className="text-slate-200">
-                {gameState.combo >= 2 ? `x${gameState.combo}` : `${Math.max(1, gameState.streakDays)}d`}
-              </span>
-            </div>
-          </div>
-
-          {/* Right HUD Controls */}
-          <div className="flex items-center gap-1.5 shrink-0">
+      {/* ===== TOWN MODE HUD (WHEN WALKING AROUND THE 3D MAP) ===== */}
+      {station === 'home' && (
+        <>
+          {/* 1. Top Floating Game Bar (56px, mobile-first zero overflow) */}
+          <header className="fixed top-0 inset-x-0 z-30 h-14 px-2.5 sm:px-3 flex items-center justify-between gap-1.5 pointer-events-none no-print">
+            {/* Left Pill: Brand + LV + XP + Streak */}
             <button
               type="button"
-              onClick={toggleMute}
-              aria-label={sfxMuted ? 'Unmute SFX' : 'Mute SFX'}
-              className="p-2 rounded-lg bg-[#0D1628]/90 border border-slate-700/70 text-slate-200 hover:border-[#EAB354] cursor-pointer"
+              onClick={() => {
+                playClick();
+                setProfileOpen(true);
+              }}
+              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition min-w-0"
             >
-              {sfxMuted ? (
-                <VolumeX className="w-3.5 h-3.5 text-slate-400" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 text-[#EAB354]" />
+              <img
+                src="./icons/icon-192.png"
+                alt="KaigoPass AI"
+                className="w-7 h-7 rounded-lg shrink-0"
+              />
+              <span className="px-1.5 py-0.5 rounded-md bg-[#F0B44C]/18 text-[#F0B44C] text-[11px] font-extrabold font-latin shrink-0">
+                LV {rankInfo.level}
+              </span>
+              <span className="text-[11px] sm:text-xs font-bold font-latin text-[#28C295] shrink-0">
+                {rankInfo.xp} XP
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-0.5 text-xs font-bold font-latin text-[#F0B44C] shrink-0">
+                <Flame className="w-3.5 h-3.5" strokeWidth={2.2} />
+                {Math.max(1, gameState.streakDays)}d
+              </span>
+              {claimableQuestCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#E5534B] ring-2 ring-[#12141A]" />
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                playClick();
-                setLang(lang === 'my' ? 'en' : 'my');
-              }}
-              className="px-2 py-1.5 rounded-lg bg-[#0D1628]/90 border border-slate-700/70 text-[11px] font-semibold text-slate-200 hover:border-slate-500 cursor-pointer"
-            >
-              {lang === 'my' ? 'EN' : 'မြန်မာ'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                playClick();
-                setInstallOpen(true);
-              }}
-              aria-label="Install App"
-              className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#0D1628]/90 border border-[#22C59B]/40 text-[11px] font-semibold text-[#22C59B] flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{isMy ? 'App ထည့်ရန်' : 'Install'}</span>
-            </button>
-
-            {student ? (
+            {/* Right Pill: 4-Cycle Time Switcher + Mute + MY/EN + Install + Avatar */}
+            <div className="pointer-events-auto h-10 px-1 rounded-2xl bg-[#12141A]/88 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-0.5 sm:gap-1 shrink-0">
+              {/* Single-Tap Morning / Afternoon / Evening / Night Cycle Toggle */}
               <button
                 type="button"
-                onClick={() => navigateToStation('pro')}
-                className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#151F35]/95 border border-slate-700 text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+                onClick={cycleDayPeriod}
+                title={
+                  dayPeriod === 'auto'
+                    ? isMy
+                      ? 'အချိန်အလိုအလျောက် — ပြောင်းရန်နှိပ်ပါ'
+                      : 'Auto time — tap to cycle'
+                    : isMy
+                      ? 'အချိန်ပြောင်းရန် နှိပ်ပါ'
+                      : 'Tap to change time of day'
+                }
+                className="h-8 px-2 rounded-xl hover:bg-[#242836] flex items-center gap-1 cursor-pointer transition shrink-0"
               >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${student.is_pro ? 'bg-[#22C59B]' : 'bg-[#EAB354]'}`} />
-                <span className="max-w-[58px] sm:max-w-[82px] truncate">{student.name}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  setAuthOpen(true);
-                }}
-                className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#E64860] hover:bg-[#d63d54] text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer"
-              >
-                <User className="w-3.5 h-3.5 shrink-0" />
-                <span>{isMy ? 'ဝင်ရန်' : 'Sign In'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile Compact RPG Status Ribbon (keeps 390px header zero-overflow) */}
-        <div className="md:hidden border-t border-slate-800/70 px-3 py-1.5 flex items-center justify-between gap-2.5 bg-[#060A15]/60">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span
-              className="px-1.5 py-0.5 rounded text-[10px] font-extrabold font-latin shrink-0 border"
-              style={{
-                color: rankInfo.accentColor,
-                borderColor: `${rankInfo.accentColor}55`,
-                backgroundColor: `${rankInfo.accentColor}18`,
-              }}
-            >
-              LV {rankInfo.level}
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2 text-[10px] leading-tight">
-                <span className={`text-slate-100 font-semibold truncate ${isMy ? 'font-my-heading' : ''}`}>
-                  <span className="font-jp text-slate-300 mr-1">{rankInfo.titleJp}</span>
-                  <span>{isMy ? rankInfo.titleMy : rankInfo.titleEn}</span>
-                </span>
-                <span className="font-latin text-slate-400 shrink-0">{rankInfo.xp} XP</span>
-              </div>
-              <div className="mt-0.5 h-1 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${rankInfo.progressPercent}%`,
-                    background: `linear-gradient(90deg, ${rankInfo.accentColor}, #EAB354)`,
-                  }}
+                <PeriodIcon
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={2.2}
                 />
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-1 text-[11px] font-bold font-latin text-slate-200 shrink-0">
-            <Flame className="w-3.5 h-3.5 text-[#EAB354]" />
-            <span>{gameState.combo >= 2 ? `x${gameState.combo}` : `${Math.max(1, gameState.streakDays)}d`}</span>
-          </div>
-        </div>
-      </header>
-
-      {/* ===== HOME / INTERACTIVE 3D WORLD MAP MODE ===== */}
-      {station === 'home' && (
-        <>
-          {/* Open Unobstructed 3D Kyoto Sanctuary Viewport (pointer-events-none so user can orbit & tap shrines!) */}
-          <section className="relative z-10 min-h-[64svh] md:min-h-[72svh] max-w-6xl mx-auto px-3 sm:px-4 pt-3 pb-4 flex flex-col justify-between pointer-events-none">
-            {/* Top-of-Viewport Minimal World Controls */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#070B14]/72 border border-slate-700/55 backdrop-blur-md text-[11px] text-slate-200">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#22C59B] shrink-0" />
-                <span className={isMy ? 'font-my-body leading-snug' : 'font-latin'}>
-                  {isMy
-                    ? '3D ကျိုတိုဗိမာန်များကို လှည့်ကြည့်ပြီး နှိပ်ပါ'
-                    : 'Drag to orbit · Tap any 3D shrine'}
+                <span
+                  className={`text-[11px] font-bold leading-none ${
+                    isMy ? 'font-my-heading' : 'font-latin'
+                  }`}
+                  style={{ color: periodMeta.color }}
+                >
+                  {isMy ? periodMeta.my : periodMeta.en}
                 </span>
-              </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={sfxMuted ? 'Unmute audio' : 'Mute audio'}
+                className="w-7 h-8 sm:w-8 rounded-xl hover:bg-[#242836] flex items-center justify-center cursor-pointer transition shrink-0"
+              >
+                {sfxMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 text-[#A1A6B4]" strokeWidth={2.2} />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 text-[#F0B44C]" strokeWidth={2.2} />
+                )}
+              </button>
 
               <button
                 type="button"
                 onClick={() => {
                   playClick();
-                  setOrbitMode((m) => !m);
+                  setLang(lang === 'my' ? 'en' : 'my');
                 }}
-                className={`pointer-events-auto md:hidden px-2.5 py-1 rounded-full border backdrop-blur-md text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition ${
-                  orbitMode
-                    ? 'bg-[#070B14]/78 border-[#EAB354]/55 text-[#FDE68A]'
-                    : 'bg-[#070B14]/78 border-slate-700 text-slate-300'
-                }`}
+                className="h-8 px-2 rounded-xl hover:bg-[#242836] text-[11px] font-bold text-[#F5F2EC] cursor-pointer transition shrink-0"
               >
-                {orbitMode ? <Move3d className="w-3 h-3" /> : <ScrollText className="w-3 h-3" />}
-                <span>{orbitMode ? '3D Orbit' : 'Scroll'}</span>
+                {lang === 'my' ? 'EN' : 'မြန်'}
               </button>
-            </div>
 
-            {/* Bottom Floating Hero Title & Primary Arcade Action Strip */}
-            <div className="pt-20 sm:pt-28 space-y-3">
-              <div className="pointer-events-auto rounded-2xl bg-[#070B14]/74 backdrop-blur-md border border-slate-700/50 p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 shadow-2xl">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] font-semibold text-[#EAB354]">
-                    <span>MHLW &amp; OTAFF 2026</span>
-                    <span className="text-slate-600">|</span>
-                    <span className="text-[#22C59B]">{allQuestions.length}+ Prometric CBT</span>
-                    {claimableQuestCount > 0 && (
-                      <>
-                        <span className="text-slate-600">|</span>
-                        <span className="text-[#E64860] font-bold">
-                          {claimableQuestCount} {isMy ? 'Quest ဆုယူရန်' : 'Quest Ready'}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <h1
-                    className={
-                      isMy
-                        ? 'font-my-display text-lg sm:text-2xl font-bold text-white'
-                        : 'text-xl sm:text-2xl font-extrabold text-white leading-tight'
-                    }
-                  >
-                    {isMy
-                      ? 'ဂျပန် SSW စာမေးပွဲနှင့် Keigo အင်တာဗျူး 3D လေ့ကျင့်ရေးကမ္ဘာ'
-                      : 'Japan SSW Prometric Exam & Keigo 3D Study World'}
-                  </h1>
-                </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  setInstallOpen(true);
+                }}
+                aria-label="Install PWA App"
+                className="w-7 h-8 sm:w-8 rounded-xl hover:bg-[#242836] text-[#28C295] flex items-center justify-center cursor-pointer transition shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={2.2} />
+              </button>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openExamTrack('diagnostic')}
-                    className="flex-1 sm:flex-none px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-[#E64860] hover:bg-[#d63d54] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(230,72,96,0.35)] transition cursor-pointer"
-                  >
-                    <Swords className="w-4 h-4 shrink-0" />
-                    <span className={isMy ? 'font-my-heading' : ''}>
-                      {isMy ? '၁၅ မိနစ် Boss Trial စတင်မည်' : 'Enter 15-Min Boss Trial'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={scrollToWorldCards}
-                    className="px-3.5 py-2.5 sm:py-3 rounded-xl bg-[#111B30]/90 hover:bg-[#192745] border border-slate-700/80 text-slate-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <span className={isMy ? 'font-my-heading' : ''}>
-                      {isMy ? 'Quests ကြည့်ရန်' : 'Quests & Duel'}
-                    </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#EAB354]" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Below the 3D Viewport Fold: Frosted Obsidian Game Cards */}
-          <main id="world-cards" className="relative z-10 max-w-6xl mx-auto px-3 sm:px-4 space-y-6 pt-2 pb-6 scroll-mt-24">
-            {/* Live Admin Announcement Strip */}
-            {(settings.announcement_my || settings.announcement_en) && (
-              <div className="world-panel rounded-2xl border-[#EAB354]/30 px-4 py-3 flex items-center justify-between gap-3 no-print">
-                <p className={`text-xs text-slate-200 ${isMy ? 'font-my-body' : ''}`}>
-                  {isMy ? settings.announcement_my : settings.announcement_en}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openExamTrack('diagnostic')}
-                  className="shrink-0 text-xs font-bold text-[#EAB354] hover:underline cursor-pointer"
-                >
-                  {isMy ? 'စမ်းဖြေမည်' : 'Start Free'}
-                </button>
-              </div>
-            )}
-
-            {/* 1. Primary 5-Shrine Quick-Travel Strip */}
-            <section className="world-panel rounded-3xl p-4 sm:p-5 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-[11px] font-semibold text-[#EAB354]">Kyoto Sanctuary Fast Travel</p>
-                  <h2 className={isMy ? 'font-my-heading text-base sm:text-lg font-bold text-white' : 'text-lg font-bold text-white'}>
-                    {isMy ? 'လေ့ကျင့်ရေး ဗိမာန် ၅ ခုသို့ တိုက်ရိုက်သွားရန်' : 'Warp Directly to Any 3D Sanctuary Shrine'}
-                  </h2>
-                </div>
+              {student ? (
                 <button
                   type="button"
                   onClick={() => {
                     playClick();
-                    setInstallOpen(true);
+                    setProfileOpen(true);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-[#0D1628] border border-[#22C59B]/35 text-xs font-semibold text-[#22C59B] flex items-center gap-1.5 cursor-pointer"
+                  aria-label="Student account"
+                  className="h-8 px-2 rounded-xl bg-[#242836] hover:bg-[#2E3342] text-[11px] font-bold text-[#F5F2EC] flex items-center gap-1 cursor-pointer transition shrink-0"
                 >
-                  <Smartphone className="w-3.5 h-3.5" />
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      student.is_pro ? 'bg-[#28C295]' : 'bg-[#F0B44C]'
+                    }`}
+                  />
+                  <span className="max-w-[46px] sm:max-w-[68px] truncate">{student.name}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setAuthOpen(true);
+                  }}
+                  aria-label="Sign in"
+                  className="h-8 px-2 sm:px-2.5 rounded-xl bg-[#E5534B] hover:bg-[#ec6159] text-[#FFF8F7] text-[11px] font-bold flex items-center gap-1 cursor-pointer transition shrink-0"
+                >
+                  <User className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  <span className={`hidden sm:inline ${isMy ? 'font-my-heading' : ''}`}>
+                    {isMy ? 'ဝင်ရန်' : 'Sign In'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </header>
+
+          {/* 2. Tiny Corner Town Radar Minimap (72x72px, aligned to orthogonal town grid) */}
+          <div
+            aria-hidden="true"
+            className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/82 backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
+          >
+            <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+              {/* Orthogonal Kyoto Village Roads */}
+              <line x1="36" y1="14" x2="36" y2="62" stroke="#2E3342" strokeWidth="2.2" />
+              <line x1="12" y1="40" x2="60" y2="40" stroke="#2E3342" strokeWidth="2.2" />
+              <line x1="12" y1="54" x2="60" y2="54" stroke="#2E3342" strokeWidth="2" />
+              <circle cx="36" cy="40" r="4.8" fill="#1B1E27" stroke="#2E3342" strokeWidth="1.5" />
+
+              {/* 5 Colored Building Dots */}
+              {TOWN_BUILDINGS.map((b) => {
+                const cx = toMiniX(b.mapX);
+                const cy = toMiniY(b.mapZ);
+                const isRec = b.id === recommendedBuilding;
+                return (
+                  <g key={b.id}>
+                    {isRec && (
+                      <circle cx={cx} cy={cy} r="5.5" fill={b.accent} fillOpacity="0.28" />
+                    )}
+                    <circle cx={cx} cy={cy} r="3.4" fill={b.accent} />
+                  </g>
+                );
+              })}
+
+              {/* Live Player Dot & Heading Pointer */}
+              <g transform={`translate(${playerMiniX}, ${playerMiniY}) rotate(${playerDeg})`}>
+                <polygon points="0,6 -3,-2 3,-2" fill="#F5F2EC" fillOpacity="0.88" />
+                <circle cx="0" cy="0" r="2.8" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.2" />
+              </g>
+            </svg>
+          </div>
+
+          {/* 3A. Doorway Entry Prompt Card (when standing near a building door and not in NPC dialogue) */}
+          {nearbyMeta && !activeNpc && (
+            <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
+              <div className="rounded-[24px] bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
+                <div className="flex items-start gap-3">
+                  <div
+                    className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `${nearbyMeta.accent}22`,
+                      color: nearbyMeta.accent,
+                    }}
+                  >
+                    <nearbyMeta.icon className="w-5 h-5" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className={`text-base font-bold text-[#F5F2EC] truncate ${
+                          isMy ? 'font-my-heading' : ''
+                        }`}
+                      >
+                        {isMy ? nearbyMeta.titleMy : nearbyMeta.titleEn}
+                      </h3>
+                      <span className="font-jp text-xs font-bold text-[#F0B44C] shrink-0">
+                        {nearbyMeta.jp}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs text-[#A1A6B4] mt-0.5 line-clamp-2 ${
+                        isMy ? 'font-my-body' : ''
+                      }`}
+                    >
+                      {isMy ? nearbyMeta.descMy : nearbyMeta.descEn}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleEnterBuilding(nearbyMeta.id)}
+                  className="btn-tactile btn-jade w-full min-h-[48px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <DoorOpen className="w-4 h-4" strokeWidth={2.4} />
                   <span className={isMy ? 'font-my-heading' : ''}>
-                    {isMy ? 'Offline App ထည့်ရန်' : 'Install Offline PWA'}
+                    {isMy ? 'အထဲသို့ ဝင်မည်' : 'Enter Building'}
                   </span>
                 </button>
               </div>
+            </div>
+          )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                {SHRINE_DIRECTORY.map((shrine) => {
-                  const Icon = shrine.icon;
-                  return (
-                    <button
-                      key={shrine.id}
-                      type="button"
-                      onClick={() => navigateToStation(shrine.id)}
-                      className="rounded-2xl bg-[#0B1222]/90 hover:bg-[#131F38] border border-slate-700/60 hover:border-slate-500 p-3.5 text-left transition space-y-2 cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div
-                          className="w-8 h-8 rounded-xl flex items-center justify-center border"
-                          style={{
-                            borderColor: `${shrine.accent}45`,
-                            backgroundColor: `${shrine.accent}18`,
-                            color: shrine.accent,
-                          }}
-                        >
-                          <Icon className="w-4 h-4" />
-                        </div>
-                        <span className="font-jp text-[11px] text-slate-400">{shrine.jp}</span>
-                      </div>
-                      <div className={`text-xs sm:text-sm font-bold text-white ${isMy ? 'font-my-heading' : ''}`}>
-                        {isMy ? shrine.my : shrine.en}
-                      </div>
-                      <div className={`text-[11px] text-slate-400 ${isMy ? 'font-my-body' : ''}`}>
-                        {isMy ? shrine.descMy : shrine.descEn}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* 2. Warm-Up Boss Encounter + 3. Daily Quests Panel (Side-by-side on desktop) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Warm-Up Boss Encounter */}
-              {heroSampleQ && (
-                <section className="lg:col-span-7 world-panel rounded-3xl p-4 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-[11px] font-bold text-[#E64860]">
-                        <Swords className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isMy ? 'အစမ်း Boss စိန်ခေါ်မှု (+25 XP)' : 'WARM-UP BOSS ENCOUNTER (+25 XP)'}</span>
-                      </div>
-                      <p className="text-xs text-slate-400 mt-0.5 truncate">{heroSampleQ.category}</p>
+          {/* 3B. Nearby NPC Talk Prompt Card (when near an NPC and not at a building door) */}
+          {nearbyNpc && !nearbyMeta && !activeNpc && (
+            <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
+              <div className="rounded-[24px] bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={nearbyNpc.portraitDataUrl}
+                    alt={nearbyNpc.nameEn}
+                    className="w-11 h-11 rounded-xl shrink-0 bg-[#0D0F14] object-cover border-2"
+                    style={{ borderColor: nearbyNpc.accentHex }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3
+                        className={`text-base font-bold text-[#F5F2EC] truncate ${
+                          isMy ? 'font-my-heading' : ''
+                        }`}
+                      >
+                        {isMy ? nearbyNpc.nameMy : nearbyNpc.nameEn}
+                      </h3>
+                      <span className="font-jp text-xs font-bold text-[#F0B44C] shrink-0">
+                        {nearbyNpc.nameJp}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {sampleChoice !== null && (
+                    <p className={`text-xs text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
+                      {isMy ? nearbyNpc.roleMy : nearbyNpc.roleEn}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleTalkNpc(nearbyNpc)}
+                  className="btn-tactile btn-gold w-full min-h-[48px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={2.4} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'စကားပြောမည်' : 'Talk'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 3C. Maya-Style Illustrated NPC Dialogue Sheet */}
+          {activeNpc && activeNpcLine && (
+            <div className="fixed bottom-0 inset-x-0 z-40 px-3 pb-3 sm:pb-5 safe-bottom no-print">
+              <div className="feedback-drawer-enter max-w-lg mx-auto rounded-[26px] bg-[#1B1E27]/96 backdrop-blur-md border border-white/10 p-4 sm:p-5 shadow-2xl space-y-3.5">
+                {/* Portrait + Name + Progress Header */}
+                <div className="flex items-start gap-3.5">
+                  <img
+                    src={activeNpc.portraitDataUrl}
+                    alt={activeNpc.nameEn}
+                    className="w-16 h-16 rounded-2xl shrink-0 bg-[#0D0F14] object-cover border-2 shadow-md"
+                    style={{ borderColor: activeNpc.accentHex }}
+                  />
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <h3
+                            className={`text-base font-bold text-[#F5F2EC] truncate ${
+                              isMy ? 'font-my-heading' : ''
+                            }`}
+                          >
+                            {isMy ? activeNpc.nameMy : activeNpc.nameEn}
+                          </h3>
+                          <span className="font-jp text-xs font-bold text-[#F0B44C]">
+                            {activeNpc.nameJp}
+                          </span>
+                        </div>
+                        <p className={`text-xs text-[#A1A6B4] mt-0.5 ${isMy ? 'font-my-body' : ''}`}>
+                          {isMy ? activeNpc.roleMy : activeNpc.roleEn}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 rounded-lg bg-[#0D0F14] text-[11px] font-bold font-latin text-[#A1A6B4]">
+                          {npcLineIdx + 1} / {activeNpc.lines.length}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
                             playClick();
-                            setSampleChoice(null);
+                            setActiveNpc(null);
                           }}
-                          className="p-2 rounded-lg bg-[#111B30] border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
-                          aria-label="Reset sample question"
+                          className="w-8 h-8 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center cursor-pointer transition"
+                          aria-label="Close dialogue"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <X className="w-4 h-4" strokeWidth={2.2} />
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => speakJapanese(heroSampleQ.question_ja, 0.88)}
-                        className="p-2 rounded-lg bg-[#151F35] border border-slate-700 text-[#EAB354] hover:border-[#EAB354] cursor-pointer"
-                        aria-label="Listen Japanese question"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <p className="font-jp text-sm sm:text-base font-bold text-white">{heroSampleQ.question_ja}</p>
-                    <p className="font-my-body text-xs sm:text-sm text-slate-300">{heroSampleQ.question_my}</p>
-                  </div>
-
-                  <div className="space-y-2">
-                    {heroSampleQ.options.map((opt, oi) => {
-                      const picked = sampleChoice === oi;
-                      const isRight = oi === heroSampleQ.correctIndex;
-                      let style = 'bg-[#070C17]/90 border-slate-800 hover:border-slate-600 text-slate-200';
-                      if (sampleChoice !== null) {
-                        if (isRight) style = 'bg-[#22C59B]/18 border-[#22C59B] text-white';
-                        else if (picked) style = 'bg-[#E64860]/18 border-[#E64860] text-white';
-                      }
-                      return (
-                        <button
-                          key={oi}
-                          type="button"
-                          onClick={() => handleWarmUpChoice(oi)}
-                          className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition cursor-pointer ${style}`}
-                        >
-                          <div className="min-w-0">
-                            <span className="font-jp font-semibold block">{opt.ja}</span>
-                            <span className="font-my-body text-slate-400 block">{opt.my}</span>
-                          </div>
-                          {sampleChoice !== null && isRight && <CheckCircle2 className="w-4 h-4 text-[#22C59B] shrink-0" />}
-                          {sampleChoice !== null && picked && !isRight && <XCircle className="w-4 h-4 text-[#E64860] shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {sampleChoice !== null && (
-                    <div className="p-3.5 rounded-xl bg-[#070B14]/95 border border-[#EAB354]/35 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-[#EAB354]">
-                          {isMy ? 'Sensei မြန်မာဘာသာ ရှင်းလင်းချက်' : 'Burmese Sensei Breakdown'}
-                        </span>
-                        {sampleRewarded && (
-                          <span className="text-[11px] font-bold text-[#22C59B] font-latin">+25 XP Earned</span>
-                        )}
                       </div>
-                      <p className="font-my-body text-xs text-slate-200">{heroSampleQ.explanation_my}</p>
                     </div>
+                  </div>
+                </div>
+
+                {/* Japanese Audio + Furigana + Burmese Speech Body */}
+                <div className="rounded-2xl bg-[#0D0F14] p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="font-jp text-[15px] sm:text-base font-bold text-[#F5F2EC] leading-relaxed">
+                      {activeNpcLine.ja}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => speakJapanese(activeNpcLine.ja, 0.92)}
+                      aria-label="Play Japanese line"
+                      className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+                    >
+                      <Volume2 className="w-4 h-4" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                  {activeNpcLine.reading && (
+                    <p className="font-jp text-xs text-[#F0B44C] leading-relaxed">
+                      {activeNpcLine.reading}
+                    </p>
                   )}
-                </section>
-              )}
-
-              {/* Daily Quests Panel */}
-              <section className="lg:col-span-5 world-panel rounded-3xl p-4 sm:p-6 space-y-4 flex flex-col justify-between">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                    <div>
-                      <div className="text-[11px] font-bold text-[#22C59B]">DAILY SHRINE QUESTS</div>
-                      <h2 className={isMy ? 'font-my-heading text-base font-bold text-white mt-0.5' : 'text-base font-bold text-white mt-0.5'}>
-                        {isMy ? 'နေ့စဉ် XP မစ်ရှင် ၃ ခု' : 'Daily XP Study Missions'}
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-latin text-slate-400 px-2.5 py-1 rounded-lg bg-[#070B14] border border-slate-800">
-                      {gameState.questDate}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3">
-                    {gameState.dailyQuests.map((quest) => {
-                      const pct = Math.min(100, Math.round((quest.progress / quest.target) * 100));
-                      const canClaim = !quest.claimed && quest.progress >= quest.target;
-                      return (
-                        <div
-                          key={quest.id}
-                          className={`rounded-2xl p-3.5 border transition space-y-2.5 ${
-                            canClaim
-                              ? 'bg-[#121D2D]/95 border-[#EAB354]/65'
-                              : quest.claimed
-                                ? 'bg-[#09141C]/80 border-[#22C59B]/35'
-                                : 'bg-[#080E1A]/90 border-slate-800'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className={`text-xs font-bold text-white ${isMy ? 'font-my-heading' : ''}`}>
-                                {isMy ? quest.titleMy : quest.titleEn}
-                              </div>
-                              <div className="font-jp text-[11px] text-slate-400">{quest.titleJp}</div>
-                            </div>
-                            <span className="shrink-0 text-[11px] font-extrabold font-latin text-[#EAB354] px-2 py-0.5 rounded-md bg-[#EAB354]/12 border border-[#EAB354]/30">
-                              +{quest.rewardXp} XP
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3">
-                            <div className="flex-1 space-y-1">
-                              <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
-                                <div
-                                  className="h-full rounded-full transition-all duration-500"
-                                  style={{
-                                    width: `${pct}%`,
-                                    backgroundColor: quest.claimed || canClaim ? '#22C59B' : '#EAB354',
-                                  }}
-                                />
-                              </div>
-                              <div className="text-[10px] font-latin text-slate-400">
-                                {quest.progress} / {quest.target}
-                              </div>
-                            </div>
-
-                            {canClaim ? (
-                              <button
-                                type="button"
-                                onClick={() => handleClaimQuest(quest.id)}
-                                className="shrink-0 px-3 py-1.5 rounded-xl bg-[#EAB354] hover:bg-[#f2be63] text-[#070B14] text-xs font-extrabold cursor-pointer transition shadow-[0_0_16px_rgba(234,179,84,0.35)]"
-                              >
-                                {isMy ? 'XP ယူမည်' : 'Claim XP'}
-                              </button>
-                            ) : quest.claimed ? (
-                              <span className="shrink-0 text-[11px] font-bold text-[#22C59B] flex items-center gap-1">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>{isMy ? 'ရရှိပြီး' : 'Claimed'}</span>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  navigateToStation(
-                                    quest.event === 'answer'
-                                      ? 'exam'
-                                      : quest.event === 'keigo'
-                                        ? 'keigo'
-                                        : 'vocab',
-                                  )
-                                }
-                                className="shrink-0 px-2.5 py-1 rounded-lg bg-[#151F35] border border-slate-700 text-[11px] font-semibold text-slate-200 hover:border-slate-500 cursor-pointer"
-                              >
-                                {isMy ? 'သွားမည်' : 'Go'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Compact RPG Session Stats */}
-                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800 text-center">
-                  <div className="rounded-xl bg-[#070B14]/85 border border-slate-800/80 py-2 px-1">
-                    <div className="text-sm font-extrabold font-latin text-white">{gameState.stats.questionsAnswered}</div>
-                    <div className="text-[10px] text-slate-400">{isMy ? 'ဖြေဆိုပြီး' : 'Answered'}</div>
-                  </div>
-                  <div className="rounded-xl bg-[#070B14]/85 border border-slate-800/80 py-2 px-1">
-                    <div className="text-sm font-extrabold font-latin text-[#EAB354]">x{Math.max(1, gameState.bestCombo)}</div>
-                    <div className="text-[10px] text-slate-400">{isMy ? 'အမြင့်ဆုံး Combo' : 'Best Combo'}</div>
-                  </div>
-                  <div className="rounded-xl bg-[#070B14]/85 border border-slate-800/80 py-2 px-1">
-                    <div className="text-sm font-extrabold font-latin text-[#22C59B]">{gameState.stats.vocabMastered}</div>
-                    <div className="text-[10px] text-slate-400">{isMy ? 'Kanji မှတ်မိ' : 'Relics'}</div>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            {/* 4. Road to Tokyo 5-Node Journey Map */}
-            <section className="world-panel rounded-3xl p-4 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-[11px] font-bold text-[#EAB354]">ROAD TO TOKYO JOURNEY</p>
-                  <h2 className={isMy ? 'font-my-display text-lg sm:text-xl font-bold text-white' : 'text-xl font-bold text-white'}>
-                    {isMy ? 'ရန်ကုန်မှ တိုကျို SSW သို့ ခရီးစဉ် ၅ ဆင့်' : '5-Stage Road from Yangon Desk to Tokyo SSW Pro'}
-                  </h2>
-                </div>
-                <span className="text-xs font-semibold text-slate-300 font-latin">
-                  LV {rankInfo.level} / {rankInfo.maxLevel}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                {milestones.map((node) => (
-                  <button
-                    key={node.id}
-                    type="button"
-                    onClick={() => navigateToStation(node.station)}
-                    className={`rounded-2xl p-4 text-left border transition space-y-2 cursor-pointer ${
-                      node.current
-                        ? 'bg-[#162139]/95 border-[#EAB354] shadow-[0_0_22px_rgba(234,179,84,0.2)]'
-                        : node.unlocked
-                          ? 'bg-[#0C1A24]/90 border-[#22C59B]/45 hover:border-[#22C59B]'
-                          : 'bg-[#080E1B]/80 border-slate-800/90 opacity-80 hover:opacity-100'
+                  <p
+                    className={`text-sm text-[#F5F2EC] pt-1 ${
+                      isMy ? 'font-my-body' : 'leading-relaxed'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-[10px] font-extrabold font-latin px-2 py-0.5 rounded-full border ${
-                          node.current
-                            ? 'bg-[#EAB354]/20 border-[#EAB354] text-[#FDE68A]'
-                            : node.unlocked
-                              ? 'bg-[#22C59B]/15 border-[#22C59B]/45 text-[#22C59B]'
-                              : 'bg-[#070B14] border-slate-700 text-slate-400'
-                        }`}
-                      >
-                        STAGE {node.step} · LV {node.requiredLevel}
-                      </span>
-                      {node.unlocked ? (
-                        <CheckCircle2 className={`w-4 h-4 shrink-0 ${node.current ? 'text-[#EAB354]' : 'text-[#22C59B]'}`} />
-                      ) : (
-                        <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      )}
-                    </div>
-
-                    <div>
-                      <div className="font-jp text-[11px] text-slate-400">{node.titleJp}</div>
-                      <div className={`text-sm font-bold text-white ${isMy ? 'font-my-heading' : ''}`}>
-                        {isMy ? node.titleMy : node.titleEn}
-                      </div>
-                    </div>
-
-                    <p className={`text-[11px] text-slate-400 ${isMy ? 'font-my-body' : ''}`}>
-                      {isMy ? node.subtitleMy : node.subtitleEn}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            {/* Student Account Dashboard Strip if Signed In */}
-            {student && (
-              <section className="world-panel rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#151F35] border border-slate-700 flex items-center justify-center shrink-0">
-                    <Award className={`w-5 h-5 ${student.is_pro ? 'text-[#22C59B]' : 'text-[#EAB354]'}`} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-white truncate">
-                      {student.name} ({student.phone})
-                    </div>
-                    <div className={`text-xs text-slate-400 mt-0.5 ${isMy ? 'font-my-body' : ''}`}>
-                      {isMy
-                        ? `ဖြေဆိုပြီးစာမေးပွဲ - ${student.total_exams} | အမြင့်ဆုံးအမှတ် - ${student.best_score}% | အဆင့် - ${student.is_pro ? 'PRO' : 'FREE'}`
-                        : `Exams taken: ${student.total_exams} | Best score: ${student.best_score}% | Plan: ${student.is_pro ? 'PRO' : 'FREE'}`}
-                    </div>
-                  </div>
+                    {isMy ? activeNpcLine.my : activeNpcLine.en}
+                  </p>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
-                  {attempts.length > 0 && (
-                    <span className="text-xs text-[#22C59B] font-semibold">
-                      Latest: {attempts[0].score_pct}%
-                    </span>
-                  )}
+                {/* Subtle +XP Earned Chip on Final Line */}
+                {isNpcLastLine && npcJustRewarded && activeNpc.tipXpReward > 0 && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A23] text-xs font-extrabold font-latin text-[#28C295]">
+                    <Sparkles className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <span>+{activeNpc.tipXpReward} XP</span>
+                  </div>
+                )}
+
+                {/* Bottom Action Row */}
+                {!isNpcLastLine ? (
                   <button
                     type="button"
-                    onClick={handleLogout}
-                    className="px-3.5 py-2 rounded-lg bg-[#070B14] border border-slate-800 text-xs text-slate-400 hover:text-white flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => {
+                      playClick();
+                      setNpcLineIdx((i) => Math.min(activeNpc.lines.length - 1, i + 1));
+                    }}
+                    className="btn-tactile btn-jade w-full min-h-[50px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{isMy ? 'ထွက်ရန်' : 'Sign Out'}</span>
+                    <span className={isMy ? 'font-my-heading' : ''}>
+                      {isMy ? 'ဆက်နားထောင်မည်' : 'Next'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" strokeWidth={2.4} />
                   </button>
-                </div>
-              </section>
-            )}
+                ) : (
+                  <div className="flex items-center gap-2.5">
+                    {activeNpc.suggestedBuilding && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeNpc.suggestedBuilding!;
+                          setActiveNpc(null);
+                          handleWalkToBuilding(target);
+                        }}
+                        className="btn-tactile btn-gold flex-1 min-h-[50px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Navigation className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+                        <span className={`truncate ${isMy ? 'font-my-heading' : ''}`}>
+                          {isMy
+                            ? activeNpc.suggestedLabelMy ||
+                              `${suggestedBuildingMeta?.titleMy || ''}သို့ သွားမည်`
+                            : activeNpc.suggestedLabelEn ||
+                              `Walk to ${suggestedBuildingMeta?.titleEn || 'Building'}`}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick();
+                        setActiveNpc(null);
+                      }}
+                      className={`btn-tactile btn-neutral min-h-[50px] px-5 rounded-2xl text-xs sm:text-sm font-bold cursor-pointer ${
+                        activeNpc.suggestedBuilding ? 'shrink-0' : 'flex-1'
+                      }`}
+                    >
+                      <span className={isMy ? 'font-my-heading' : ''}>
+                        {isMy ? 'ပိတ်မည်' : 'Close'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-            {/* Compliance & Editorial Footer */}
-            <footer className="world-panel rounded-2xl px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
-              <div>
-                <span className="font-semibold text-slate-200">KaigoPass AI</span>
-                <span className="ml-2 font-my-body">
-                  {isMy
-                    ? 'ဂျပန် SSW စာမေးပွဲနှင့် ဘာသာစကား လေ့ကျင့်ရေးဆော့ဖ်ဝဲ (အလုပ်အကိုင်ပွဲစားအေဂျင်စီ မဟုတ်ပါ)'
-                    : 'Independent SSW Exam-Prep & Keigo Software (Not a recruitment broker)'}
-                </span>
+          {/* 4. Bottom Town Walk Dock + Quiet One-Line Hint (hidden while NPC Dialogue Sheet is open) */}
+          {!activeNpc && (
+            <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
+              <div className="max-w-[540px] mx-auto space-y-2">
+                {!hasMoved && !nearbyMeta && !nearbyNpc && (
+                  <div className="flex justify-center">
+                    <div className="px-4 py-1.5 rounded-full bg-[#12141A]/82 backdrop-blur-md border border-white/10 text-[11px] sm:text-xs text-[#F5F2EC] shadow-md text-center">
+                      <span className={isMy ? 'font-my-body' : ''}>
+                        {isMy
+                          ? 'လက်ဖြင့်ဆွဲ၍ လမ်းလျှောက်ပါ — အဆောက်အဦ သို့မဟုတ် NPC ကို နှိပ်ပါ'
+                          : 'Drag to walk around — tap any building or villager'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <nav className="pointer-events-auto rounded-[22px] bg-[#12141A]/90 backdrop-blur-md border border-white/10 p-1.5 grid grid-cols-5 gap-1 shadow-2xl">
+                  {TOWN_BUILDINGS.map((b) => {
+                    const Icon = b.icon;
+                    const isNear = nearbyBuilding === b.id;
+                    const isRec = recommendedBuilding === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => handleWalkToBuilding(b.id)}
+                        className={`relative flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-2xl transition cursor-pointer ${
+                          isNear
+                            ? 'bg-[#242836] text-[#F5F2EC]'
+                            : 'text-[#A1A6B4] hover:bg-[#1B1E27] hover:text-[#F5F2EC]'
+                        }`}
+                      >
+                        {isRec && !isNear && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full absolute top-1.5 right-2"
+                            style={{ backgroundColor: b.accent }}
+                          />
+                        )}
+                        <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={2.2} />
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-bold truncate max-w-full ${
+                            b.id === 'resume'
+                              ? 'font-jp'
+                              : isMy
+                                ? 'font-my-heading'
+                                : 'font-latin'
+                          }`}
+                        >
+                          {isMy ? b.dockMy : b.dockEn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </nav>
               </div>
-              <div className="flex items-center gap-4 shrink-0">
-                <a href="./admin.html" className="text-slate-400 hover:text-white">
-                  Admin Console
-                </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    setInstallOpen(true);
-                  }}
-                  className="text-[#22C59B] hover:underline cursor-pointer"
-                >
-                  Install PWA
-                </button>
-              </div>
-            </footer>
-          </main>
+            </div>
+          )}
         </>
       )}
 
-      {/* ===== ACTIVE SHRINE STATION MODES (FROSTED OVER LIVE 3D SHRINE) ===== */}
+      {/* ===== FULL-SCREEN BUILDING INTERIOR (WHEN INSIDE A BUILDING) ===== */}
       {station !== 'home' && (
-        <main className="relative z-10 max-w-6xl mx-auto px-3 sm:px-4 pt-4 sm:pt-6 pb-8 space-y-4">
-          {/* Station Return-to-3D-World Bar + Quick Shrine Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 no-print">
-            <button
-              type="button"
-              onClick={() => navigateToStation('home')}
-              className="px-3.5 py-2 rounded-xl bg-[#080E1C]/86 backdrop-blur-md border border-slate-700/70 hover:border-[#EAB354] text-xs font-bold text-white flex items-center gap-2 cursor-pointer transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#EAB354]" />
-              <Compass className="w-3.5 h-3.5 text-[#22C59B]" />
-              <span className={isMy ? 'font-my-heading' : ''}>
-                {isMy ? '3D ကမ္ဘာသို့ ပြန်သွားရန်' : 'Return to 3D World'}
-              </span>
-            </button>
+        <div className="fixed inset-0 z-40 bg-[#12141A] overflow-y-auto">
+          {/* Clean 52px Interior Top Bar (hidden when ExamSimulator is in full-viewport quiz) */}
+          {!examQuizActive && (
+            <header className="sticky top-0 z-30 h-[52px] bg-[#12141A]/92 backdrop-blur-md border-b border-[#242836] px-3 sm:px-5 flex items-center justify-between gap-2 no-print">
+              <button
+                type="button"
+                onClick={handleExitToTown}
+                className="h-9 px-3 rounded-xl bg-[#242836] hover:bg-[#2E3342] text-xs font-bold text-[#F5F2EC] flex items-center gap-1.5 cursor-pointer transition shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4 text-[#F0B44C]" strokeWidth={2.4} />
+                <span className={isMy ? 'font-my-heading' : ''}>
+                  {isMy ? 'မြို့ထဲသို့ ပြန်ထွက်မည်' : 'Exit to Town'}
+                </span>
+              </button>
 
-            {/* Desktop Quick Shrine Switcher */}
-            <div className="hidden md:flex items-center gap-1.5 p-1 rounded-xl bg-[#080E1C]/84 backdrop-blur-md border border-slate-700/60">
-              {SHRINE_DIRECTORY.map((sh) => {
-                const isActive = station === sh.id;
-                return (
-                  <button
-                    key={sh.id}
-                    type="button"
-                    onClick={() => navigateToStation(sh.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                      isActive
-                        ? 'bg-[#16223A] text-white border border-slate-600'
-                        : 'text-slate-400 hover:text-white'
+              {activeBuildingMeta && (
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`text-xs sm:text-sm font-bold text-[#F5F2EC] truncate ${
+                      isMy ? 'font-my-heading' : ''
                     }`}
                   >
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: sh.accent }}
-                    />
-                    <span className={isMy ? 'font-my-heading' : ''}>{isMy ? sh.my : sh.en}</span>
-                  </button>
-                );
-              })}
-            </div>
+                    {isMy ? activeBuildingMeta.titleMy : activeBuildingMeta.titleEn}
+                  </span>
+                  <span className="hidden sm:inline font-jp text-xs font-semibold text-[#F0B44C] shrink-0">
+                    {activeBuildingMeta.jp}
+                  </span>
+                </div>
+              )}
 
-            {activeShrineMeta && (
-              <div className="md:hidden px-3 py-1.5 rounded-xl bg-[#080E1C]/86 backdrop-blur-md border border-slate-700/60 text-xs font-semibold text-white flex items-center gap-1.5">
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: activeShrineMeta.accent }}
-                />
-                <span className="font-jp text-slate-300">{activeShrineMeta.jp}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  setLang(lang === 'my' ? 'en' : 'my');
+                }}
+                className="h-9 px-3 rounded-xl bg-[#1B1E27] hover:bg-[#242836] text-xs font-bold text-[#F5F2EC] cursor-pointer transition shrink-0"
+              >
+                {lang === 'my' ? 'EN' : 'မြန်မာ'}
+              </button>
+            </header>
+          )}
+
+          {/* Clean Interior Study Canvas */}
+          <main className="max-w-5xl mx-auto px-4 pt-5 pb-14 space-y-5">
+            {/* Quiet Live Admin Announcement inside Exam Hall */}
+            {station === 'exam' && !examQuizActive && (settings.announcement_my || settings.announcement_en) && (
+              <div className="rounded-2xl bg-[#1B1E27] px-4 py-2.5 flex items-center justify-between gap-3 no-print">
+                <p className={`text-xs text-[#A1A6B4] leading-relaxed ${isMy ? 'font-my-body' : ''}`}>
+                  {isMy ? settings.announcement_my : settings.announcement_en}
+                </p>
               </div>
             )}
-          </div>
 
-          {/* Frosted Dark-Glass Station Container */}
-          <div className="bg-[#080E1C]/86 backdrop-blur-md border border-slate-700/60 rounded-3xl p-4 sm:p-6 shadow-2xl">
             {station === 'exam' && (
               <ExamSimulator
                 questions={allQuestions}
                 lang={lang}
                 student={student}
-                initialSector={examInitSector}
-                onRequireUpgrade={() => navigateToStation('pro')}
-                onAttemptSaved={() => student && studentToken && syncStudentProfile(student.phone, studentToken)}
+                unitScores={unitScores}
+                onSessionActiveChange={setExamQuizActive}
+                onUnitCompleted={handleUnitCompleted}
+                onRequireUpgrade={() => handleEnterBuilding('pro')}
+                onAttemptSaved={() =>
+                  student && studentToken && syncStudentProfile(student.phone, studentToken)
+                }
                 onGameEvent={handleGameEvent}
               />
             )}
@@ -1220,7 +1297,7 @@ export default function App() {
                 scenarios={KEIGO_SCENARIOS}
                 lang={lang}
                 student={student}
-                onRequireUpgrade={() => navigateToStation('pro')}
+                onRequireUpgrade={() => handleEnterBuilding('pro')}
                 onGameEvent={handleGameEvent}
               />
             )}
@@ -1231,8 +1308,8 @@ export default function App() {
                 lang={lang}
                 student={student}
                 initialSubTab={station === 'resume' ? 'resume' : 'vocab'}
-                onSubTabChange={(sub) => navigateToStation(sub)}
-                onRequireUpgrade={() => navigateToStation('pro')}
+                onSubTabChange={(sub) => setStation(sub)}
+                onRequireUpgrade={() => handleEnterBuilding('pro')}
                 onGameEvent={handleGameEvent}
               />
             )}
@@ -1243,42 +1320,258 @@ export default function App() {
                 settings={settings}
                 student={student}
                 payments={payments}
+                questionCount={totalQuestionDisplay}
+                lessonCount={LESSON_MODULES.length}
+                keigoCount={KEIGO_SCENARIOS.length}
+                vocabCount={VOCAB_DECK.length}
                 onRequireAuth={() => setAuthOpen(true)}
-                onPaymentSubmitted={() => student && studentToken && syncStudentProfile(student.phone, studentToken)}
+                onPaymentSubmitted={() =>
+                  student && studentToken && syncStudentProfile(student.phone, studentToken)
+                }
                 onStudentUpdated={(s) => {
                   setStudent(s);
                   localStorage.setItem('kp_student', JSON.stringify(s));
                 }}
               />
             )}
-          </div>
-        </main>
+          </main>
+        </div>
       )}
 
-      {/* Arcade Mobile Bottom Game Dock */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#060A15]/88 backdrop-blur-md border-t border-slate-700/60 safe-bottom no-print">
-        <div className="grid grid-cols-5 px-1 pt-1.5">
-          {dockItems.map((item) => {
-            const Icon = item.icon;
-            const active = item.matchStations.includes(station);
-            return (
+      {/* ===== STUDENT PROGRESS, DAILY QUESTS & ACCOUNT DRAWER ===== */}
+      {profileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 no-print"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setProfileOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-[28px] sm:rounded-[28px] bg-[#1B1E27] shadow-2xl max-h-[88vh] overflow-y-auto safe-bottom">
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between px-6 pt-6 pb-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-[#242836] flex items-center justify-center shrink-0">
+                  <Award
+                    className={`w-5 h-5 ${student?.is_pro ? 'text-[#28C295]' : 'text-[#F0B44C]'}`}
+                    strokeWidth={2.2}
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    className={`text-base font-bold text-[#F5F2EC] truncate ${
+                      isMy ? 'font-my-heading' : ''
+                    }`}
+                  >
+                    {student ? student.name : isMy ? 'ကျောင်းသား မှတ်တမ်း' : 'Student Progress'}
+                  </h3>
+                  <p className="text-xs text-[#A1A6B4] font-latin truncate">
+                    {student
+                      ? `${student.phone} (${student.is_pro ? 'PRO' : 'FREE'})`
+                      : `LV ${rankInfo.level} (${rankInfo.xp} XP)`}
+                  </p>
+                </div>
+              </div>
               <button
-                key={item.id}
                 type="button"
-                onClick={() => navigateToStation(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition cursor-pointer ${
-                  active ? 'text-[#E64860] bg-[#E64860]/10' : 'text-slate-400'
-                }`}
+                onClick={() => setProfileOpen(false)}
+                className="w-9 h-9 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center cursor-pointer"
+                aria-label="Close"
               >
-                <Icon className="w-5 h-5" />
-                <span className={`text-[10px] font-semibold truncate max-w-full ${isMy ? 'font-my-heading' : ''}`}>
-                  {isMy ? item.my : item.en}
-                </span>
+                <X className="w-4 h-4" strokeWidth={2.2} />
               </button>
-            );
-          })}
+            </div>
+
+            <div className="px-6 pb-6 space-y-5">
+              {/* Rank & Level Progress Card */}
+              <div className="rounded-2xl bg-[#0D0F14] p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <span className={`font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
+                    <span className="font-jp text-[#F0B44C] mr-1.5">{rankInfo.titleJp}</span>
+                    {isMy ? rankInfo.titleMy : rankInfo.titleEn}
+                  </span>
+                  <span className="font-latin font-bold text-[#28C295] shrink-0">
+                    LV {rankInfo.level}
+                  </span>
+                </div>
+                <div className="h-2.5 rounded-full bg-[#1B1E27] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#28C295] transition-all duration-500"
+                    style={{ width: `${Math.max(rankInfo.progressPercent, 6)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[#A1A6B4] font-latin">
+                  <span>{rankInfo.xp} XP</span>
+                  <span>
+                    {Math.max(1, gameState.streakDays)}{' '}
+                    {isMy ? 'ရက်ဆက်တိုက်' : 'day streak'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Today's Practice Goals */}
+              <div className="space-y-2.5">
+                <h4
+                  className={`text-sm font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}
+                >
+                  {isMy ? 'ယနေ့ လေ့ကျင့်ရေး ပန်းတိုင်များ' : 'Today’s Practice Goals'}
+                </h4>
+                <div className="space-y-2.5">
+                  {gameState.dailyQuests.map((quest) => {
+                    const pct = Math.min(100, Math.round((quest.progress / quest.target) * 100));
+                    const canClaim = !quest.claimed && quest.progress >= quest.target;
+                    const targetBuilding: BuildingId =
+                      quest.event === 'answer'
+                        ? 'exam'
+                        : quest.event === 'keigo'
+                          ? 'keigo'
+                          : 'vocab';
+                    return (
+                      <div key={quest.id} className="rounded-2xl bg-[#0D0F14] p-3.5 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-xs font-bold text-[#F5F2EC] ${
+                              isMy ? 'font-my-heading' : ''
+                            }`}
+                          >
+                            {isMy ? quest.titleMy : quest.titleEn}
+                          </span>
+                          <span className="text-[11px] font-extrabold font-latin text-[#F0B44C] shrink-0">
+                            +{quest.rewardXp} XP
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="flex-1 space-y-1">
+                            <div className="h-2 rounded-full bg-[#1B1E27] overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-300"
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundColor:
+                                    quest.claimed || canClaim ? '#28C295' : '#F0B44C',
+                                }}
+                              />
+                            </div>
+                            <div className="text-[10px] font-latin text-[#A1A6B4]">
+                              {quest.progress} / {quest.target}
+                            </div>
+                          </div>
+                          {canClaim ? (
+                            <button
+                              type="button"
+                              onClick={() => handleClaimQuest(quest.id)}
+                              className="btn-tactile btn-gold px-3 min-h-[36px] rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                            >
+                              {isMy ? 'XP ယူမည်' : 'Claim'}
+                            </button>
+                          ) : quest.claimed ? (
+                            <span className="text-xs font-bold text-[#28C295] flex items-center gap-1 shrink-0">
+                              <CheckCircle2 className="w-4 h-4" strokeWidth={2.2} />
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileOpen(false);
+                                handleWalkToBuilding(targetBuilding);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-[#242836] text-xs font-bold text-[#F5F2EC] cursor-pointer shrink-0"
+                            >
+                              {isMy ? 'သွားမည်' : 'Go'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Recent Exam Attempts (when signed in) */}
+              {student && attempts.length > 0 && (
+                <div className="space-y-2">
+                  <h4
+                    className={`text-sm font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}
+                  >
+                    {isMy ? 'နောက်ဆုံး စာမေးပွဲရလဒ်များ' : 'Recent Exam History'}
+                  </h4>
+                  <div className="space-y-1.5">
+                    {attempts.slice(0, 3).map((att, idx) => (
+                      <div
+                        key={att.id || idx}
+                        className="rounded-xl bg-[#0D0F14] px-3.5 py-2.5 flex items-center justify-between text-xs"
+                      >
+                        <span className="text-[#A1A6B4] font-latin">{att.sector}</span>
+                        <span
+                          className={`font-extrabold font-latin ${
+                            att.score_pct >= 60 ? 'text-[#28C295]' : 'text-[#E5534B]'
+                          }`}
+                        >
+                          {att.score_pct}% ({att.correct_count}/{att.total_count})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Account Actions */}
+              {!student ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    setAuthOpen(true);
+                  }}
+                  className="btn-tactile btn-vermilion w-full min-h-[50px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <User className="w-4 h-4" strokeWidth={2.2} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'ကျောင်းသားအကောင့် ဝင်မည် / ဖွင့်မည်' : 'Sign In or Create Account'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="btn-tactile btn-neutral w-full min-h-[48px] rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" strokeWidth={2.2} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'အကောင့်မှ ထွက်မည်' : 'Sign Out'}
+                  </span>
+                </button>
+              )}
+
+              {/* Quiet Utility Footer */}
+              <div className="pt-2 border-t border-[#242836] flex items-center justify-between text-xs text-[#A1A6B4]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    setInstallOpen(true);
+                  }}
+                  className="text-[#28C295] font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <span>{isMy ? 'Offline App ထည့်ရန်' : 'Install App'}</span>
+                </button>
+                <a
+                  href="./admin.html"
+                  className="text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center gap-1"
+                >
+                  <Settings className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <span>Admin</span>
+                </a>
+              </div>
+              <p className="text-[11px] text-[#6E6C67] font-my-body">
+                {isMy
+                  ? 'KaigoPass AI သည် ဂျပန် SSW စာမေးပွဲနှင့် ဘာသာစကား လေ့ကျင့်ရေးဆော့ဖ်ဝဲဖြစ်ပြီး အလုပ်အကိုင်ပွဲစားအေဂျင်စီ မဟုတ်ပါ။'
+                  : 'KaigoPass AI is independent SSW exam-prep software (not a recruitment agency).'}
+              </p>
+            </div>
+          </div>
         </div>
-      </nav>
+      )}
 
       {/* Modals */}
       <InstallSheet

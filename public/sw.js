@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v1';
+const CACHE_NAME = 'kaigopass-pwa-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -14,7 +14,8 @@ const CORE_ASSETS = [
   './fonts/myanmarsanpya.woff2',
   './fonts/padauk-regular.woff2',
   './fonts/padauk-medium.woff2',
-  './fonts/padauk-bold.woff2'
+  './fonts/padauk-bold.woff2',
+  './data/question-bank-full.json'
 ];
 
 self.addEventListener('install', (event) => {

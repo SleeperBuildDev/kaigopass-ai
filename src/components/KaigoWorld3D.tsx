@@ -1,261 +1,452 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  BUILDING_SPECS,
+  KYOTO,
+  VoxelBuilder,
+  buildTownBuildings,
+  createStudentAvatar,
+  createToonKit,
+  createTwilightBackdrop,
+  drawBuildingSignCanvas,
+  jitter,
+  type BuildingId,
+  type BuiltBuilding,
+} from './kaigoVoxel';
+import {
+  blendPalettes,
+  getPaletteForMode,
+  type DayPeriodMode,
+  type DaytimePalette,
+  type ResolvedDayPeriod,
+} from './kaigoDaytime';
+import { buildTownProps, type TownPropsBundle } from './kaigoProps';
+import {
+  buildTownNpcs,
+  type NpcDialogueLine,
+  type NpcProfile,
+  type TownNpcsBundle,
+} from './kaigoNpcs';
 
-export type WorldStation = 'home' | 'exam' | 'keigo' | 'vocab' | 'resume' | 'pro';
-export type InteractiveStation = Exclude<WorldStation, 'home'>;
+export type { BuildingId, DayPeriodMode, ResolvedDayPeriod, NpcProfile, NpcDialogueLine };
+export type WorldStation = 'home' | BuildingId;
 
 export interface WorldEffectSignal {
   type: 'correct' | 'wrong' | 'levelup';
   seq: number;
 }
 
+export interface WalkTargetCommand {
+  building: BuildingId;
+  autoEnter: boolean;
+  seq: number;
+}
+
+export interface PlayerMapSnapshot {
+  x: number;
+  z: number;
+  heading: number;
+  nearbyBuilding: BuildingId | null;
+}
+
 export interface KaigoWorld3DProps {
   activeStation: WorldStation;
   lang: 'my' | 'en';
   level: number;
+  litLanterns?: number;
+  recommendedBuilding?: BuildingId;
+  dayPeriod?: DayPeriodMode;
+  activeNpcId?: string | null;
   effectSignal: WorldEffectSignal | null;
+  walkCommand?: WalkTargetCommand | null;
   interactive?: boolean;
-  onSelectStation: (station: WorldStation) => void;
+  onEnterBuilding?: (building: BuildingId) => void;
+  onNearbyBuildingChange?: (building: BuildingId | null) => void;
+  onPlayerMove?: (snap: PlayerMapSnapshot) => void;
+  onSelectStation?: (station: WorldStation) => void;
+  onDayPeriodResolved?: (p: ResolvedDayPeriod) => void;
+  onTalkNpc?: (npc: NpcProfile) => void;
+  onNearbyNpcChange?: (npc: NpcProfile | null) => void;
 }
 
-interface ShrineConfig {
-  id: InteractiveStation;
-  position: [number, number, number];
-  pinHeight: number;
-  accentHex: number;
-  accentCss: string;
-  labelEn: string;
-  labelMy: string;
-  jp: string;
-  cameraPos: [number, number, number];
-  cameraTarget: [number, number, number];
-}
+// ============================================================================
+// Town Navigation & Collision (Maya nav.js A* + smooth per-axis sliding)
+// ============================================================================
+type Obstacle =
+  | { type: 'box'; minX: number; maxX: number; minZ: number; maxZ: number }
+  | { type: 'circle'; x: number; z: number; r: number };
 
-const SHRINE_CONFIGS: readonly ShrineConfig[] = [
-  {
-    id: 'exam',
-    position: [-3.3, 0.1, 1.2],
-    pinHeight: 2.85,
-    accentHex: 0xe64860,
-    accentCss: '#E64860',
-    labelEn: 'CBT Pagoda',
-    labelMy: 'CBT စာမေးပွဲ',
-    jp: '試験塔',
-    cameraPos: [-5.6, 2.85, 4.7],
-    cameraTarget: [-3.3, 1.35, 1.2],
-  },
-  {
-    id: 'keigo',
-    position: [3.3, 0.1, 1.2],
-    pinHeight: 2.55,
-    accentHex: 0x22c59b,
-    accentCss: '#22C59B',
-    labelEn: 'Keigo Dojo',
-    labelMy: 'Keigo ဒိုဂျို',
-    jp: '敬語道場',
-    cameraPos: [5.6, 2.85, 4.7],
-    cameraTarget: [3.3, 1.25, 1.2],
-  },
-  {
-    id: 'vocab',
-    position: [-2.9, 0.1, -2.4],
-    pinHeight: 2.7,
-    accentHex: 0xeab354,
-    accentCss: '#EAB354',
-    labelEn: 'Kanji Relic',
-    labelMy: 'Kanji ဝေါဟာရ',
-    jp: '漢字碑',
-    cameraPos: [-5.3, 2.9, 0.8],
-    cameraTarget: [-2.9, 1.35, -2.4],
-  },
-  {
-    id: 'resume',
-    position: [2.9, 0.1, -2.4],
-    pinHeight: 2.6,
-    accentHex: 0x6366f1,
-    accentCss: '#818CF8',
-    labelEn: 'JIS Forge',
-    labelMy: 'JIS ကိုယ်ရေး',
-    jp: '履歴書殿',
-    cameraPos: [5.3, 2.9, 0.8],
-    cameraTarget: [2.9, 1.3, -2.4],
-  },
-  {
-    id: 'pro',
-    position: [0, 0.35, -4.1],
-    pinHeight: 3.05,
-    accentHex: 0xf59e0b,
-    accentCss: '#EAB354',
-    labelEn: 'Tokyo Pro Gate',
-    labelMy: 'Tokyo Pro ဂိတ်',
-    jp: '東京門',
-    cameraPos: [0, 3.05, 1.35],
-    cameraTarget: [0, 1.55, -4.1],
-  },
+const TOWN_BOUNDS = { minX: -17.0, maxX: 17.0, minZ: -13.5, maxZ: 16.0 };
+const NAV_CELL = 0.48;
+const PLAYER_RADIUS = 0.36;
+const WALK_SPEED = 4.7;
+
+// 6 Progress-Lit Stepping-Stone Toro Lanterns along Main Sakura Avenue curbs (zero overlap with props/NPCs!)
+const TORO_LANTERN_POSITIONS: ReadonlyArray<[number, number]> = [
+  [-2.15, -4.2],
+  [2.15, -4.2],
+  [-2.15, -1.6],
+  [2.15, -1.6],
+  [-2.15, 6.8],
+  [2.15, 6.8],
 ];
 
-const SHRINE_MAP: Record<InteractiveStation, ShrineConfig> = {
-  exam: SHRINE_CONFIGS[0],
-  keigo: SHRINE_CONFIGS[1],
-  vocab: SHRINE_CONFIGS[2],
-  resume: SHRINE_CONFIGS[3],
-  pro: SHRINE_CONFIGS[4],
-};
+// 28 deterministic screen-space falling pink Sakura petals (zero per-render allocations!)
+const SCREEN_SAKURA_PETALS: ReadonlyArray<{
+  left: string;
+  size: number;
+  duration: number;
+  delay: number;
+  sway: number;
+  color: string;
+  opacity: number;
+}> = Array.from({ length: 28 }, (_, i) => {
+  const colors = ['#FFB7CE', '#FFD6E4', '#F59AB7', '#FFE4EE', '#F088AA'];
+  return {
+    left: `${((i * 37 + 5) % 98)}%`,
+    size: 10 + (i % 5) * 2.4,
+    duration: 7.4 + (i % 7) * 1.25,
+    delay: -((i * 1.37) % 12),
+    sway: 36 + (i % 6) * 18,
+    color: colors[i % colors.length],
+    opacity: 0.72 + (i % 3) * 0.1,
+  };
+});
 
-interface ShrineRuntime {
-  id: InteractiveStation;
-  group: THREE.Group;
-  crystal: THREE.Object3D;
-  ring: THREE.Object3D;
-  secondaryRing?: THREE.Object3D;
-  plinthGlowMat: THREE.MeshStandardMaterial;
-  crystalMat: THREE.MeshStandardMaterial;
-  haloSprite?: THREE.Sprite;
-  light: THREE.PointLight;
-  baseLightIntensity: number;
-  crystalBaseY: number;
-  pinAnchor: THREE.Vector3;
-  burstOrigin: THREE.Vector3;
+function hitsObstacle(obstacles: readonly Obstacle[], x: number, z: number, radius: number): boolean {
+  for (let i = 0; i < obstacles.length; i++) {
+    const o = obstacles[i];
+    if (o.type === 'circle') {
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const rr = o.r + radius;
+      if (dx * dx + dz * dz < rr * rr) return true;
+    } else {
+      const qx = Math.max(o.minX, Math.min(x, o.maxX));
+      const qz = Math.max(o.minZ, Math.min(z, o.maxZ));
+      const dx = x - qx;
+      const dz = z - qz;
+      if (dx * dx + dz * dz < radius * radius) return true;
+    }
+  }
+  return false;
 }
 
-interface SakuraPetalData {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  spinX: number;
-  spinY: number;
-  spinZ: number;
-  phase: number;
-  scale: number;
+interface TownNavigator {
+  pos: THREE.Vector2;
+  vel: THREE.Vector2;
+  heading: number;
+  speed: number;
+  isAutoWalking: boolean;
+  goTo: (tx: number, tz: number, onDone?: (arrived: boolean) => void) => void;
+  stop: () => void;
+  update: (dt: number, stick: THREE.Vector2 | null) => number;
 }
 
-interface BurstParticleData {
-  active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  rotX: number;
-  rotY: number;
-  spinX: number;
-  spinY: number;
-  life: number;
-  maxLife: number;
-  baseScale: number;
+function createTownNavigator(obstacles: readonly Obstacle[], startX: number, startZ: number): TownNavigator {
+  const b = TOWN_BOUNDS;
+  const cols = Math.ceil((b.maxX - b.minX) / NAV_CELL) + 1;
+  const rows = Math.ceil((b.maxZ - b.minZ) / NAV_CELL) + 1;
+  const blocked = new Uint8Array(cols * rows);
+
+  const cx = (i: number) => b.minX + i * NAV_CELL;
+  const cz = (j: number) => b.minZ + j * NAV_CELL;
+
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      blocked[j * cols + i] = hitsObstacle(obstacles, cx(i), cz(j), PLAYER_RADIUS + 0.05) ? 1 : 0;
+    }
+  }
+
+  const pos = new THREE.Vector2(startX, startZ);
+  const vel = new THREE.Vector2();
+  const desired = new THREE.Vector2();
+  const tmp = new THREE.Vector2();
+
+  let heading = 0; // faces +Z initially to greet the player
+  let speed = 0;
+  let path: THREE.Vector2[] | null = null;
+  let pathIdx = 0;
+  let onArrive: ((arrived: boolean) => void) | null = null;
+  let stuckTimer = 0;
+
+  const cellOf = (x: number, z: number): [number, number] => [
+    THREE.MathUtils.clamp(Math.round((x - b.minX) / NAV_CELL), 0, cols - 1),
+    THREE.MathUtils.clamp(Math.round((z - b.minZ) / NAV_CELL), 0, rows - 1),
+  ];
+
+  const nearestFree = (i: number, j: number): [number, number] => {
+    if (!blocked[j * cols + i]) return [i, j];
+    for (let r = 1; r < 14; r++) {
+      for (let dj = -r; dj <= r; dj++) {
+        for (let di = -r; di <= r; di++) {
+          const ni = i + di;
+          const nj = j + dj;
+          if (ni >= 0 && nj >= 0 && ni < cols && nj < rows && !blocked[nj * cols + ni]) {
+            return [ni, nj];
+          }
+        }
+      }
+    }
+    return [i, j];
+  };
+
+  const clearLine = (a: THREE.Vector2, c: THREE.Vector2): boolean => {
+    const dist = a.distanceTo(c);
+    const steps = Math.ceil(dist / (NAV_CELL * 0.5));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      if (hitsObstacle(obstacles, a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t, PLAYER_RADIUS + 0.03)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const smoothPath = (pts: THREE.Vector2[]): THREE.Vector2[] => {
+    if (pts.length < 3) return pts;
+    const out = [pts[0]];
+    let k = 0;
+    while (k < pts.length - 1) {
+      let far = k + 1;
+      for (let m = pts.length - 1; m > k + 1; m--) {
+        if (clearLine(pts[k], pts[m])) {
+          far = m;
+          break;
+        }
+      }
+      out.push(pts[far]);
+      k = far;
+    }
+    return out;
+  };
+
+  const astar = (sx: number, sz: number, tx: number, tz: number): THREE.Vector2[] | null => {
+    const [si, sj] = nearestFree(...cellOf(sx, sz));
+    const [ti, tj] = nearestFree(...cellOf(tx, tz));
+    const startIdx = si + sj * cols;
+    const goalIdx = ti + tj * cols;
+
+    const total = cols * rows;
+    const gScore = new Float32Array(total).fill(Infinity);
+    const fScore = new Float32Array(total).fill(Infinity);
+    const cameFrom = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+    const inOpen = new Uint8Array(total);
+
+    const open: number[] = [startIdx];
+    inOpen[startIdx] = 1;
+    gScore[startIdx] = 0;
+    fScore[startIdx] = Math.hypot(ti - si, tj - sj);
+
+    while (open.length > 0) {
+      let best = 0;
+      for (let k = 1; k < open.length; k++) {
+        if (fScore[open[k]] < fScore[open[best]]) best = k;
+      }
+      const cur = open[best];
+      open.splice(best, 1);
+      inOpen[cur] = 0;
+      if (cur === goalIdx) break;
+      closed[cur] = 1;
+
+      const ci = cur % cols;
+      const cj = (cur / cols) | 0;
+
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (di === 0 && dj === 0) continue;
+          const ni = ci + di;
+          const nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+          const n = ni + nj * cols;
+          if (blocked[n] || closed[n]) continue;
+          if (di !== 0 && dj !== 0 && (blocked[ci + di + cj * cols] || blocked[ci + (cj + dj) * cols])) {
+            continue;
+          }
+          const nextG = gScore[cur] + (di !== 0 && dj !== 0 ? 1.414 : 1);
+          if (nextG < gScore[n]) {
+            gScore[n] = nextG;
+            cameFrom[n] = cur;
+            fScore[n] = nextG + Math.hypot(ti - ni, tj - nj);
+            if (!inOpen[n]) {
+              open.push(n);
+              inOpen[n] = 1;
+            }
+          }
+        }
+      }
+    }
+
+    if (cameFrom[goalIdx] === -1 && goalIdx !== startIdx) return null;
+
+    const pts: THREE.Vector2[] = [];
+    for (let c = goalIdx; c !== -1; c = cameFrom[c]) {
+      pts.push(new THREE.Vector2(cx(c % cols), cz((c / cols) | 0)));
+    }
+    pts.reverse();
+    if (!hitsObstacle(obstacles, tx, tz, PLAYER_RADIUS)) {
+      pts[pts.length - 1] = new THREE.Vector2(tx, tz);
+    }
+    return smoothPath(pts);
+  };
+
+  return {
+    pos,
+    vel,
+    get heading() {
+      return heading;
+    },
+    set heading(h: number) {
+      heading = h;
+    },
+    get speed() {
+      return speed;
+    },
+    get isAutoWalking() {
+      return path !== null;
+    },
+    goTo(tx, tz, onDone) {
+      const clampedX = THREE.MathUtils.clamp(tx, b.minX + 0.3, b.maxX - 0.3);
+      const clampedZ = THREE.MathUtils.clamp(tz, b.minZ + 0.3, b.maxZ - 0.3);
+      if (Math.hypot(clampedX - pos.x, clampedZ - pos.y) < 0.38) {
+        path = null;
+        onArrive = null;
+        onDone?.(true);
+        return;
+      }
+      path = astar(pos.x, pos.y, clampedX, clampedZ);
+      pathIdx = 1;
+      onArrive = onDone ?? null;
+      stuckTimer = 0;
+      if (!path) {
+        const cb = onArrive;
+        onArrive = null;
+        cb?.(false);
+      } else if (path.length < 2) {
+        path = null;
+        const cb = onArrive;
+        onArrive = null;
+        cb?.(true);
+      }
+    },
+    stop() {
+      path = null;
+      onArrive = null;
+      stuckTimer = 0;
+    },
+    update(dt, stick) {
+      desired.set(0, 0);
+
+      if (stick && stick.lengthSq() > 0.003) {
+        path = null;
+        onArrive = null;
+        desired.set(stick.x, -stick.y); // screen up = north (-Z)
+        if (desired.lengthSq() > 1) desired.normalize();
+        desired.multiplyScalar(WALK_SPEED);
+      } else if (path) {
+        const waypoint = path[pathIdx];
+        tmp.subVectors(waypoint, pos);
+        const dist = tmp.length();
+        const isLast = pathIdx === path.length - 1;
+
+        if (dist < (isLast ? 0.18 : 0.38)) {
+          if (isLast) {
+            path = null;
+            const cb = onArrive;
+            onArrive = null;
+            cb?.(true);
+          } else {
+            pathIdx++;
+          }
+        } else {
+          const slow = isLast ? Math.min(1, dist / 0.78) : 1;
+          desired.copy(tmp).divideScalar(dist).multiplyScalar(WALK_SPEED * Math.max(0.42, slow));
+        }
+      }
+
+      const k = 1 - Math.exp(-dt * 12);
+      vel.x += (desired.x - vel.x) * k;
+      vel.y += (desired.y - vel.y) * k;
+
+      const nx = pos.x + vel.x * dt;
+      const nz = pos.y + vel.y * dt;
+
+      if (!hitsObstacle(obstacles, nx, pos.y, PLAYER_RADIUS)) pos.x = nx;
+      else vel.x *= 0.2;
+
+      if (!hitsObstacle(obstacles, pos.x, nz, PLAYER_RADIUS)) pos.y = nz;
+      else vel.y *= 0.2;
+
+      pos.x = THREE.MathUtils.clamp(pos.x, b.minX, b.maxX);
+      pos.y = THREE.MathUtils.clamp(pos.y, b.minZ, b.maxZ);
+
+      speed = vel.length();
+
+      if (path && speed < 0.08 && desired.lengthSq() > 0.04) {
+        stuckTimer += dt;
+        if (stuckTimer > 0.55) {
+          stuckTimer = 0;
+          path = null;
+          const cb = onArrive;
+          onArrive = null;
+          cb?.(true);
+        }
+      } else {
+        stuckTimer = 0;
+      }
+
+      if (speed > 0.15) {
+        const targetHeading = Math.atan2(vel.x, vel.y);
+        let diff = targetHeading - heading;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        heading += diff * (1 - Math.exp(-dt * 14));
+      }
+
+      return speed;
+    },
+  };
 }
 
-interface ProjectedPin {
-  id: InteractiveStation;
-  x: number;
-  y: number;
-  visible: boolean;
-}
-
-function createMoonHaloTexture(): THREE.CanvasTexture {
+// ============================================================================
+// Procedural Textures & Petal Geometry Helpers
+// ============================================================================
+function createHaloTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = canvas.height = 96;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 128);
-    grad.addColorStop(0, 'rgba(255, 241, 206, 0.95)');
-    grad.addColorStop(0.28, 'rgba(234, 179, 84, 0.72)');
-    grad.addColorStop(0.55, 'rgba(230, 72, 96, 0.34)');
-    grad.addColorStop(0.82, 'rgba(230, 72, 96, 0.09)');
-    grad.addColorStop(1, 'rgba(6, 10, 21, 0)');
+    const grad = ctx.createRadialGradient(48, 48, 2, 48, 48, 48);
+    grad.addColorStop(0, 'rgba(255, 245, 214, 0.96)');
+    grad.addColorStop(0.28, 'rgba(245, 190, 96, 0.58)');
+    grad.addColorStop(0.65, 'rgba(240, 152, 68, 0.16)');
+    grad.addColorStop(1, 'rgba(240, 152, 68, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 96, 96);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-function createStarTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    grad.addColorStop(0.35, 'rgba(236, 244, 255, 0.75)');
-    grad.addColorStop(1, 'rgba(236, 244, 255, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createRadialGlowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-    grad.addColorStop(0.24, 'rgba(255, 255, 255, 0.62)');
-    grad.addColorStop(0.56, 'rgba(255, 255, 255, 0.18)');
-    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createContactShadowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(2, 5, 14, 0.72)');
-    grad.addColorStop(0.5, 'rgba(2, 5, 14, 0.34)');
-    grad.addColorStop(1, 'rgba(2, 5, 14, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function getAdaptiveFov(aspect: number): number {
-  if (aspect < 0.85) return 54;
-  if (aspect < 1.15) return 47;
-  return 44;
 }
 
 function createSakuraPetalGeometry(): THREE.BufferGeometry {
-  // Stylized cupped diamond blossom petal
+  // Authentic notched heart-shaped sakura blossom petal
   const positions = new Float32Array([
-    0.0, 0.0, 0.075,
-    0.048, 0.012, 0.01,
-    0.0, 0.008, -0.065,
-    -0.048, 0.012, 0.01,
-    0.0, -0.008, 0.005,
+    0.0, 0.0, 0.095,
+    0.062, 0.016, 0.018,
+    0.032, 0.01, -0.075,
+    0.0, 0.005, -0.048,
+    -0.032, 0.01, -0.075,
+    -0.062, 0.016, 0.018,
+    0.0, -0.009, 0.006,
   ]);
   const indices = [
-    0, 1, 4,
-    1, 2, 4,
-    2, 3, 4,
-    3, 0, 4,
+    0, 1, 6,
+    1, 2, 6,
+    2, 3, 6,
+    3, 4, 6,
+    4, 5, 6,
+    5, 0, 6,
   ];
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -264,96 +455,124 @@ function createSakuraPetalGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function getHomeCameraPose(aspect: number): {
-  pos: [number, number, number];
-  target: [number, number, number];
-} {
-  if (aspect < 0.85) {
-    return {
-      pos: [0, 7.25, 14.9],
-      target: [0, -0.5, -0.95],
-    };
-  }
-  if (aspect < 1.15) {
-    return {
-      pos: [0, 6.0, 12.2],
-      target: [0, -0.2, -0.85],
-    };
-  }
-  return {
-    pos: [0, 5.25, 10.8],
-    target: [0, -0.15, -0.85],
-  };
+function clampLit(litLanterns: number | undefined, level: number): number {
+  const raw = typeof litLanterns === 'number' && Number.isFinite(litLanterns) ? litLanterns : level;
+  return Math.min(6, Math.max(1, Math.round(raw)));
 }
 
-function getStationCameraPose(
-  station: WorldStation,
-  aspect: number,
-): { pos: [number, number, number]; target: [number, number, number] } {
-  if (station === 'home') {
-    return getHomeCameraPose(aspect);
-  }
-  const cfg = SHRINE_MAP[station];
-  if (aspect < 0.8) {
-    // Slightly wider pullback on narrow mobile viewports
-    const dirX = cfg.cameraPos[0] - cfg.cameraTarget[0];
-    const dirY = cfg.cameraPos[1] - cfg.cameraTarget[1];
-    const dirZ = cfg.cameraPos[2] - cfg.cameraTarget[2];
-    return {
-      pos: [
-        cfg.cameraTarget[0] + dirX * 1.22,
-        cfg.cameraTarget[1] + dirY * 1.18,
-        cfg.cameraTarget[2] + dirZ * 1.22,
-      ],
-      target: cfg.cameraTarget,
-    };
-  }
-  return { pos: cfg.cameraPos, target: cfg.cameraTarget };
-}
-
+// ============================================================================
+// Main Walkable 3D Kyoto Study Town Component
+// ============================================================================
 export function KaigoWorld3D({
   activeStation,
   lang,
   level,
+  litLanterns,
+  recommendedBuilding = 'exam',
+  dayPeriod = 'auto',
+  activeNpcId = null,
   effectSignal,
+  walkCommand,
   interactive = true,
+  onEnterBuilding,
+  onNearbyBuildingChange,
+  onPlayerMove,
   onSelectStation,
+  onDayPeriodResolved,
+  onTalkNpc,
+  onNearbyNpcChange,
 }: KaigoWorld3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const pinRefs = useRef<Partial<Record<InteractiveStation, HTMLButtonElement | null>>>({});
+  const joyRingRef = useRef<HTMLDivElement | null>(null);
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
 
   const activeStationRef = useRef<WorldStation>(activeStation);
+  const langRef = useRef<'my' | 'en'>(lang);
   const interactiveRef = useRef<boolean>(interactive);
-  const levelRef = useRef<number>(level);
-  const onSelectStationRef = useRef<(station: WorldStation) => void>(onSelectStation);
+  const litLanternsRef = useRef<number>(clampLit(litLanterns, level));
+  const recommendedRef = useRef<BuildingId>(recommendedBuilding);
+  const dayPeriodRef = useRef<DayPeriodMode>(dayPeriod);
+  const activeNpcIdRef = useRef<string | null>(activeNpcId);
 
-  const hoveredStationRef = useRef<InteractiveStation | null>(null);
-  const cameraTransitionRef = useRef<boolean>(false);
+  const onEnterRef = useRef<typeof onEnterBuilding>(onEnterBuilding);
+  const onNearbyRef = useRef<typeof onNearbyBuildingChange>(onNearbyBuildingChange);
+  const onMoveRef = useRef<typeof onPlayerMove>(onPlayerMove);
+  const onSelectRef = useRef<typeof onSelectStation>(onSelectStation);
+  const onPeriodResolvedRef = useRef<typeof onDayPeriodResolved>(onDayPeriodResolved);
+  const onTalkNpcRef = useRef<typeof onTalkNpc>(onTalkNpc);
+  const onNearbyNpcRef = useRef<typeof onNearbyNpcChange>(onNearbyNpcChange);
+
   const lastEffectSeqRef = useRef<number>(-1);
+  const lastWalkSeqRef = useRef<number>(-1);
   const triggerEffectRef = useRef<((type: WorldEffectSignal['type']) => void) | null>(null);
-  const syncControlsRef = useRef<(() => void) | null>(null);
+  const triggerWalkRef = useRef<((cmd: WalkTargetCommand) => void) | null>(null);
+  const syncPauseRef = useRef<(() => void) | null>(null);
+  const refreshSignsRef = useRef<(() => void) | null>(null);
+  const syncDaytimeRef = useRef<(() => void) | null>(null);
+  const syncTalkingNpcRef = useRef<((id: string | null) => void) | null>(null);
 
   const [webglFailed, setWebglFailed] = useState(false);
-  const [hoveredPin, setHoveredPin] = useState<InteractiveStation | null>(null);
+  const [overlayLook, setOverlayLook] = useState<DaytimePalette>(() => getPaletteForMode(dayPeriod));
 
   useEffect(() => {
     activeStationRef.current = activeStation;
-    cameraTransitionRef.current = true;
-    syncControlsRef.current?.();
+    syncPauseRef.current?.();
   }, [activeStation]);
 
   useEffect(() => {
+    langRef.current = lang;
+    refreshSignsRef.current?.();
+  }, [lang]);
+
+  useEffect(() => {
     interactiveRef.current = interactive;
-    syncControlsRef.current?.();
   }, [interactive]);
 
   useEffect(() => {
-    levelRef.current = Math.max(1, Math.min(20, level));
-  }, [level]);
+    litLanternsRef.current = clampLit(litLanterns, level);
+  }, [litLanterns, level]);
 
   useEffect(() => {
-    onSelectStationRef.current = onSelectStation;
+    recommendedRef.current = recommendedBuilding;
+  }, [recommendedBuilding]);
+
+  useEffect(() => {
+    dayPeriodRef.current = dayPeriod;
+    syncDaytimeRef.current?.();
+  }, [dayPeriod]);
+
+  useEffect(() => {
+    activeNpcIdRef.current = activeNpcId;
+    syncTalkingNpcRef.current?.(activeNpcId);
+  }, [activeNpcId]);
+
+  useEffect(() => {
+    onEnterRef.current = onEnterBuilding;
+  }, [onEnterBuilding]);
+
+  useEffect(() => {
+    onNearbyRef.current = onNearbyBuildingChange;
+  }, [onNearbyBuildingChange]);
+
+  useEffect(() => {
+    onMoveRef.current = onPlayerMove;
+  }, [onPlayerMove]);
+
+  useEffect(() => {
+    onSelectRef.current = onSelectStation;
   }, [onSelectStation]);
+
+  useEffect(() => {
+    onPeriodResolvedRef.current = onDayPeriodResolved;
+  }, [onDayPeriodResolved]);
+
+  useEffect(() => {
+    onTalkNpcRef.current = onTalkNpc;
+  }, [onTalkNpc]);
+
+  useEffect(() => {
+    onNearbyNpcRef.current = onNearbyNpcChange;
+  }, [onNearbyNpcChange]);
 
   useEffect(() => {
     if (!effectSignal || effectSignal.seq === lastEffectSeqRef.current) return;
@@ -362,1919 +581,1118 @@ export function KaigoWorld3D({
   }, [effectSignal]);
 
   useEffect(() => {
+    if (!walkCommand || walkCommand.seq === lastWalkSeqRef.current) return;
+    lastWalkSeqRef.current = walkCommand.seq;
+    triggerWalkRef.current?.(walkCommand);
+  }, [walkCommand]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     let renderer: THREE.WebGLRenderer | null = null;
-    let controls: OrbitControls | null = null;
+    let scene: THREE.Scene | null = null;
     let timer: THREE.Timer | null = null;
     let resizeObserver: ResizeObserver | null = null;
-    let scene: THREE.Scene | null = null;
-    let envRenderTarget: THREE.WebGLRenderTarget | null = null;
+    let propsBundle: TownPropsBundle | null = null;
+    let npcsBundle: TownNpcsBundle | null = null;
+    let disposed = false;
 
     const cleanupListeners: Array<() => void> = [];
     const extraTextures: THREE.Texture[] = [];
+    const toonKit = createToonKit();
 
     try {
-      const initWidth = Math.max(container.clientWidth, 320);
-      const initHeight = Math.max(container.clientHeight, 320);
-      const initAspect = initWidth / initHeight;
+      const initW = Math.max(container.clientWidth, 320);
+      const initH = Math.max(container.clientHeight, 320);
+      const initDpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
       renderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
         powerPreference: 'high-performance',
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-      renderer.setSize(initWidth, initHeight, false);
-      renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.setPixelRatio(initDpr);
+      renderer.setSize(initW, initH, false);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.18;
+      renderer.toneMappingExposure = 1.04;
+      renderer.shadowMap.enabled = false;
 
-      const domElement = renderer.domElement;
-      domElement.style.width = '100%';
-      domElement.style.height = '100%';
-      domElement.style.display = 'block';
-      container.appendChild(domElement);
+      toonKit.setOutlineResolution(initW * initDpr, initH * initDpr);
 
-      const handleContextLost = (event: Event) => {
-        event.preventDefault();
-      };
-      domElement.addEventListener('webglcontextlost', handleContextLost, false);
-      cleanupListeners.push(() => {
-        domElement.removeEventListener('webglcontextlost', handleContextLost, false);
-      });
+      const canvas = renderer.domElement;
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.display = 'block';
+      canvas.style.touchAction = 'none';
+      canvas.style.cursor = 'pointer';
+      container.appendChild(canvas);
 
-      // Scene + Midnight Kyoto Indigo Sky, Exponential Fog & PMREM RoomEnvironment
+      const handleContextLost = (ev: Event) => ev.preventDefault();
+      canvas.addEventListener('webglcontextlost', handleContextLost, false);
+      cleanupListeners.push(() => canvas.removeEventListener('webglcontextlost', handleContextLost, false));
+
+      // ------------------------------------------------------------------
+      // 1. Scene, 4-Cycle Dynamic Lighting & Sky/Fuji/Sun/Moon Backdrop
+      // ------------------------------------------------------------------
+      let currentPalette: DaytimePalette = getPaletteForMode(dayPeriodRef.current);
+      let targetPalette: DaytimePalette = { ...currentPalette };
+      let lastEmittedPeriod: ResolvedDayPeriod | null = null;
+      let clockRecheckTimer = 30;
+
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x060a15);
-      scene.fog = new THREE.FogExp2(0x060a15, 0.02);
+      scene.background = new THREE.Color(currentPalette.fogColor);
+      const sceneFog = new THREE.FogExp2(currentPalette.fogColor, currentPalette.fogDensity);
+      scene.fog = sceneFog;
 
-      const pmremGenerator = new THREE.PMREMGenerator(renderer);
-      const roomEnv = new RoomEnvironment();
-      envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-      scene.environment = envRenderTarget.texture;
-      scene.environmentIntensity = 0.45;
-      roomEnv.dispose();
-      pmremGenerator.dispose();
-
-      // Shared procedural glow & contact-shadow textures (zero extra HTTP assets)
-      const radialGlowTex = createRadialGlowTexture();
-      const contactShadowTex = createContactShadowTexture();
-      extraTextures.push(radialGlowTex, contactShadowTex);
-
-      const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
-      const contactShadowMat = new THREE.MeshBasicMaterial({
-        map: contactShadowTex,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.78,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-      });
-      const addContactShadow = (
-        parent: THREE.Object3D,
-        x: number,
-        y: number,
-        z: number,
-        size: number,
-      ) => {
-        const quad = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-        quad.rotation.x = -Math.PI / 2;
-        quad.position.set(x, y, z);
-        quad.scale.set(size, size, 1);
-        parent.add(quad);
-      };
-
-      const camera = new THREE.PerspectiveCamera(getAdaptiveFov(initAspect), initAspect, 0.15, 110);
-      const startPose = getStationCameraPose(activeStationRef.current, initAspect);
-      camera.position.set(...startPose.pos);
-
-      const currentTarget = new THREE.Vector3(...startPose.target);
-      camera.lookAt(currentTarget);
-
-      controls = new OrbitControls(camera, domElement);
-      controls.target.copy(currentTarget);
-      controls.enableDamping = true;
-      controls.dampingFactor = 0.065;
-      controls.enablePan = false;
-      controls.enableZoom = false;
-      controls.minDistance = 6.2;
-      controls.maxDistance = 18.5;
-      controls.minPolarAngle = 0.36;
-      controls.maxPolarAngle = Math.PI * 0.455;
-      controls.rotateSpeed = 0.72;
-
-      const handleOrbitStart = () => {
-        cameraTransitionRef.current = false;
-      };
-      controls.addEventListener('start', handleOrbitStart);
-      cleanupListeners.push(() => {
-        controls?.removeEventListener('start', handleOrbitStart);
-      });
-
-      const syncControls = () => {
-        if (!controls || !renderer) return;
-        const canOrbit = interactiveRef.current && activeStationRef.current === 'home';
-        controls.enabled = canOrbit;
-        renderer.domElement.style.touchAction = canOrbit ? 'none' : 'auto';
-        if (!canOrbit) {
-          renderer.domElement.style.cursor = 'default';
-          hoveredStationRef.current = null;
-        }
-      };
-      syncControlsRef.current = syncControls;
-      syncControls();
-
-      // ================================================================
-      // 1. LIGHTING (Physical Candela intensities for PointLights)
-      // ================================================================
-      const hemiLight = new THREE.HemisphereLight(0x88a8ec, 0x12192c, 0.95);
-      scene.add(hemiLight);
-
-      const moonKeyLight = new THREE.DirectionalLight(0xf6d3ae, 2.05);
-      moonKeyLight.position.set(7.5, 13.5, 9.5);
-      moonKeyLight.castShadow = true;
-      moonKeyLight.shadow.mapSize.set(1024, 1024);
-      moonKeyLight.shadow.camera.near = 2;
-      moonKeyLight.shadow.camera.far = 36;
-      moonKeyLight.shadow.camera.left = -8.5;
-      moonKeyLight.shadow.camera.right = 8.5;
-      moonKeyLight.shadow.camera.top = 8.5;
-      moonKeyLight.shadow.camera.bottom = -8.5;
-      moonKeyLight.shadow.bias = -0.0008;
-      scene.add(moonKeyLight);
-
-      const crimsonRimLight = new THREE.DirectionalLight(0xe64860, 1.35);
-      crimsonRimLight.position.set(2.5, 6.8, -14);
-      scene.add(crimsonRimLight);
-
-      const burstLight = new THREE.PointLight(0xfde68a, 0, 18, 2);
-      burstLight.position.set(0, 2.6, 0);
-      scene.add(burstLight);
-
-      // ================================================================
-      // 2. SKY BACKDROP: 450 TWINKLING STARS + MT. FUJI + CRIMSON-GOLD MOON
-      // ================================================================
-      const starCount = 450;
-      const starPositions = new Float32Array(starCount * 3);
-      const starColors = new Float32Array(starCount * 3);
-      const starBaseColors = new Float32Array(starCount * 3);
-      const starPhases = new Float32Array(starCount);
-      const starPalette = [
-        new THREE.Color(0xeef4ff),
-        new THREE.Color(0xf9d89c),
-        new THREE.Color(0xf7b2c4),
-        new THREE.Color(0x93c5fd),
-      ];
-
-      for (let i = 0; i < starCount; i++) {
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.acos(0.12 + Math.random() * 0.88);
-        const radius = 34 + Math.random() * 28;
-        starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
-        starPositions[i * 3 + 1] = radius * Math.cos(phi) + 1.5;
-        starPositions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta) - 6;
-
-        const c = starPalette[i % starPalette.length];
-        starBaseColors[i * 3] = c.r;
-        starBaseColors[i * 3 + 1] = c.g;
-        starBaseColors[i * 3 + 2] = c.b;
-        starColors[i * 3] = c.r;
-        starColors[i * 3 + 1] = c.g;
-        starColors[i * 3 + 2] = c.b;
-        starPhases[i] = Math.random() * Math.PI * 2;
-      }
-
-      const starGeo = new THREE.BufferGeometry();
-      starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-      const starColorAttr = new THREE.BufferAttribute(starColors, 3);
-      starGeo.setAttribute('color', starColorAttr);
-
-      const starTex = createStarTexture();
-      extraTextures.push(starTex);
-
-      const starMat = new THREE.PointsMaterial({
-        size: 0.42,
-        map: starTex,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const starsPoints = new THREE.Points(starGeo, starMat);
-      scene.add(starsPoints);
-
-      // Luminous Crimson-Gold Moon behind Mount Fuji
-      const moonGroup = new THREE.Group();
-      moonGroup.position.set(2.4, 7.6, -30);
-
-      const moonHaloTex = createMoonHaloTexture();
-      extraTextures.push(moonHaloTex);
-      const moonHaloMat = new THREE.SpriteMaterial({
-        map: moonHaloTex,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        fog: false,
-      });
-      const moonHalo = new THREE.Sprite(moonHaloMat);
-      moonHalo.scale.set(17.5, 17.5, 1);
-      moonGroup.add(moonHalo);
-
-      const moonRimMat = new THREE.MeshBasicMaterial({
-        color: 0xe64860,
-        transparent: true,
-        opacity: 0.52,
-        fog: false,
-      });
-      const moonRim = new THREE.Mesh(new THREE.CircleGeometry(4.15, 48), moonRimMat);
-      moonRim.position.z = 0.05;
-      moonGroup.add(moonRim);
-
-      const moonDiscMat = new THREE.MeshBasicMaterial({
-        color: 0xf7cf86,
-        fog: false,
-      });
-      const moonDisc = new THREE.Mesh(new THREE.CircleGeometry(3.75, 48), moonDiscMat);
-      moonDisc.position.z = 0.1;
-      moonGroup.add(moonDisc);
-      scene.add(moonGroup);
-
-      // Distant Low-Poly Snow-Capped Mount Fuji
-      const fujiGroup = new THREE.Group();
-      fujiGroup.position.set(-1.2, -3.1, -24.5);
-
-      const fujiBodyGeo = new THREE.CylinderGeometry(1.85, 12.6, 10.2, 10, 1);
-      const fujiBodyMat = new THREE.MeshStandardMaterial({
-        color: 0x101930,
-        roughness: 0.88,
-        metalness: 0.08,
-        flatShading: true,
-      });
-      const fujiBody = new THREE.Mesh(fujiBodyGeo, fujiBodyMat);
-      fujiBody.position.y = 5.1;
-      fujiGroup.add(fujiBody);
-
-      const fujiSnowGeo = new THREE.CylinderGeometry(1.9, 4.95, 3.15, 10, 1);
-      // Subtly jagged snow skirt edge
-      const snowPos = fujiSnowGeo.attributes.position;
-      for (let i = 0; i < snowPos.count; i++) {
-        const py = snowPos.getY(i);
-        if (py < 0) {
-          const angle = Math.atan2(snowPos.getZ(i), snowPos.getX(i));
-          snowPos.setY(i, py + Math.sin(angle * 5) * 0.48);
-        }
-      }
-      fujiSnowGeo.computeVertexNormals();
-
-      const fujiSnowMat = new THREE.MeshStandardMaterial({
-        color: 0xeaf0fb,
-        emissive: 0x243354,
-        emissiveIntensity: 0.42,
-        roughness: 0.65,
-        flatShading: true,
-      });
-      const fujiSnow = new THREE.Mesh(fujiSnowGeo, fujiSnowMat);
-      fujiSnow.position.y = 8.75;
-      fujiGroup.add(fujiSnow);
-
-      // Subtle atmospheric ridge foothills flanking Fuji
-      const ridgeMat = new THREE.MeshStandardMaterial({
-        color: 0x0b1224,
-        roughness: 0.92,
-        flatShading: true,
-      });
-      const leftRidge = new THREE.Mesh(new THREE.ConeGeometry(8.2, 5.2, 7), ridgeMat);
-      leftRidge.position.set(-10.5, 2.2, -2.5);
-      fujiGroup.add(leftRidge);
-
-      const rightRidge = new THREE.Mesh(new THREE.ConeGeometry(7.6, 4.6, 7), ridgeMat);
-      rightRidge.position.set(11.4, 1.9, -1.8);
-      fujiGroup.add(rightRidge);
-
-      scene.add(fujiGroup);
-
-      // ================================================================
-      // 3. MULTI-TIERED FLOATING KYOTO SANCTUARY ISLAND
-      // ================================================================
-      const islandGroup = new THREE.Group();
-      scene.add(islandGroup);
-
-      const obsidianMat = new THREE.MeshStandardMaterial({
-        color: 0x111a2e,
-        roughness: 0.86,
-        metalness: 0.14,
-        flatShading: true,
-      });
-      const slateDarkMat = new THREE.MeshStandardMaterial({
-        color: 0x19253f,
-        roughness: 0.78,
-        metalness: 0.12,
-        flatShading: true,
-      });
-      const slateFloorMat = new THREE.MeshStandardMaterial({
-        color: 0x21304d,
-        roughness: 0.72,
-        metalness: 0.1,
-        flatShading: true,
-      });
-      const stoneTrimMat = new THREE.MeshStandardMaterial({
-        color: 0x334669,
-        roughness: 0.68,
-        metalness: 0.15,
-        flatShading: true,
-      });
-      const vermilionMat = new THREE.MeshStandardMaterial({
-        color: 0xe64860,
-        roughness: 0.42,
-        metalness: 0.12,
-        emissive: 0x450d17,
-        emissiveIntensity: 0.3,
-        flatShading: true,
-      });
-      const goldMat = new THREE.MeshStandardMaterial({
-        color: 0xeab354,
-        roughness: 0.3,
-        metalness: 0.78,
-        emissive: 0x5c3c09,
-        emissiveIntensity: 0.35,
-      });
-      const darkWoodMat = new THREE.MeshStandardMaterial({
-        color: 0x121929,
-        roughness: 0.68,
-        metalness: 0.15,
-        flatShading: true,
-      });
-      const roofSlateMat = new THREE.MeshStandardMaterial({
-        color: 0x162038,
-        roughness: 0.62,
-        metalness: 0.22,
-        flatShading: true,
-      });
-
-      // Faceted Obsidian-Slate Cliff Underside (3 stacked inverted rock strata)
-      const cliffUpperGeo = new THREE.CylinderGeometry(5.65, 4.35, 1.4, 12);
-      const cliffUpper = new THREE.Mesh(cliffUpperGeo, slateDarkMat);
-      cliffUpper.position.y = -0.7;
-      cliffUpper.receiveShadow = true;
-      islandGroup.add(cliffUpper);
-
-      const cliffMidGeo = new THREE.CylinderGeometry(4.2, 2.25, 2.15, 9);
-      const cliffMid = new THREE.Mesh(cliffMidGeo, obsidianMat);
-      cliffMid.position.y = -2.35;
-      cliffMid.rotation.y = 0.25;
-      islandGroup.add(cliffMid);
-
-      const cliffTipGeo = new THREE.ConeGeometry(2.15, 2.5, 7);
-      const cliffTip = new THREE.Mesh(cliffTipGeo, obsidianMat);
-      cliffTip.position.y = -4.55;
-      cliffTip.rotation.x = Math.PI;
-      cliffTip.rotation.y = 0.5;
-      islandGroup.add(cliffTip);
-
-      // Orbiting Floating Obsidian Satellite Rocks
-      const floatingIslets: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; speed: number }> = [];
-      const isletSpecs: Array<[number, number, number, number]> = [
-        [-6.3, -1.2, 2.6, 0.58],
-        [6.4, -0.9, 2.1, 0.52],
-        [-5.7, -1.7, -3.9, 0.65],
-        [5.8, -1.5, -3.6, 0.48],
-        [0.4, -2.1, 6.2, 0.44],
-        [-2.8, -2.5, -6.0, 0.5],
-      ];
-      const rockShardGeo = new THREE.DodecahedronGeometry(1, 0);
-      isletSpecs.forEach(([ix, iy, iz, iscale], idx) => {
-        const rock = new THREE.Mesh(rockShardGeo, obsidianMat);
-        rock.position.set(ix, iy, iz);
-        rock.scale.set(iscale, iscale * 1.35, iscale);
-        rock.rotation.set(idx * 0.7, idx * 1.1, idx * 0.4);
-        islandGroup.add(rock);
-        floatingIslets.push({
-          mesh: rock,
-          baseY: iy,
-          phase: idx * 1.15,
-          speed: 0.75 + (idx % 3) * 0.18,
-        });
-      });
-
-      // Outer Stone Terrace Floor
-      const outerDeck = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.75, 0.24, 12), slateFloorMat);
-      outerDeck.position.y = 0;
-      outerDeck.receiveShadow = true;
-      islandGroup.add(outerDeck);
-
-      // Shimmering Reflecting Pond Ring
-      const pondRingMat = new THREE.MeshStandardMaterial({
-        color: 0x0c2c4a,
-        emissive: 0x0d3a59,
-        emissiveIntensity: 0.52,
-        roughness: 0.12,
-        metalness: 0.65,
-      });
-      const pondRing = new THREE.Mesh(new THREE.RingGeometry(2.15, 2.82, 40), pondRingMat);
-      pondRing.rotation.x = -Math.PI / 2;
-      pondRing.position.y = 0.128;
-      islandGroup.add(pondRing);
-
-      // Subtle Stone Border Curbs around the Reflecting Pond
-      const pondOuterCurb = new THREE.Mesh(
-        new THREE.TorusGeometry(2.85, 0.055, 6, 40),
-        stoneTrimMat,
+      const hemi = new THREE.HemisphereLight(
+        new THREE.Color(currentPalette.hemiSky),
+        new THREE.Color(currentPalette.hemiGround),
+        currentPalette.hemiIntensity,
       );
-      pondOuterCurb.rotation.x = Math.PI / 2;
-      pondOuterCurb.position.y = 0.14;
-      islandGroup.add(pondOuterCurb);
-
-      // Inner Raised Sanctuary Courtyard Plaza
-      const innerPlaza = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.16, 2.24, 0.18, 12),
-        stoneTrimMat,
+      const sun = new THREE.DirectionalLight(
+        new THREE.Color(currentPalette.sunColor),
+        currentPalette.sunIntensity,
       );
-      innerPlaza.position.y = 0.08;
-      innerPlaza.receiveShadow = true;
-      islandGroup.add(innerPlaza);
+      sun.position.set(...currentPalette.sunDir);
+      scene.add(hemi, sun, sun.target);
 
-      // Stepped Lantern Pathway from Front Entrance through Torii toward Pro Gate
-      const pathGlowMat = new THREE.MeshStandardMaterial({
-        color: 0xfde68a,
-        emissive: 0xeab354,
-        emissiveIntensity: 0.68,
-        roughness: 0.35,
-      });
-      const stepStoneGeo = new THREE.BoxGeometry(1.15, 0.08, 0.46);
-      const stepTrimGeo = new THREE.BoxGeometry(1.22, 0.025, 0.06);
-      for (let s = 0; s < 10; s++) {
-        const zPos = 4.4 - s * 0.85;
-        const yPos = 0.14 + (zPos < -3.0 ? 0.08 : 0);
-        const stepStone = new THREE.Mesh(stepStoneGeo, stoneTrimMat);
-        stepStone.position.set(0, yPos, zPos);
-        stepStone.receiveShadow = true;
-        islandGroup.add(stepStone);
+      const backdrop = createTwilightBackdrop();
+      scene.add(backdrop.group);
+      extraTextures.push(...backdrop.textures);
 
-        const stepTrim = new THREE.Mesh(stepTrimGeo, pathGlowMat);
-        stepTrim.position.set(0, yPos + 0.036, zPos + 0.21);
-        islandGroup.add(stepTrim);
-      }
+      // ------------------------------------------------------------------
+      // 2. Ground Plane + Clean Orthogonal Cobblestone Road Grid (ZERO roads under houses!)
+      // ------------------------------------------------------------------
+      const groundMat = toonKit.toonMat(currentPalette.groundTint);
+      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(80, 74), groundMat);
+      groundMesh.rotation.x = -Math.PI / 2;
+      groundMesh.position.set(0, 0, 0);
+      scene.add(groundMesh);
 
-      // Vermilion Footbridges crossing the reflecting pond ring (front & rear)
-      const buildBridge = (zCenter: number) => {
-        const bridge = new THREE.Group();
-        bridge.position.set(0, 0.17, zCenter);
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.09, 0.92), darkWoodMat);
-        deck.receiveShadow = true;
-        bridge.add(deck);
-        [-0.6, 0.6].forEach((rx) => {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.96), vermilionMat);
-          rail.position.set(rx, 0.14, 0);
-          bridge.add(rail);
-          [-0.44, 0.44].forEach((rz) => {
-            const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), goldMat);
-            finial.position.set(rx, 0.31, rz);
-            bridge.add(finial);
-          });
-        });
-        islandGroup.add(bridge);
-      };
-      buildBridge(2.48);
-      buildBridge(-2.48);
+      const townStatic = new VoxelBuilder();
+      const townGlow = new VoxelBuilder();
 
-      // Branch Stepping Stones radiating to the 4 lateral shrines
-      const branchStepGeo = new THREE.CylinderGeometry(0.32, 0.36, 0.07, 6);
-      const branchTargets: Array<[number, number]> = [
-        [-3.3, 1.2],
-        [3.3, 1.2],
-        [-2.9, -2.4],
-        [2.9, -2.4],
-      ];
-      branchTargets.forEach(([tx, tz]) => {
-        for (let k = 1; k <= 3; k++) {
-          const frac = 0.34 + k * 0.17;
-          const stone = new THREE.Mesh(branchStepGeo, stoneTrimMat);
-          stone.position.set(tx * frac, 0.135, tz * frac);
-          stone.receiveShadow = true;
-          islandGroup.add(stone);
-        }
-      });
-
-      // Sculptural Low-Poly Sakura Trees on Island Perimeter
-      const blossomMatA = new THREE.MeshStandardMaterial({
-        color: 0xf48fb1,
-        emissive: 0x4c1229,
-        emissiveIntensity: 0.25,
-        roughness: 0.72,
-        flatShading: true,
-      });
-      const blossomMatB = new THREE.MeshStandardMaterial({
-        color: 0xf8b4cb,
-        emissive: 0x3b0f22,
-        emissiveIntensity: 0.2,
-        roughness: 0.72,
-        flatShading: true,
-      });
-
-      const blossomMatC = new THREE.MeshStandardMaterial({
-        color: 0xe65c82,
-        emissive: 0x5c142c,
-        emissiveIntensity: 0.3,
-        roughness: 0.68,
-        flatShading: true,
-      });
-
-      const buildSakuraTree = (tx: number, tz: number, treeScale: number, rotY: number) => {
-        const tree = new THREE.Group();
-        tree.position.set(tx, 0.12, tz);
-        tree.rotation.y = rotY;
-        tree.scale.setScalar(treeScale);
-
-        addContactShadow(tree, 0, 0.015, 0, 1.35);
-
-        const trunk = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.15, 1.15, 6),
-          darkWoodMat,
-        );
-        trunk.position.y = 0.56;
-        trunk.rotation.z = 0.14;
-        trunk.castShadow = true;
-        tree.add(trunk);
-
-        const branch = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.04, 0.08, 0.7, 5),
-          darkWoodMat,
-        );
-        branch.position.set(-0.22, 0.95, 0.06);
-        branch.rotation.z = 0.72;
-        tree.add(branch);
-
-        const canopyCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45, 0), blossomMatC);
-        canopyCore.position.set(-0.04, 1.2, 0.04);
-        canopyCore.scale.set(1.25, 0.72, 1.15);
-        tree.add(canopyCore);
-
-        const canopy1 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.56, 0), blossomMatA);
-        canopy1.position.set(-0.08, 1.36, 0);
-        canopy1.scale.set(1.22, 0.78, 1.12);
-        canopy1.castShadow = true;
-        tree.add(canopy1);
-
-        const canopy2 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 0), blossomMatB);
-        canopy2.position.set(-0.48, 1.18, 0.16);
-        canopy2.scale.set(1.15, 0.75, 1.0);
-        tree.add(canopy2);
-
-        const canopy3 = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 0), blossomMatA);
-        canopy3.position.set(0.38, 1.2, -0.14);
-        canopy3.scale.set(1.05, 0.72, 1.0);
-        tree.add(canopy3);
-
-        const canopyCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 0), blossomMatB);
-        canopyCrown.position.set(0.08, 1.62, 0.06);
-        canopyCrown.scale.set(1.15, 0.65, 1.05);
-        tree.add(canopyCrown);
-
-        islandGroup.add(tree);
-      };
-
-      buildSakuraTree(-4.4, -0.65, 1.1, 0.5);
-      buildSakuraTree(4.45, -0.75, 1.0, -2.4);
-      buildSakuraTree(-2.1, -4.25, 0.85, 1.2);
-      buildSakuraTree(2.15, -4.2, 0.88, -1.1);
-
-      // ================================================================
-      // 4. ICONIC CENTER VERMILION TORII GATE + SWAYING PAPER LANTERNS + 4 TORO
-      // ================================================================
-      const toriiGroup = new THREE.Group();
-      toriiGroup.position.set(0, 0.15, 0.35);
-      islandGroup.add(toriiGroup);
-
-      // Basalt pedestals + slightly tapered vermilion pillars + contact shadows
-      [-1.08, 1.08].forEach((px) => {
-        addContactShadow(toriiGroup, px, 0.025, 0, 1.08);
-        const pedestal = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.2, 0.25, 0.36, 8),
-          darkWoodMat,
-        );
-        pedestal.position.set(px, 0.18, 0);
-        pedestal.castShadow = true;
-        toriiGroup.add(pedestal);
-
-        const pillar = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.115, 0.14, 2.65, 10),
-          vermilionMat,
-        );
-        pillar.position.set(px * 0.97, 1.48, 0);
-        pillar.rotation.z = px < 0 ? -0.035 : 0.035;
-        pillar.castShadow = true;
-        toriiGroup.add(pillar);
-      });
-
-      // Lower tie beam (nuki)
-      const nuki = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.16, 0.15), vermilionMat);
-      nuki.position.set(0, 2.26, 0);
-      nuki.castShadow = true;
-      toriiGroup.add(nuki);
-
-      // Upper lintel (shimaki + curved obsidian kasagi cap with upturned wing tips)
-      const shimaki = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.18, 0.24), vermilionMat);
-      shimaki.position.set(0, 2.74, 0);
-      shimaki.castShadow = true;
-      toriiGroup.add(shimaki);
-
-      const kasagiCenter = new THREE.Mesh(new THREE.BoxGeometry(3.12, 0.14, 0.32), darkWoodMat);
-      kasagiCenter.position.set(0, 2.88, 0);
-      kasagiCenter.castShadow = true;
-      toriiGroup.add(kasagiCenter);
-
-      [-1.68, 1.68].forEach((wx) => {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.31), darkWoodMat);
-        wing.position.set(wx, 2.94, 0);
-        wing.rotation.z = wx < 0 ? -0.26 : 0.26;
-        toriiGroup.add(wing);
-      });
-
-      // Central Imperial Gold Tablet (gakuzuka)
-      const tabletFrame = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.14), goldMat);
-      tabletFrame.position.set(0, 2.5, 0.04);
-      toriiGroup.add(tabletFrame);
-
-      const tabletInsetMat = new THREE.MeshStandardMaterial({
-        color: 0x161f33,
-        emissive: 0xeab354,
-        emissiveIntensity: 0.45,
-        roughness: 0.4,
-      });
-      const tabletInset = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.16), tabletInsetMat);
-      tabletInset.position.set(0, 2.5, 0.045);
-      toriiGroup.add(tabletInset);
-
-      // 2 Gently Swaying Hanging Paper Lanterns (chochin)
-      const lanternGlowMat = new THREE.MeshStandardMaterial({
-        color: 0xffe4b5,
-        emissive: 0xff9f38,
-        emissiveIntensity: 1.65,
-        roughness: 0.35,
-      });
-      const lanternHaloMat = new THREE.SpriteMaterial({
-        map: radialGlowTex,
-        color: 0xffa838,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const hangingLanternPivots: THREE.Group[] = [];
-      [-0.64, 0.64].forEach((lx) => {
-        const pivot = new THREE.Group();
-        pivot.position.set(lx, 2.18, 0);
-
-        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 5), darkWoodMat);
-        cord.position.y = -0.12;
-        pivot.add(cord);
-
-        const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 8), darkWoodMat);
-        topCap.position.y = -0.24;
-        pivot.add(topCap);
-
-        const lanternBody = new THREE.Mesh(
-          new THREE.SphereGeometry(0.14, 10, 8),
-          lanternGlowMat,
-        );
-        lanternBody.scale.set(0.85, 1.25, 0.85);
-        lanternBody.position.y = -0.4;
-        pivot.add(lanternBody);
-
-        const lanternHalo = new THREE.Sprite(lanternHaloMat);
-        lanternHalo.position.y = -0.4;
-        lanternHalo.scale.set(1.18, 1.18, 1);
-        pivot.add(lanternHalo);
-
-        const bottomCap = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.08, 0.04, 8),
-          darkWoodMat,
-        );
-        bottomCap.position.y = -0.57;
-        pivot.add(bottomCap);
-
-        toriiGroup.add(pivot);
-        hangingLanternPivots.push(pivot);
-      });
-
-      // 4 Warm Stone Toro Lanterns with Warm Amber PointLights (candela decay=2)
-      const toroLights: THREE.PointLight[] = [];
-      const toroPositions: Array<[number, number, number]> = [
-        [-1.62, 0.12, 2.28],
-        [1.62, 0.12, 2.28],
-        [-1.72, 0.12, -1.18],
-        [1.72, 0.12, -1.18],
-      ];
-      const toroCoreMat = new THREE.MeshStandardMaterial({
-        color: 0xfff0c2,
-        emissive: 0xffa834,
-        emissiveIntensity: 2.1,
-        roughness: 0.25,
-      });
-
-      toroPositions.forEach(([tx, ty, tz]) => {
-        const toro = new THREE.Group();
-        toro.position.set(tx, ty, tz);
-
-        addContactShadow(toro, 0, 0.02, 0, 0.92);
-
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.14, 6), stoneTrimMat);
-        base.position.y = 0.07;
-        toro.add(base);
-
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.44, 6), stoneTrimMat);
-        shaft.position.y = 0.35;
-        toro.add(shaft);
-
-        const platform = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.08, 6), stoneTrimMat);
-        platform.position.y = 0.6;
-        toro.add(platform);
-
-        const fireCore = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.19, 0.16), toroCoreMat);
-        fireCore.position.y = 0.73;
-        toro.add(fireCore);
-
-        const toroGlow = new THREE.Sprite(lanternHaloMat);
-        toroGlow.position.y = 0.74;
-        toroGlow.scale.set(1.05, 1.05, 1);
-        toro.add(toroGlow);
-
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.2, 6), slateDarkMat);
-        cap.position.y = 0.92;
-        toro.add(cap);
-
-        const light = new THREE.PointLight(0xffb454, 24, 8.8, 2);
-        light.position.set(0, 0.82, 0);
-        toro.add(light);
-        toroLights.push(light);
-
-        islandGroup.add(toro);
-      });
-
-      // ================================================================
-      // 5. FIVE DISTINCT GLOWING INTERACTIVE 3D LANDMARK SHRINES
-      // ================================================================
-      const shrines: Record<InteractiveStation, ShrineRuntime> = {} as Record<
-        InteractiveStation,
-        ShrineRuntime
-      >;
-      const raycastTargets: THREE.Object3D[] = [];
-      const hitProxyMat = new THREE.MeshBasicMaterial({
-        visible: false,
-      });
-
-      const buildShrinePlinth = (
-        group: THREE.Group,
-        accentHex: number,
-        radius = 0.92,
-      ): THREE.MeshStandardMaterial => {
-        addContactShadow(group, 0, 0.025, 0, radius * 2.75);
-
-        const lowerStep = new THREE.Mesh(
-          new THREE.CylinderGeometry(radius, radius + 0.14, 0.16, 8),
-          slateDarkMat,
-        );
-        lowerStep.position.y = 0.08;
-        lowerStep.receiveShadow = true;
-        group.add(lowerStep);
-
-        const upperStep = new THREE.Mesh(
-          new THREE.CylinderGeometry(radius * 0.84, radius * 0.92, 0.12, 8),
-          stoneTrimMat,
-        );
-        upperStep.position.y = 0.22;
-        upperStep.receiveShadow = true;
-        group.add(upperStep);
-
-        const glowMat = new THREE.MeshStandardMaterial({
-          color: accentHex,
-          emissive: accentHex,
-          emissiveIntensity: 0.95,
-          roughness: 0.3,
-          metalness: 0.3,
-        });
-        const rimRing = new THREE.Mesh(
-          new THREE.TorusGeometry(radius * 0.91, 0.032, 6, 24),
-          glowMat,
-        );
-        rimRing.rotation.x = Math.PI / 2;
-        rimRing.position.y = 0.17;
-        group.add(rimRing);
-
-        return glowMat;
-      };
-
-      const registerHitProxy = (
-        group: THREE.Group,
-        station: InteractiveStation,
-        height: number,
-        radius: number,
+      // Helper for clean axis-aligned orthogonal stone streets with crisp cream curbs
+      const addOrthogonalRoad = (
+        x0: number,
+        z0: number,
+        x1: number,
+        z1: number,
+        along: 'x' | 'z',
+        seedBase: number,
       ) => {
-        const proxy = new THREE.Mesh(
-          new THREE.CylinderGeometry(radius, radius, height, 8),
-          hitProxyMat,
-        );
-        proxy.position.y = height * 0.5;
-        proxy.userData.station = station;
-        group.add(proxy);
-        raycastTargets.push(proxy);
+        const w = Math.abs(x1 - x0);
+        const d = Math.abs(z1 - z0);
+        const cx = (x0 + x1) * 0.5;
+        const cz = (z0 + z1) * 0.5;
+        // Stone border curb base
+        townStatic.box(cx, 0.012, cz, w + 0.24, 0.024, d + 0.24, KYOTO.stoneLight);
+        // Individual subtle cobblestone paving courses
+        const len = along === 'z' ? d : w;
+        const courses = Math.max(2, Math.round(len / 0.92));
+        for (let i = 0; i < courses; i++) {
+          const t0 = i / courses;
+          const t1 = (i + 1) / courses;
+          const col = jitter(KYOTO.stone, 0.075, seedBase + i * 7);
+          if (along === 'z') {
+            townStatic.boxMin(x0 + 0.05, 0.014, z0 + d * t0 + 0.03, x1 - 0.05, 0.034, z0 + d * t1 - 0.03, col);
+          } else {
+            townStatic.boxMin(x0 + w * t0 + 0.03, 0.014, z0 + 0.05, x0 + w * t1 - 0.03, 0.034, z1 - 0.05, col);
+          }
+        }
       };
 
-      // --- 5a. 'exam': 3-Tier Crimson Boss Pagoda at [-3.3, 0.1, 1.2] ---
-      {
-        const cfg = SHRINE_MAP.exam;
-        const group = new THREE.Group();
-        group.position.set(...cfg.position);
-        const plinthGlowMat = buildShrinePlinth(group, cfg.accentHex, 0.95);
+      // A) Main North-South Sakura Avenue: x[-1.6..1.6], z[-7.4..16.5] (passing cleanly between Twin Ceremonial Gate Pillars at z=15.8)
+      addOrthogonalRoad(-1.6, -7.4, 1.6, 16.5, 'z', 10);
+      // B) North Cross Street: z[1.1..3.9], x[-14.2..14.2]
+      addOrthogonalRoad(-14.2, 1.1, 14.2, 3.9, 'x', 60);
+      // C) South Cross Street: z[10.2..12.8], x[-14.2..14.2]
+      addOrthogonalRoad(-14.2, 10.2, 14.2, 12.8, 'x', 110);
 
-        const shojiCrimsonMat = new THREE.MeshStandardMaterial({
-          color: 0xff8ea0,
-          emissive: 0xe64860,
-          emissiveIntensity: 0.95,
-          roughness: 0.35,
-        });
+      // D) 5 Crisp Dedicated Entry Aprons joining each front door straight to its street (ZERO house overlap!)
+      addOrthogonalRoad(-1.5, -7.55, 1.5, -5.5, 'z', 150);      // Exam Hall apron
+      addOrthogonalRoad(-11.8, -1.05, -9.4, 1.15, 'z', 165);    // Keigo Dojo apron
+      addOrthogonalRoad(9.4, -1.05, 11.8, 1.15, 'z', 180);      // Kanji Library apron
+      addOrthogonalRoad(-11.6, 8.65, -9.2, 10.25, 'z', 195);    // Career Office apron
+      addOrthogonalRoad(9.2, 8.65, 11.6, 10.25, 'z', 210);      // Tokyo Ticket Gate apron
 
-        const tierSpecs = [
-          { y: 0.28, w: 0.96, h: 0.46, roofW: 1.48 },
-          { y: 0.84, w: 0.74, h: 0.4, roofW: 1.2 },
-          { y: 1.32, w: 0.52, h: 0.34, roofW: 0.92 },
-        ];
-        tierSpecs.forEach((tier) => {
-          const core = new THREE.Mesh(
-            new THREE.BoxGeometry(tier.w, tier.h, tier.w),
-            darkWoodMat,
-          );
-          core.position.y = tier.y + tier.h * 0.5;
-          core.castShadow = true;
-          group.add(core);
-
-          const glowWindow = new THREE.Mesh(
-            new THREE.BoxGeometry(tier.w * 1.03, tier.h * 0.55, tier.w * 0.62),
-            shojiCrimsonMat,
-          );
-          glowWindow.position.y = tier.y + tier.h * 0.52;
-          group.add(glowWindow);
-
-          const glowWindowCross = new THREE.Mesh(
-            new THREE.BoxGeometry(tier.w * 0.62, tier.h * 0.55, tier.w * 1.03),
-            shojiCrimsonMat,
-          );
-          glowWindowCross.position.y = tier.y + tier.h * 0.52;
-          group.add(glowWindowCross);
-
-          const trim = new THREE.Mesh(
-            new THREE.BoxGeometry(tier.roofW * 0.82, 0.06, tier.roofW * 0.82),
-            vermilionMat,
-          );
-          trim.position.y = tier.y + tier.h + 0.02;
-          group.add(trim);
-
-          const roof = new THREE.Mesh(
-            new THREE.ConeGeometry(tier.roofW * 0.72, 0.28, 4),
-            roofSlateMat,
-          );
-          roof.position.y = tier.y + tier.h + 0.17;
-          roof.rotation.y = Math.PI / 4;
-          roof.castShadow = true;
-          group.add(roof);
-        });
-
-        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.055, 0.45, 6), goldMat);
-        spire.position.y = 2.04;
-        group.add(spire);
-
-        const crystalMat = new THREE.MeshStandardMaterial({
-          color: 0xff6b81,
-          emissive: 0xe64860,
-          emissiveIntensity: 1.5,
-          roughness: 0.18,
-          metalness: 0.35,
-          flatShading: true,
-        });
-        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), crystalMat);
-        crystal.position.y = 2.48;
-        group.add(crystal);
-
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.024, 6, 28), crystalMat);
-        ring.position.y = 2.45;
-        ring.rotation.x = Math.PI / 2.6;
-        group.add(ring);
-
-        const light = new THREE.PointLight(cfg.accentHex, 26, 8.2, 2);
-        light.position.set(0, 1.9, 0);
-        group.add(light);
-
-        registerHitProxy(group, 'exam', 3.0, 1.15);
-        islandGroup.add(group);
-
-        shrines.exam = {
-          id: 'exam',
-          group,
-          crystal,
-          ring,
-          plinthGlowMat,
-          crystalMat,
-          light,
-          baseLightIntensity: 26,
-          crystalBaseY: 2.48,
-          pinAnchor: new THREE.Vector3(cfg.position[0], cfg.position[1] + cfg.pinHeight, cfg.position[2]),
-          burstOrigin: new THREE.Vector3(cfg.position[0], cfg.position[1] + 2.1, cfg.position[2]),
-        };
+      // E) Central Sakura Welcome Plaza (0, 0, 2.5) — Flush Walk-Over 5-Petal Inlaid Sakura Stone Mosaic!
+      const plazaZ = 2.5;
+      townStatic.cyl(0, 0, 0.034, plazaZ, 3.4, KYOTO.stoneLight, 16);
+      townStatic.cyl(0, 0.034, 0.052, plazaZ, 3.06, KYOTO.stone, 16);
+      townStatic.cyl(0, 0.052, 0.064, plazaZ, 2.18, KYOTO.stoneDark, 16);
+      townStatic.cyl(0, 0.06, 0.072, plazaZ, 1.52, KYOTO.plasterShade, 16);
+      for (let p = 0; p < 5; p++) {
+        const ang = (p / 5) * Math.PI * 2 - Math.PI / 2;
+        const px = Math.cos(ang) * 0.72;
+        const pz = plazaZ + Math.sin(ang) * 0.72;
+        townStatic.box(px, 0.074, pz, 0.58, 0.016, 0.58, KYOTO.sakuraDeep, -ang);
+        townStatic.box(px * 0.9, 0.078, plazaZ + Math.sin(ang) * 0.65, 0.36, 0.012, 0.36, KYOTO.sakura, -ang);
       }
+      townStatic.cyl(0, 0.07, 0.084, plazaZ, 0.34, KYOTO.gold, 10);
 
-      // --- 5b. 'keigo': Jade Keigo Dojo Pavilion at [3.3, 0.1, 1.2] ---
-      {
-        const cfg = SHRINE_MAP.keigo;
-        const group = new THREE.Group();
-        group.position.set(...cfg.position);
-        const plinthGlowMat = buildShrinePlinth(group, cfg.accentHex, 0.95);
-
-        const jadeScreenMat = new THREE.MeshStandardMaterial({
-          color: 0x6ee7c8,
-          emissive: 0x22c59b,
-          emissiveIntensity: 1.0,
-          roughness: 0.32,
-        });
-
-        // Octagonal Dojo core & 6 perimeter wooden columns
-        const core = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.56, 0.6, 0.85, 8),
-          jadeScreenMat,
-        );
-        core.position.y = 0.7;
-        group.add(core);
-
-        for (let i = 0; i < 6; i++) {
-          const angle = (i / 6) * Math.PI * 2;
-          const post = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.055, 0.06, 0.96, 6),
-            darkWoodMat,
-          );
-          post.position.set(Math.cos(angle) * 0.74, 0.74, Math.sin(angle) * 0.74);
-          post.castShadow = true;
-          group.add(post);
+      // F) Northern & Southern Vermilion Kyoto Torii Gates framing Main Sakura Avenue!
+      const addVermilionTorii = (tz: number, scale = 1.0) => {
+        for (const sx of [-2.25 * scale, 2.25 * scale]) {
+          townStatic.cyl(sx, 0, 0.58 * scale, tz, 0.32 * scale, KYOTO.charred, 8, 0.26 * scale);
+          townStatic.cyl(sx, 0.52 * scale, 5.0 * scale, tz, 0.22 * scale, KYOTO.vermilion, 10, 0.19 * scale);
         }
+        townStatic.box(0, 4.05 * scale, tz, 6.1 * scale, 0.28 * scale, 0.24 * scale, KYOTO.vermilion);
+        townStatic.box(0, 5.0 * scale, tz, 6.7 * scale, 0.26 * scale, 0.4 * scale, KYOTO.vermilion);
+        townStatic.box(0, 5.26 * scale, tz, 7.25 * scale, 0.26 * scale, 0.54 * scale, KYOTO.charred);
+        townStatic.box(-3.6 * scale, 5.44 * scale, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
+        townStatic.box(3.6 * scale, 5.44 * scale, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
+        townStatic.box(0, 4.55 * scale, tz, 0.62 * scale, 0.78 * scale, 0.18 * scale, KYOTO.gold);
+        townStatic.box(0, 4.55 * scale, tz, 0.46 * scale, 0.62 * scale, 0.22 * scale, KYOTO.charred);
+      };
+      addVermilionTorii(-14.6, 1.04); // Northern shrine gate framing Mt. Fuji behind Exam Hall (Southern Torii lives in kaigoProps)
 
-        // Sweeping double-tiered pavilion hip roof
-        const lowerEave = new THREE.Mesh(
-          new THREE.ConeGeometry(1.22, 0.36, 8),
-          roofSlateMat,
-        );
-        lowerEave.position.y = 1.32;
-        lowerEave.castShadow = true;
-        group.add(lowerEave);
-
-        const jadeTrim = new THREE.Mesh(
-          new THREE.TorusGeometry(0.76, 0.03, 6, 16),
-          jadeScreenMat,
-        );
-        jadeTrim.rotation.x = Math.PI / 2;
-        jadeTrim.position.y = 1.18;
-        group.add(jadeTrim);
-
-        const upperCap = new THREE.Mesh(
-          new THREE.ConeGeometry(0.64, 0.38, 8),
-          roofSlateMat,
-        );
-        upperCap.position.y = 1.66;
-        group.add(upperCap);
-
-        const crystalMat = new THREE.MeshStandardMaterial({
-          color: 0x5eead4,
-          emissive: 0x22c59b,
-          emissiveIntensity: 1.45,
-          roughness: 0.2,
-          metalness: 0.3,
-          flatShading: true,
-        });
-        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), crystalMat);
-        crystal.scale.set(0.85, 1.35, 0.85);
-        crystal.position.y = 2.18;
-        group.add(crystal);
-
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.022, 6, 28), crystalMat);
-        ring.position.y = 2.18;
-        ring.rotation.x = Math.PI / 2.2;
-        group.add(ring);
-
-        const light = new THREE.PointLight(cfg.accentHex, 26, 8.2, 2);
-        light.position.set(0, 1.8, 0);
-        group.add(light);
-
-        registerHitProxy(group, 'keigo', 2.8, 1.15);
-        islandGroup.add(group);
-
-        shrines.keigo = {
-          id: 'keigo',
-          group,
-          crystal,
-          ring,
-          plinthGlowMat,
-          crystalMat,
-          light,
-          baseLightIntensity: 26,
-          crystalBaseY: 2.18,
-          pinAnchor: new THREE.Vector3(cfg.position[0], cfg.position[1] + cfg.pinHeight, cfg.position[2]),
-          burstOrigin: new THREE.Vector3(cfg.position[0], cfg.position[1] + 1.9, cfg.position[2]),
-        };
+      // G) 6 Progress-Lit Stepping-Stone Toro Lantern Bodies along Main Sakura Avenue
+      for (const [lx, lz] of TORO_LANTERN_POSITIONS) {
+        townStatic.cyl(lx, 0, 0.2, lz, 0.3, KYOTO.stoneDark, 6, 0.24);
+        townStatic.cyl(lx, 0.2, 0.72, lz, 0.11, KYOTO.stone, 6, 0.095);
+        townStatic.cyl(lx, 0.72, 0.86, lz, 0.26, KYOTO.stoneLight, 6, 0.18);
+        for (const [ox, oz] of [[-0.12, -0.12], [0.12, -0.12], [0.12, 0.12], [-0.12, 0.12]]) {
+          townStatic.box(lx + ox, 1.04, lz + oz, 0.045, 0.32, 0.045, KYOTO.stoneDark);
+        }
+        townStatic.cyl(lx, 1.2, 1.44, lz, 0.42, KYOTO.roof, 6, 0.1);
+        townStatic.box(lx, 1.49, lz, 0.11, 0.11, 0.11, KYOTO.gold);
       }
 
-      // --- 5c. 'vocab': Imperial Gold Kanji Relic Obelisk at [-2.9, 0.1, -2.4] ---
-      {
-        const cfg = SHRINE_MAP.vocab;
-        const group = new THREE.Group();
-        group.position.set(...cfg.position);
-        const plinthGlowMat = buildShrinePlinth(group, cfg.accentHex, 0.88);
+      const townStaticMesh = townStatic.mesh(toonKit, { outline: true, px: 1.5 });
+      scene.add(townStaticMesh);
 
-        const obeliskBody = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.24, 0.44, 1.56, 4),
-          darkWoodMat,
-        );
-        obeliskBody.position.y = 1.04;
-        obeliskBody.rotation.y = Math.PI / 4;
-        obeliskBody.castShadow = true;
-        group.add(obeliskBody);
-
-        const crystalMat = new THREE.MeshStandardMaterial({
-          color: 0xfde68a,
-          emissive: 0xeab354,
-          emissiveIntensity: 1.5,
-          roughness: 0.2,
-          metalness: 0.55,
-          flatShading: true,
-        });
-
-        // Illuminated engraved Kanji-seal bands on obelisk faces
-        [0.65, 1.05, 1.45].forEach((bandY, idx) => {
-          const bandW = 0.54 - idx * 0.08;
-          const band = new THREE.Mesh(new THREE.BoxGeometry(bandW, 0.08, bandW), crystalMat);
-          band.position.y = bandY;
-          group.add(band);
-        });
-
-        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), crystalMat);
-        crystal.scale.set(0.85, 1.45, 0.85);
-        crystal.position.y = 2.26;
-        group.add(crystal);
-
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.022, 6, 28), crystalMat);
-        ring.position.y = 1.52;
-        ring.rotation.set(0.65, 0.2, 0.35);
-        group.add(ring);
-
-        const secondaryRing = new THREE.Mesh(
-          new THREE.TorusGeometry(0.42, 0.018, 6, 24),
-          goldMat,
-        );
-        secondaryRing.position.y = 2.24;
-        secondaryRing.rotation.set(-0.55, 0.4, 0.25);
-        group.add(secondaryRing);
-
-        const light = new THREE.PointLight(cfg.accentHex, 28, 8.2, 2);
-        light.position.set(0, 1.9, 0);
-        group.add(light);
-
-        registerHitProxy(group, 'vocab', 2.9, 1.1);
-        islandGroup.add(group);
-
-        shrines.vocab = {
-          id: 'vocab',
-          group,
-          crystal,
-          ring,
-          secondaryRing,
-          plinthGlowMat,
-          crystalMat,
-          light,
-          baseLightIntensity: 28,
-          crystalBaseY: 2.26,
-          pinAnchor: new THREE.Vector3(cfg.position[0], cfg.position[1] + cfg.pinHeight, cfg.position[2]),
-          burstOrigin: new THREE.Vector3(cfg.position[0], cfg.position[1] + 2.0, cfg.position[2]),
-        };
+      // ------------------------------------------------------------------
+      // 3. Build 5 Walk-In Buildings + 90+ Village Props + 7 Talkable NPCs
+      // ------------------------------------------------------------------
+      const builtBuildings: BuiltBuilding[] = buildTownBuildings(toonKit, townGlow, langRef.current);
+      const buildingTapTargets: THREE.Object3D[] = [];
+      for (const b of builtBuildings) {
+        scene.add(b.group);
+        buildingTapTargets.push(b.hitMesh, b.padDisc);
       }
 
-      // --- 5d. 'resume': Indigo JIS Forge Shrine at [2.9, 0.1, -2.4] ---
-      {
-        const cfg = SHRINE_MAP.resume;
-        const group = new THREE.Group();
-        group.position.set(...cfg.position);
-        const plinthGlowMat = buildShrinePlinth(group, cfg.accentHex, 0.88);
+      // Single merged warm shoji/lantern glow mesh (modulated smoothly by daytime.windows!)
+      const townGlowMesh = townGlow.mesh(toonKit, { outline: false, unlit: true });
+      const townWindowMat = toonKit.glowMat;
+      townWindowMat.transparent = true;
+      scene.add(townGlowMesh);
 
-        const indigoGlowMat = new THREE.MeshStandardMaterial({
-          color: 0xa5b4fc,
-          emissive: 0x6366f1,
-          emissiveIntensity: 1.4,
-          roughness: 0.24,
-          metalness: 0.4,
-          flatShading: true,
-        });
+      // 90+ Rich Japanese Village Props (Koi pond, bridge, bamboo tea garden, Ramen/Matcha stalls, vending machines, trees, sparrows!)
+      propsBundle = buildTownProps(toonKit);
+      scene.add(propsBundle.group);
 
-        // Scholar Archive Hall + Sacred Scroll Pedestal
-        const shrineHall = new THREE.Mesh(
-          new THREE.BoxGeometry(0.95, 0.86, 0.72),
-          darkWoodMat,
-        );
-        shrineHall.position.y = 0.7;
-        shrineHall.castShadow = true;
-        group.add(shrineHall);
-
-        const scrollPanel = new THREE.Mesh(
-          new THREE.BoxGeometry(0.56, 0.52, 0.76),
-          indigoGlowMat,
-        );
-        scrollPanel.position.y = 0.72;
-        group.add(scrollPanel);
-
-        // Twin Sapphire Forge Braziers
-        [-0.64, 0.64].forEach((bx) => {
-          const stand = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.11, 0.14, 0.42, 6),
-            stoneTrimMat,
-          );
-          stand.position.set(bx, 0.44, 0.36);
-          group.add(stand);
-
-          const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), indigoGlowMat);
-          flame.position.set(bx, 0.74, 0.36);
-          group.add(flame);
-        });
-
-        // Flared Archive Roof
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.96, 0.42, 4), roofSlateMat);
-        roof.position.y = 1.36;
-        roof.rotation.y = Math.PI / 4;
-        roof.castShadow = true;
-        group.add(roof);
-
-        const crystal = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), indigoGlowMat);
-        crystal.position.y = 2.18;
-        group.add(crystal);
-
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.022, 4, 4), indigoGlowMat);
-        ring.position.y = 2.18;
-        ring.rotation.x = Math.PI / 2.4;
-        group.add(ring);
-
-        const light = new THREE.PointLight(cfg.accentHex, 28, 8.2, 2);
-        light.position.set(0, 1.85, 0);
-        group.add(light);
-
-        registerHitProxy(group, 'resume', 2.8, 1.1);
-        islandGroup.add(group);
-
-        shrines.resume = {
-          id: 'resume',
-          group,
-          crystal,
-          ring,
-          plinthGlowMat,
-          crystalMat: indigoGlowMat,
-          light,
-          baseLightIntensity: 28,
-          crystalBaseY: 2.18,
-          pinAnchor: new THREE.Vector3(cfg.position[0], cfg.position[1] + cfg.pinHeight, cfg.position[2]),
-          burstOrigin: new THREE.Vector3(cfg.position[0], cfg.position[1] + 1.95, cfg.position[2]),
-        };
+      // 7 Talkable Animated Blocky 3D NPCs (Sensei Sato, Ko Aung, Chef Takahashi, Ma Hnin, Tanaka, Obaa Yuki, Mochi Shiba!)
+      npcsBundle = buildTownNpcs(toonKit);
+      scene.add(npcsBundle.group);
+      syncTalkingNpcRef.current = (id) => {
+        npcsBundle?.setTalkingNpc(id);
+      };
+      if (activeNpcIdRef.current) {
+        npcsBundle.setTalkingNpc(activeNpcIdRef.current);
       }
 
-      // --- 5e. 'pro': Radiant Golden Tokyo Pro Gate at [0, 0.35, -4.1] ---
-      {
-        const cfg = SHRINE_MAP.pro;
-        const group = new THREE.Group();
-        group.position.set(...cfg.position);
-        const plinthGlowMat = buildShrinePlinth(group, cfg.accentHex, 1.24);
-
-        // Raised ceremonial stairs in front of the golden gate
-        const stair1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.42), stoneTrimMat);
-        stair1.position.set(0, -0.05, 1.08);
-        group.add(stair1);
-        const stair2 = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, 0.36), stoneTrimMat);
-        stair2.position.set(0, 0.08, 0.82);
-        group.add(stair2);
-
-        // Twin sovereign golden-trimmed pillars
-        [-0.86, 0.86].forEach((px) => {
-          const base = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.18, 0.22, 0.3, 8),
-            darkWoodMat,
-          );
-          base.position.set(px, 0.36, 0);
-          group.add(base);
-
-          const pillar = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.11, 0.125, 2.05, 10),
-            goldMat,
-          );
-          pillar.position.set(px, 1.38, 0);
-          pillar.castShadow = true;
-          group.add(pillar);
+      // Refresh Burmese/English wooden signboards once WOFF2 fonts load
+      const refreshSigns = () => {
+        for (const b of builtBuildings) {
+          drawBuildingSignCanvas(b.signCanvas, b.spec, langRef.current);
+          b.signTexture.needsUpdate = true;
+        }
+      };
+      refreshSignsRef.current = refreshSigns;
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          if (!disposed) refreshSigns();
         });
-
-        // Grand arched golden double-lintel
-        const lowerBeam = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 0.16), goldMat);
-        lowerBeam.position.set(0, 2.02, 0);
-        group.add(lowerBeam);
-
-        const upperBeam = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.17, 0.24), vermilionMat);
-        upperBeam.position.set(0, 2.38, 0);
-        upperBeam.castShadow = true;
-        group.add(upperBeam);
-
-        const crownCap = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.12, 0.3), goldMat);
-        crownCap.position.set(0, 2.52, 0);
-        group.add(crownCap);
-
-        const crystalMat = new THREE.MeshStandardMaterial({
-          color: 0xfef08a,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 1.75,
-          roughness: 0.16,
-          metalness: 0.65,
-          flatShading: true,
-        });
-
-        // Glowing celestial portal halo suspended inside the Tokyo Pro Gate
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.034, 8, 32), crystalMat);
-        ring.position.set(0, 1.32, 0);
-        group.add(ring);
-
-        const secondaryRing = new THREE.Mesh(
-          new THREE.TorusGeometry(0.84, 0.02, 6, 32),
-          goldMat,
-        );
-        secondaryRing.position.set(0, 1.32, 0);
-        group.add(secondaryRing);
-
-        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), crystalMat);
-        crystal.position.set(0, 2.86, 0);
-        group.add(crystal);
-
-        const light = new THREE.PointLight(0xfbbf24, 44, 11.5, 2);
-        light.position.set(0, 1.75, 0.35);
-        group.add(light);
-
-        registerHitProxy(group, 'pro', 3.2, 1.35);
-        islandGroup.add(group);
-
-        shrines.pro = {
-          id: 'pro',
-          group,
-          crystal,
-          ring,
-          secondaryRing,
-          plinthGlowMat,
-          crystalMat,
-          light,
-          baseLightIntensity: 44,
-          crystalBaseY: 2.86,
-          pinAnchor: new THREE.Vector3(cfg.position[0], cfg.position[1] + cfg.pinHeight, cfg.position[2]),
-          burstOrigin: new THREE.Vector3(cfg.position[0], cfg.position[1] + 2.0, cfg.position[2]),
-        };
       }
 
-      // Attach additive anime glow halo sprites to all 5 shrine crystal cores
-      SHRINE_CONFIGS.forEach((cfg) => {
-        const sh = shrines[cfg.id];
+      // ------------------------------------------------------------------
+      // 4. Dynamic 6 Toro Lantern Flames, Halos & Warm Ground Light Pools
+      // ------------------------------------------------------------------
+      const haloTex = createHaloTexture();
+      extraTextures.push(haloTex);
+
+      interface ToroGlowItem {
+        coreMat: THREE.MeshBasicMaterial;
+        haloMat: THREE.SpriteMaterial;
+        haloSprite: THREE.Sprite;
+        poolMat: THREE.MeshBasicMaterial;
+        glow: number;
+      }
+
+      const toroCoreGeo = new THREE.BoxGeometry(0.18, 0.26, 0.18);
+      const toroPoolGeo = new THREE.PlaneGeometry(2.8, 2.8);
+      const toroItems: ToroGlowItem[] = TORO_LANTERN_POSITIONS.map(([lx, lz], idx) => {
+        const initLit = idx < litLanternsRef.current ? 1 : 0;
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(initLit ? '#FFD27A' : '#3C4256'),
+          toneMapped: false,
+        });
+        const core = new THREE.Mesh(toroCoreGeo, coreMat);
+        core.position.set(lx, 1.04, lz);
+        core.raycast = () => {};
+        scene?.add(core);
+
         const haloMat = new THREE.SpriteMaterial({
-          map: radialGlowTex,
-          color: cfg.accentHex,
+          map: haloTex,
+          color: 0xffc066,
           transparent: true,
-          opacity: cfg.id === 'pro' ? 0.92 : 0.78,
-          depthWrite: false,
+          opacity: initLit ? 0.72 : 0,
           blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
         });
         const haloSprite = new THREE.Sprite(haloMat);
-        const haloSize = cfg.id === 'pro' ? 2.15 : 1.55;
-        haloSprite.scale.set(haloSize, haloSize, 1);
-        haloSprite.position.set(0, sh.crystalBaseY, 0);
-        sh.group.add(haloSprite);
-        sh.haloSprite = haloSprite;
+        haloSprite.position.set(lx, 1.06, lz);
+        haloSprite.scale.setScalar(initLit ? 1.55 : 0.001);
+        haloSprite.raycast = () => {};
+        scene?.add(haloSprite);
+
+        const poolMat = new THREE.MeshBasicMaterial({
+          map: haloTex,
+          color: 0xffb95e,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        });
+        const pool = new THREE.Mesh(toroPoolGeo, poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(lx, 0.042, lz);
+        pool.raycast = () => {};
+        scene?.add(pool);
+
+        return { coreMat, haloMat, haloSprite, poolMat, glow: initLit };
       });
 
-      // ================================================================
-      // 6. 160 INSTANCED FLUTTERING SAKURA PETALS (1 DRAW CALL)
-      // ================================================================
-      const SAKURA_COUNT = 160;
-      const sakuraGeo = createSakuraPetalGeometry();
-      const sakuraMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0x6b1e39,
-        emissiveIntensity: 0.45,
-        roughness: 0.5,
-        side: THREE.DoubleSide,
-      });
-      const sakuraMesh = new THREE.InstancedMesh(sakuraGeo, sakuraMat, SAKURA_COUNT);
-      sakuraMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      // ------------------------------------------------------------------
+      // 5. Bobbing Golden 3D Quest Beacon + Tap-to-Walk Target Ring
+      // ------------------------------------------------------------------
+      const questVox = new VoxelBuilder();
+      questVox.box(0, 0.34, 0, 0.24, 0.36, 0.24, KYOTO.gold);
+      questVox.box(0, 0.08, 0, 0.54, 0.18, 0.26, KYOTO.gold);
+      questVox.box(0, -0.09, 0, 0.32, 0.16, 0.22, '#FFE092');
+      questVox.box(0, -0.22, 0, 0.14, 0.12, 0.16, '#FFF1C2');
+      const questBeacon = questVox.mesh(toonKit, { outline: true, px: 1.8 });
+      questBeacon.raycast = () => {};
+      scene.add(questBeacon);
 
-      const sakuraColors = [
-        new THREE.Color(0xf9a8d4),
-        new THREE.Color(0xf472b6),
-        new THREE.Color(0xfbcfe8),
-        new THREE.Color(0xfb7185),
+      const tapRingMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#F0B44C'),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const tapRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.48, 28), tapRingMat);
+      tapRing.rotation.x = -Math.PI / 2;
+      tapRing.position.set(0, 0.045, 0);
+      tapRing.raycast = () => {};
+      scene.add(tapRing);
+      let tapRingLife = 0;
+
+      // ------------------------------------------------------------------
+      // 6. Playable Student Trainee Avatar + Unified Obstacle Navigation
+      // ------------------------------------------------------------------
+      const avatar = createStudentAvatar(toonKit);
+      scene.add(avatar.root);
+
+      const obstacles: Obstacle[] = [
+        // 5 building collision boxes
+        ...BUILDING_SPECS.map<Obstacle>((b) => ({
+          type: 'box',
+          minX: b.x - b.halfW - 0.12,
+          maxX: b.x + b.halfW + 0.12,
+          minZ: b.z - b.halfD - 0.12,
+          maxZ: b.z + b.halfD + 0.12,
+        })),
+        // 6 Toro lantern posts along Main Avenue
+        ...TORO_LANTERN_POSITIONS.map<Obstacle>(([lx, lz]) => ({ type: 'circle', x: lx, z: lz, r: 0.32 })),
+        // All 180 village prop colliders (pond, stalls, vending machines, trees, Southern Torii, bus stop, bikes!)
+        ...propsBundle.colliders.map<Obstacle>((c) => ({
+          type: 'box',
+          minX: c.x0,
+          maxX: c.x1,
+          minZ: c.z0,
+          maxZ: c.z1,
+        })),
       ];
-      const petals: SakuraPetalData[] = [];
-      const dummy = new THREE.Object3D();
 
-      for (let i = 0; i < SAKURA_COUNT; i++) {
-        const petal: SakuraPetalData = {
-          x: (Math.random() - 0.5) * 14,
-          y: 0.35 + Math.random() * 5.8,
-          z: (Math.random() - 0.5) * 13,
-          vx: 0.32 + Math.random() * 0.38,
-          vy: -(0.22 + Math.random() * 0.25),
-          vz: 0.1 + Math.random() * 0.22,
-          rotX: Math.random() * Math.PI * 2,
-          rotY: Math.random() * Math.PI * 2,
-          rotZ: Math.random() * Math.PI * 2,
-          spinX: (Math.random() - 0.5) * 2.2,
-          spinY: (Math.random() - 0.5) * 2.6,
-          spinZ: (Math.random() - 0.5) * 1.8,
+      // Spawn right on Sakura Mosaic Plaza at (0, 3.2) — clear unobstructed walking in every direction!
+      const navigator = createTownNavigator(obstacles, 0, 3.2);
+      avatar.root.position.set(navigator.pos.x, 0, navigator.pos.y);
+      avatar.root.rotation.y = navigator.heading;
+
+      // ------------------------------------------------------------------
+      // 7. 260 Lush Swirling 3D Pink Sakura Petals + 48 Celebration Sparkles
+      // ------------------------------------------------------------------
+      const petalCount = 260;
+      const petalGeo = createSakuraPetalGeometry();
+      const petalMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const petalInst = new THREE.InstancedMesh(petalGeo, petalMat, petalCount);
+      petalInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      petalInst.raycast = () => {};
+      scene.add(petalInst);
+
+      const petalPalette = [
+        new THREE.Color('#FFB7CE'),
+        new THREE.Color('#FFD6E4'),
+        new THREE.Color('#F59AB7'),
+        new THREE.Color('#FFE5EE'),
+        new THREE.Color('#EC86A8'),
+      ];
+      const petals = Array.from({ length: petalCount }, (_, i) => {
+        petalInst.setColorAt(i, petalPalette[i % petalPalette.length]);
+        return {
+          x: (Math.random() - 0.5) * 38,
+          y: 0.4 + Math.random() * 10.5,
+          z: -14 + Math.random() * 32,
+          vx: 0.35 + Math.random() * 0.52,
+          vy: -(0.32 + Math.random() * 0.34),
+          vz: 0.14 + (Math.random() - 0.5) * 0.28,
+          rx: Math.random() * Math.PI * 2,
+          ry: Math.random() * Math.PI * 2,
+          rz: Math.random() * Math.PI * 2,
+          spinX: 1.1 + Math.random() * 1.6,
+          spinY: 0.9 + Math.random() * 1.4,
+          spinZ: 1.3 + Math.random() * 1.8,
           phase: Math.random() * Math.PI * 2,
-          scale: 0.72 + Math.random() * 0.68,
+          scale: 0.9 + Math.random() * 0.95,
         };
-        petals.push(petal);
-        sakuraMesh.setColorAt(i, sakuraColors[i % sakuraColors.length]);
-      }
-      if (sakuraMesh.instanceColor) {
-        sakuraMesh.instanceColor.needsUpdate = true;
-      }
-      scene.add(sakuraMesh);
+      });
+      if (petalInst.instanceColor) petalInst.instanceColor.needsUpdate = true;
 
-      // ================================================================
-      // 7. 80-PARTICLE DYNAMIC 3D CELEBRATION BURST POOL (1 DRAW CALL)
-      // ================================================================
-      const BURST_COUNT = 80;
-      const burstGeo = new THREE.OctahedronGeometry(0.085, 0);
-      const burstMat = new THREE.MeshBasicMaterial({
+      const sparkCount = 48;
+      const sparkGeo = new THREE.OctahedronGeometry(0.085, 0);
+      const sparkMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
         opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
       });
-      const burstMesh = new THREE.InstancedMesh(burstGeo, burstMat, BURST_COUNT);
-      burstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const sparkInst = new THREE.InstancedMesh(sparkGeo, sparkMat, sparkCount);
+      sparkInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      sparkInst.raycast = () => {};
+      scene.add(sparkInst);
 
-      const burstPool: BurstParticleData[] = [];
-      const defaultSparkColor = new THREE.Color(0xeab354);
-      dummy.position.set(0, -50, 0);
-      dummy.scale.setScalar(0);
-      dummy.updateMatrix();
+      const dummy = new THREE.Object3D();
+      const zeroScale = new THREE.Vector3(0, 0, 0);
+      const sparks = Array.from({ length: sparkCount }, (_, i) => {
+        dummy.position.set(0, -10, 0);
+        dummy.scale.copy(zeroScale);
+        dummy.updateMatrix();
+        sparkInst.setMatrixAt(i, dummy.matrix);
+        sparkInst.setColorAt(i, new THREE.Color('#F0B44C'));
+        return { active: false, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1, baseScale: 1 };
+      });
+      sparkInst.instanceMatrix.needsUpdate = true;
+      if (sparkInst.instanceColor) sparkInst.instanceColor.needsUpdate = true;
 
-      for (let i = 0; i < BURST_COUNT; i++) {
-        burstPool.push({
-          active: false,
-          x: 0,
-          y: -50,
-          z: 0,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          rotX: 0,
-          rotY: 0,
-          spinX: 0,
-          spinY: 0,
-          life: 0,
-          maxLife: 1,
-          baseScale: 1,
-        });
-        burstMesh.setMatrixAt(i, dummy.matrix);
-        burstMesh.setColorAt(i, defaultSparkColor);
-      }
-      burstMesh.instanceMatrix.needsUpdate = true;
-      if (burstMesh.instanceColor) {
-        burstMesh.instanceColor.needsUpdate = true;
-      }
-      scene.add(burstMesh);
+      const fireCelebration = (type: WorldEffectSignal['type']) => {
+        if (type === 'wrong') return;
+        avatar.celebrate();
+        const isLevelUp = type === 'levelup';
+        const cGold = new THREE.Color('#F0B44C');
+        const cJade = new THREE.Color('#28C295');
+        const cCream = new THREE.Color('#FFF2C8');
 
-      let burstCursor = 0;
-      let burstLightEnergy = 0;
-      let shakeTimeRemaining = 0;
-      let shakeDuration = 0.28;
-      let shakeStrength = 0.12;
-      const shakeOffset = new THREE.Vector3();
+        for (let i = 0; i < sparkCount; i++) {
+          const s = sparks[i];
+          const ang = (i / sparkCount) * Math.PI * 2 + Math.random() * 0.4;
+          const spd = (isLevelUp ? 1.55 : 1.05) + Math.random() * 1.1;
+          s.active = true;
+          s.x = navigator.pos.x + Math.cos(ang) * 0.2;
+          s.y = 0.95 + Math.random() * 0.4;
+          s.z = navigator.pos.y + Math.sin(ang) * 0.2;
+          s.vx = Math.cos(ang) * spd;
+          s.vy = 1.9 + Math.random() * (isLevelUp ? 2.2 : 1.5);
+          s.vz = Math.sin(ang) * spd;
+          s.life = 0;
+          s.maxLife = 0.85 + Math.random() * 0.65;
+          s.baseScale = (isLevelUp ? 1.25 : 0.95) + Math.random() * 0.5;
+          sparkInst.setColorAt(i, isLevelUp ? (i % 2 === 0 ? cGold : cCream) : i % 2 === 0 ? cJade : cGold);
+        }
+        if (sparkInst.instanceColor) sparkInst.instanceColor.needsUpdate = true;
+      };
+      triggerEffectRef.current = fireCelebration;
 
-      const correctPalette = [
-        new THREE.Color(0x22c59b),
-        new THREE.Color(0xeab354),
-        new THREE.Color(0xfef08a),
-        new THREE.Color(0x5eead4),
-      ];
-      const levelUpPalette = [
-        new THREE.Color(0xeab354),
-        new THREE.Color(0xe64860),
-        new THREE.Color(0x22c59b),
-        new THREE.Color(0xffffff),
-        new THREE.Color(0xfde68a),
-      ];
+      // ------------------------------------------------------------------
+      // 8. Apply 4-Cycle Daytime Palette smoothly to entire 3D Scene
+      // ------------------------------------------------------------------
+      const applyDaytimeToScene = (p: DaytimePalette, elapsed: number) => {
+        if (!scene || !renderer) return;
+        renderer.toneMappingExposure = p.exposure;
+        scene.background = new THREE.Color(p.fogColor);
+        sceneFog.color.set(p.fogColor);
+        sceneFog.density = p.fogDensity;
 
-      triggerEffectRef.current = (effectType) => {
-        const currentSt = activeStationRef.current;
-        const origin =
-          currentSt === 'home'
-            ? new THREE.Vector3(0, 2.1, 0.35)
-            : shrines[currentSt].burstOrigin.clone();
+        sun.color.set(p.sunColor);
+        sun.intensity = p.sunIntensity;
+        sun.position.set(...p.sunDir);
 
-        if (effectType === 'wrong') {
-          shakeTimeRemaining = 0.3;
-          shakeDuration = 0.3;
-          shakeStrength = 0.13;
-          burstLight.color.setHex(0xe64860);
-          burstLight.position.copy(origin);
-          burstLightEnergy = 24;
-          return;
+        hemi.color.set(p.hemiSky);
+        hemi.groundColor.set(p.hemiGround);
+        hemi.intensity = p.hemiIntensity;
+
+        groundMat.color.set(p.groundTint);
+
+        backdrop.skyMat.uniforms.uZenith.value.set(p.skyZenith);
+        backdrop.skyMat.uniforms.uMid.value.set(p.skyMid);
+        backdrop.skyMat.uniforms.uHorizon.value.set(p.skyHorizon);
+        backdrop.skyMat.uniforms.uAmber.value.set(p.skyGlow);
+        backdrop.skyMat.uniforms.uBelow.value.set(p.skyBelow);
+
+        backdrop.fujiMat.uniforms.uSlopeDark.value.set(p.fujiSlopeDark);
+        backdrop.fujiMat.uniforms.uSlopeLit.value.set(p.fujiSlopeLit);
+        backdrop.fujiMat.uniforms.uSnowShadow.value.set(p.fujiSnowShadow);
+        backdrop.fujiMat.uniforms.uSnowLit.value.set(p.fujiSnowLit);
+        backdrop.fujiMat.uniforms.uMist.value.set(p.fujiMist);
+        backdrop.fujiMat.uniforms.uLightDir.value.set(...p.sunDir).normalize();
+
+        backdrop.farHillMat.color.set(p.farHill);
+        backdrop.nearHillMat.color.set(p.nearHill);
+
+        backdrop.starsMat.opacity = p.stars * 0.92;
+        backdrop.starsMesh.visible = p.stars > 0.02;
+
+        backdrop.moonGroup.visible = p.moon > 0.02;
+        backdrop.moonDiscMat.opacity = p.moon;
+        backdrop.moonHaloMat.opacity = p.moon * (0.82 + Math.sin(elapsed * 0.7) * 0.06);
+
+        // Position sun disc harmoniously in northern sky (east in morning, left-high in afternoon, west-low in evening)
+        const sunX = (p.glareXPercent - 50) * 0.56;
+        const sunY = p.period === 'afternoon' ? 14.5 : p.period === 'morning' ? 11.2 : 9.4;
+        backdrop.sunGroup.position.set(sunX, sunY, -56);
+        backdrop.sunGroup.visible = p.sunDisc > 0.02;
+        backdrop.sunDiscMat.opacity = p.sunDisc;
+        backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
+
+        // Warm building shoji glow intensifies naturally at sunset & night, subtle warm interior by day
+        townWindowMat.opacity = 0.52 + p.windows * 0.48;
+      };
+
+      const syncDaytimeTarget = () => {
+        targetPalette = getPaletteForMode(dayPeriodRef.current);
+        setOverlayLook(targetPalette);
+        if (targetPalette.period !== lastEmittedPeriod) {
+          lastEmittedPeriod = targetPalette.period;
+          onPeriodResolvedRef.current?.(targetPalette.period);
+        }
+      };
+      syncDaytimeRef.current = syncDaytimeTarget;
+      syncDaytimeTarget();
+      applyDaytimeToScene(currentPalette, 0);
+
+      // ------------------------------------------------------------------
+      // 9. Responsive Kyoto Diorama Follow Camera (Desktop & Mobile 10/10!)
+      // ------------------------------------------------------------------
+      const initPortrait = initW / initH < 1;
+      const camera = new THREE.PerspectiveCamera(initPortrait ? 44 : 47, initW / initH, 0.2, 175);
+      const camCurPos = new THREE.Vector3();
+      const camCurLook = new THREE.Vector3();
+      const camDesPos = new THREE.Vector3();
+      const camDesLook = new THREE.Vector3();
+
+      const computeFollowCamera = (snapInstant: boolean) => {
+        const aspect = camera.aspect;
+        const portrait = aspect < 1;
+        const desiredFov = portrait ? 44 : 47;
+        if (Math.abs(camera.fov - desiredFov) > 0.1) {
+          camera.fov = desiredFov;
+          camera.updateProjectionMatrix();
         }
 
-        const isLevelUp = effectType === 'levelup';
-        const spawnCount = isLevelUp ? BURST_COUNT : 40;
-        const palette = isLevelUp ? levelUpPalette : correctPalette;
+        const tiltRad = THREE.MathUtils.degToRad(portrait ? 21.5 : 18.2);
+        const targetWidth = portrait ? 13.0 : 20.6;
+        const vfov = THREE.MathUtils.degToRad(camera.fov);
+        const hfov = 2 * Math.atan(Math.tan(vfov * 0.5) * aspect);
+        const distW = (targetWidth * 0.5) / Math.tan(hfov * 0.5);
+        const distH = ((portrait ? 15.6 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
+        const dist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
 
-        burstLight.color.setHex(isLevelUp ? 0xfde68a : 0x22c59b);
-        burstLight.position.copy(origin);
-        burstLightEnergy = isLevelUp ? 55 : 30;
+        const leadX = THREE.MathUtils.clamp(navigator.vel.x * 0.28, -1.1, 1.1);
+        const leadZ = THREE.MathUtils.clamp(navigator.vel.y * 0.26, -1.1, 1.1);
 
-        for (let spawned = 0; spawned < spawnCount; spawned++) {
-          const slotIndex = (burstCursor + spawned) % BURST_COUNT;
-          const p = burstPool[slotIndex];
-          const angle = Math.random() * Math.PI * 2;
-          const speed = (isLevelUp ? 1.8 : 1.2) + Math.random() * (isLevelUp ? 3.0 : 2.1);
-          const upVel = (isLevelUp ? 2.6 : 1.9) + Math.random() * (isLevelUp ? 3.2 : 2.2);
+        camDesLook.set(
+          THREE.MathUtils.clamp(navigator.pos.x + leadX, -10.8, 10.8),
+          portrait ? 1.35 : 1.72,
+          THREE.MathUtils.clamp(navigator.pos.y + leadZ - (portrait ? 1.2 : 2.1), -8.6, 11.2),
+        );
+        camDesPos.set(
+          camDesLook.x,
+          camDesLook.y + Math.sin(tiltRad) * dist,
+          camDesLook.z + Math.cos(tiltRad) * dist,
+        );
 
-          p.active = true;
-          p.x = origin.x + (Math.random() - 0.5) * 0.45;
-          p.y = origin.y + (Math.random() - 0.5) * 0.35;
-          p.z = origin.z + (Math.random() - 0.5) * 0.45;
-          p.vx = Math.cos(angle) * speed;
-          p.vy = upVel;
-          p.vz = Math.sin(angle) * speed;
-          p.rotX = Math.random() * Math.PI * 2;
-          p.rotY = Math.random() * Math.PI * 2;
-          p.spinX = (Math.random() - 0.5) * 7;
-          p.spinY = (Math.random() - 0.5) * 7;
-          p.life = 0;
-          p.maxLife = (isLevelUp ? 1.35 : 1.0) + Math.random() * 0.55;
-          p.baseScale = (isLevelUp ? 1.05 : 0.82) + Math.random() * 0.65;
-
-          burstMesh.setColorAt(slotIndex, palette[spawned % palette.length]);
+        if (snapInstant) {
+          camCurPos.copy(camDesPos);
+          camCurLook.copy(camDesLook);
+          camera.position.copy(camCurPos);
+          camera.lookAt(camCurLook);
         }
-        burstCursor = (burstCursor + spawnCount) % BURST_COUNT;
-        if (burstMesh.instanceColor) {
-          burstMesh.instanceColor.needsUpdate = true;
+      };
+      computeFollowCamera(true);
+
+      // ------------------------------------------------------------------
+      // 10. Silky Mobile Floating Joystick + Tap NPC/Building/Ground + WASD
+      // ------------------------------------------------------------------
+      const touchStick = new THREE.Vector2();
+      const keyStick = new THREE.Vector2();
+      const combinedStick = new THREE.Vector2();
+      const heldKeys = new Set<string>();
+      const raycaster = new THREE.Raycaster();
+      const ndc = new THREE.Vector2();
+      const npcPosVec = new THREE.Vector3();
+
+      let activePointerId: number | null = null;
+      let startX = 0;
+      let startY = 0;
+      let startTime = 0;
+      let isDragging = false;
+      const JOY_RADIUS = 56;
+
+      let currentNearbyBuilding: BuildingId | null = null;
+      let currentNearbyNpcId: string | null = null;
+      let currentNearbyNpcProfile: NpcProfile | null = null;
+
+      const enterBuilding = (id: BuildingId) => {
+        if (onEnterRef.current) {
+          onEnterRef.current(id);
+        } else {
+          onSelectRef.current?.(id);
         }
       };
 
-      // ================================================================
-      // 8. RAYCASTING & < 6px DRAG-VS-TAP DISCRIMINATION
-      // ================================================================
-      const raycaster = new THREE.Raycaster();
-      const pointerNdc = new THREE.Vector2();
-      let pointerDownInfo: { x: number; y: number; id: number } | null = null;
+      const walkToBuilding = (id: BuildingId, autoEnter: boolean) => {
+        const spec = BUILDING_SPECS.find((b) => b.id === id);
+        if (!spec) return;
+        tapRing.position.set(spec.padX, 0.045, spec.padZ);
+        tapRingLife = 1.0;
+        navigator.goTo(spec.padX, spec.padZ, (arrived) => {
+          if (arrived) {
+            navigator.heading = Math.PI; // face north into building doorway
+            if (autoEnter && activeStationRef.current === 'home') {
+              enterBuilding(id);
+            }
+          }
+        });
+      };
+      triggerWalkRef.current = (cmd) => {
+        walkToBuilding(cmd.building, cmd.autoEnter);
+      };
 
-      const pickShrineAtClientPoint = (clientX: number, clientY: number): InteractiveStation | null => {
-        const rect = domElement.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return null;
-        pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-        pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-        raycaster.setFromCamera(pointerNdc, camera);
-        const hits = raycaster.intersectObjects(raycastTargets, false);
-        if (hits.length > 0) {
-          const hitStation = hits[0].object.userData.station as InteractiveStation | undefined;
-          if (hitStation) return hitStation;
+      const walkToNpc = (npcId: string) => {
+        if (!npcsBundle) return;
+        const profile = npcsBundle.getProfile(npcId);
+        if (!profile || !npcsBundle.getNpcPosition(npcId, npcPosVec)) return;
+
+        // Stand politely 1.65m in front of the NPC along the vector toward the player
+        const dx = navigator.pos.x - npcPosVec.x;
+        const dz = navigator.pos.y - npcPosVec.z;
+        const dist = Math.hypot(dx, dz);
+        const stopDist = 1.65;
+
+        if (dist <= 2.15) {
+          navigator.stop();
+          navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+          npcsBundle.setTalkingNpc(npcId);
+          onTalkNpcRef.current?.(profile);
+          return;
         }
-        return null;
+
+        const dirX = dist > 0.05 ? dx / dist : 0;
+        const dirZ = dist > 0.05 ? dz / dist : 1;
+        const tx = npcPosVec.x + dirX * stopDist;
+        const tz = npcPosVec.z + dirZ * stopDist;
+
+        tapRing.position.set(tx, 0.045, tz);
+        tapRingLife = 1.0;
+
+        navigator.goTo(tx, tz, (arrived) => {
+          if (arrived && activeStationRef.current === 'home' && npcsBundle) {
+            if (npcsBundle.getNpcPosition(npcId, npcPosVec)) {
+              navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+            }
+            npcsBundle.setTalkingNpc(npcId);
+            onTalkNpcRef.current?.(profile);
+          }
+        });
+      };
+
+      const hideJoystick = () => {
+        activePointerId = null;
+        isDragging = false;
+        touchStick.set(0, 0);
+        if (joyKnobRef.current) joyKnobRef.current.style.transform = '';
+        joyRingRef.current?.classList.remove('on');
+      };
+
+      const handleTap = (clientX: number, clientY: number) => {
+        if (!interactiveRef.current || activeStationRef.current !== 'home') return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        ndc.set(
+          ((clientX - rect.left) / rect.width) * 2 - 1,
+          -((clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        raycaster.setFromCamera(ndc, camera);
+
+        // 1) Check NPC tap hits first!
+        if (npcsBundle && npcsBundle.hitMeshes.length > 0) {
+          const npcHits = raycaster.intersectObjects(npcsBundle.hitMeshes, true);
+          for (const hit of npcHits) {
+            let obj: THREE.Object3D | null = hit.object;
+            while (obj) {
+              const npcId = obj.userData?.npcId as string | undefined;
+              if (npcId) {
+                walkToNpc(npcId);
+                return;
+              }
+              obj = obj.parent;
+            }
+          }
+        }
+
+        // 2) Check Building / Doorway Pad tap hits second!
+        const bHits = raycaster.intersectObjects(buildingTapTargets, false);
+        for (const hit of bHits) {
+          const bId = hit.object.userData?.buildingId as BuildingId | undefined;
+          if (bId) {
+            walkToBuilding(bId, true);
+            return;
+          }
+        }
+
+        // 3) Ground tap -> place golden target ring and walk there smoothly via A*
+        const groundHits = raycaster.intersectObject(groundMesh, false);
+        if (groundHits.length > 0) {
+          const pt = groundHits[0].point;
+          const tx = THREE.MathUtils.clamp(pt.x, TOWN_BOUNDS.minX + 0.4, TOWN_BOUNDS.maxX - 0.4);
+          const tz = THREE.MathUtils.clamp(pt.z, TOWN_BOUNDS.minZ + 0.4, TOWN_BOUNDS.maxZ - 0.4);
+          tapRing.position.set(tx, 0.045, tz);
+          tapRingLife = 1.0;
+          navigator.goTo(tx, tz);
+        }
       };
 
       const onPointerDown = (e: PointerEvent) => {
         if (!interactiveRef.current || activeStationRef.current !== 'home') return;
-        pointerDownInfo = { x: e.clientX, y: e.clientY, id: e.pointerId };
+        if (activePointerId !== null) return;
+        activePointerId = e.pointerId;
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic event rejection
+        }
+        startX = e.clientX;
+        startY = e.clientY;
+        startTime = e.timeStamp;
+        isDragging = false;
       };
 
       const onPointerMove = (e: PointerEvent) => {
-        if (!interactiveRef.current || activeStationRef.current !== 'home') return;
-        if (e.pointerType === 'touch') return;
-        const hit = pickShrineAtClientPoint(e.clientX, e.clientY);
-        if (hit !== hoveredStationRef.current) {
-          hoveredStationRef.current = hit;
-          setHoveredPin(hit);
+        if (e.pointerId !== activePointerId) return;
+        if (activeStationRef.current !== 'home') {
+          hideJoystick();
+          return;
         }
-        domElement.style.cursor = hit ? 'pointer' : 'grab';
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        const len = Math.hypot(dx, dy);
+
+        if (!isDragging && len > 10) {
+          isDragging = true;
+          if (joyRingRef.current) {
+            joyRingRef.current.style.left = `${startX}px`;
+            joyRingRef.current.style.top = `${startY}px`;
+            joyRingRef.current.classList.add('on');
+          }
+        }
+
+        if (isDragging) {
+          const k = len > JOY_RADIUS ? JOY_RADIUS / len : 1;
+          if (joyKnobRef.current) {
+            joyKnobRef.current.style.transform = `translate3d(${(dx * k).toFixed(1)}px, ${(dy * k).toFixed(1)}px, 0)`;
+          }
+          touchStick.set(dx / JOY_RADIUS, -dy / JOY_RADIUS);
+          if (touchStick.length() > 1) touchStick.normalize();
+          if (touchStick.length() < 0.12) touchStick.set(0, 0);
+        }
       };
 
-      const onPointerUp = (e: PointerEvent) => {
-        if (!pointerDownInfo || pointerDownInfo.id !== e.pointerId) return;
-        const dist = Math.hypot(e.clientX - pointerDownInfo.x, e.clientY - pointerDownInfo.y);
-        pointerDownInfo = null;
+      const onPointerEnd = (e: PointerEvent) => {
+        if (e.pointerId !== activePointerId) return;
+        const wasTap = !isDragging && e.timeStamp - startTime < 320;
+        const tapX = e.clientX;
+        const tapY = e.clientY;
+        hideJoystick();
+        if (wasTap) handleTap(tapX, tapY);
+      };
 
-        if (dist < 6 && interactiveRef.current && activeStationRef.current === 'home') {
-          const hit = pickShrineAtClientPoint(e.clientX, e.clientY);
-          if (hit) {
-            onSelectStationRef.current(hit);
+      const onTouchMovePrevent = (e: TouchEvent) => {
+        if (activeStationRef.current === 'home' && e.cancelable) {
+          e.preventDefault();
+        }
+      };
+      const onContextMenu = (e: MouseEvent) => e.preventDefault();
+
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointerup', onPointerEnd);
+      canvas.addEventListener('pointercancel', onPointerEnd);
+      canvas.addEventListener('touchmove', onTouchMovePrevent, { passive: false });
+      canvas.addEventListener('contextmenu', onContextMenu);
+      cleanupListeners.push(() => {
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('pointermove', onPointerMove);
+        canvas.removeEventListener('pointerup', onPointerEnd);
+        canvas.removeEventListener('pointercancel', onPointerEnd);
+        canvas.removeEventListener('touchmove', onTouchMovePrevent);
+        canvas.removeEventListener('contextmenu', onContextMenu);
+      });
+
+      const MOVE_KEYS: Record<string, [number, number]> = {
+        KeyW: [0, 1],
+        ArrowUp: [0, 1],
+        KeyS: [0, -1],
+        ArrowDown: [0, -1],
+        KeyA: [-1, 0],
+        ArrowLeft: [-1, 0],
+        KeyD: [1, 0],
+        ArrowRight: [1, 0],
+      };
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (!interactiveRef.current || activeStationRef.current !== 'home') return;
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest?.('input, textarea, select')) return;
+
+        if (MOVE_KEYS[e.code]) {
+          heldKeys.add(e.code);
+          e.preventDefault();
+          return;
+        }
+        if (e.repeat) return;
+        if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
+          if (targetEl?.closest?.('button, a')) return;
+          if (currentNearbyBuilding) {
+            e.preventDefault();
+            enterBuilding(currentNearbyBuilding);
+          } else if (currentNearbyNpcProfile) {
+            e.preventDefault();
+            walkToNpc(currentNearbyNpcProfile.id);
           }
         }
       };
 
-      const onPointerLeave = () => {
-        pointerDownInfo = null;
-        if (hoveredStationRef.current !== null) {
-          hoveredStationRef.current = null;
-          setHoveredPin(null);
-        }
+      const onKeyUp = (e: KeyboardEvent) => heldKeys.delete(e.code);
+      const onBlur = () => {
+        heldKeys.clear();
+        hideJoystick();
       };
 
-      domElement.addEventListener('pointerdown', onPointerDown);
-      domElement.addEventListener('pointermove', onPointerMove);
-      domElement.addEventListener('pointerup', onPointerUp);
-      domElement.addEventListener('pointerleave', onPointerLeave);
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
       cleanupListeners.push(() => {
-        domElement.removeEventListener('pointerdown', onPointerDown);
-        domElement.removeEventListener('pointermove', onPointerMove);
-        domElement.removeEventListener('pointerup', onPointerUp);
-        domElement.removeEventListener('pointerleave', onPointerLeave);
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', onBlur);
       });
 
-      // ================================================================
-      // 9. RESPONSIVE RESIZE OBSERVER
-      // ================================================================
-      let viewportWidth = initWidth;
-      let viewportHeight = initHeight;
-
+      // ------------------------------------------------------------------
+      // 11. ResizeObserver (syncs camera aspect + screen-space outline px)
+      // ------------------------------------------------------------------
       const handleResize = () => {
         if (!renderer || !container) return;
-        const nextW = Math.max(container.clientWidth, 1);
-        const nextH = Math.max(container.clientHeight, 1);
-        if (nextW === viewportWidth && nextH === viewportHeight) return;
-        viewportWidth = nextW;
-        viewportHeight = nextH;
-        const nextAspect = nextW / nextH;
-        camera.aspect = nextAspect;
-        camera.fov = getAdaptiveFov(nextAspect);
+        const nextW = Math.max(container.clientWidth, 240);
+        const nextH = Math.max(container.clientHeight, 180);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        camera.aspect = nextW / nextH;
         camera.updateProjectionMatrix();
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+        renderer.setPixelRatio(dpr);
         renderer.setSize(nextW, nextH, false);
+        toonKit.setOutlineResolution(nextW * dpr, nextH * dpr);
       };
 
       resizeObserver = new ResizeObserver(handleResize);
       resizeObserver.observe(container);
-      window.addEventListener('resize', handleResize);
-      cleanupListeners.push(() => {
-        window.removeEventListener('resize', handleResize);
-      });
+      window.addEventListener('resize', handleResize, { passive: true });
+      cleanupListeners.push(() => window.removeEventListener('resize', handleResize));
 
-      // ================================================================
-      // 10. THREE.TIMER + RENDERER.SETANIMATIONLOOP (r187)
-      // ================================================================
+      // ------------------------------------------------------------------
+      // 12. Battery-Safe Animation Loop (THREE.Timer, pauses inside buildings)
+      // ------------------------------------------------------------------
       timer = new THREE.Timer();
       timer.connect(document);
 
-      const desiredCamPos = new THREE.Vector3();
-      const desiredTarget = new THREE.Vector3();
-      const projectVec = new THREE.Vector3();
-      const projectedPins: ProjectedPin[] = SHRINE_CONFIGS.map((cfg) => ({
-        id: cfg.id,
-        x: 0,
-        y: 0,
-        visible: false,
-      }));
+      let lastReportedX = Number.NaN;
+      let lastReportedZ = Number.NaN;
+      let lastReportedHeading = Number.NaN;
+      let moveEmitCooldown = 0;
 
-      renderer.setAnimationLoop((timestamp: number) => {
-        if (!timer || !renderer || !scene || !controls) return;
-
+      const tickFrame = (timestamp: number) => {
+        if (!timer || !renderer || !scene) return;
         timer.update(timestamp);
-        const delta = Math.min(Math.max(timer.getDelta(), 0.001), 0.05);
+        const dt = Math.min(Math.max(timer.getDelta(), 0.001), 0.05);
         const elapsed = timer.getElapsed();
 
-        const station = activeStationRef.current;
-        const canInteract = interactiveRef.current && station === 'home';
-        const lvlFactor = (levelRef.current - 1) / 19; // 0..1 radiance boost with level
+        // 1) Smooth 4-Cycle Daytime Interpolation & Clock Auto-Refresh
+        clockRecheckTimer -= dt;
+        if (clockRecheckTimer <= 0) {
+          clockRecheckTimer = 30;
+          if (dayPeriodRef.current === 'auto') {
+            syncDaytimeTarget();
+          }
+        }
+        const dayBlend = 1 - Math.exp(-dt * 2.4);
+        currentPalette = blendPalettes(currentPalette, targetPalette, dayBlend, targetPalette.period);
+        applyDaytimeToScene(currentPalette, elapsed);
 
-        // 1) Camera Choreography with THREE.MathUtils.damp
-        const pose = getStationCameraPose(station, camera.aspect);
-        desiredCamPos.set(...pose.pos);
-        desiredTarget.set(...pose.target);
-
-        if (!canInteract) {
-          // Subtle cinematic breathing float behind study modules
-          desiredCamPos.x += Math.sin(elapsed * 0.42) * 0.22;
-          desiredCamPos.y += Math.cos(elapsed * 0.35) * 0.1;
-
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 4.2, delta);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 4.2, delta);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 4.2, delta);
-
-          currentTarget.x = THREE.MathUtils.damp(currentTarget.x, desiredTarget.x, 4.8, delta);
-          currentTarget.y = THREE.MathUtils.damp(currentTarget.y, desiredTarget.y, 4.8, delta);
-          currentTarget.z = THREE.MathUtils.damp(currentTarget.z, desiredTarget.z, 4.8, delta);
-
-          controls.target.copy(currentTarget);
-          camera.lookAt(currentTarget);
+        // 2) Combine keyboard + floating touch joystick input
+        keyStick.set(0, 0);
+        heldKeys.forEach((code) => {
+          const v = MOVE_KEYS[code];
+          if (v) {
+            keyStick.x += v[0];
+            keyStick.y += v[1];
+          }
+        });
+        if (keyStick.lengthSq() > 0) {
+          combinedStick.copy(keyStick).normalize();
         } else {
-          if (cameraTransitionRef.current) {
-            camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 4.6, delta);
-            camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 4.6, delta);
-            camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 4.6, delta);
+          combinedStick.copy(touchStick);
+        }
 
-            controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTarget.x, 5.2, delta);
-            controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTarget.y, 5.2, delta);
-            controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTarget.z, 5.2, delta);
+        // 3) Update student trainee movement & walk animation
+        const spd = navigator.update(dt, combinedStick.lengthSq() > 0.001 ? combinedStick : null);
+        avatar.root.position.set(navigator.pos.x, 0, navigator.pos.y);
+        avatar.root.rotation.y = navigator.heading;
+        avatar.update(dt, spd, elapsed);
 
-            if (
-              camera.position.distanceToSquared(desiredCamPos) < 0.025 &&
-              controls.target.distanceToSquared(desiredTarget) < 0.015
-            ) {
-              cameraTransitionRef.current = false;
-            }
+        // 4) Update 90+ Village Props (swimming Koi, steam, bamboo sway, butterflies, road sparrows, lamps)
+        propsBundle?.update(dt, elapsed, navigator.pos.x, navigator.pos.y, currentPalette.lamps);
+
+        // 5) Update 7 Talkable 3D NPCs & detect nearby NPC within 2.3m
+        npcsBundle?.update(dt, elapsed, navigator.pos.x, navigator.pos.y);
+        const nearNpc = npcsBundle?.findNearbyNpc(navigator.pos.x, navigator.pos.y, 2.35) ?? null;
+        const nearNpcId = nearNpc?.id ?? null;
+        if (nearNpcId !== currentNearbyNpcId) {
+          currentNearbyNpcId = nearNpcId;
+          currentNearbyNpcProfile = nearNpc;
+          onNearbyNpcRef.current?.(nearNpc);
+        }
+
+        // 6) Check proximity to all 5 building doorway pads
+        let nearestBuilding: BuildingId | null = null;
+        let nearestDist = 2.15;
+        for (let i = 0; i < BUILDING_SPECS.length; i++) {
+          const b = BUILDING_SPECS[i];
+          const d = Math.hypot(navigator.pos.x - b.padX, navigator.pos.y - b.padZ);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestBuilding = b.id;
           }
-          controls.update();
-          currentTarget.copy(controls.target);
+        }
+        if (nearestBuilding !== currentNearbyBuilding) {
+          currentNearbyBuilding = nearestBuilding;
+          onNearbyRef.current?.(nearestBuilding);
         }
 
-        // Brief camera micro-shake on 'wrong' without corrupting camera pose
-        let appliedShake = false;
-        if (shakeTimeRemaining > 0) {
-          shakeTimeRemaining = Math.max(0, shakeTimeRemaining - delta);
-          const decayFrac = shakeTimeRemaining / shakeDuration;
-          const mag = shakeStrength * decayFrac;
-          shakeOffset.set(
-            Math.sin(elapsed * 64) * mag,
-            Math.cos(elapsed * 52) * mag * 0.55,
-            0,
-          );
-          camera.position.add(shakeOffset);
-          appliedShake = true;
+        // Throttled Minimap snapshot
+        moveEmitCooldown -= dt;
+        const moved =
+          Math.abs(navigator.pos.x - lastReportedX) > 0.04 ||
+          Math.abs(navigator.pos.y - lastReportedZ) > 0.04 ||
+          Math.abs(navigator.heading - lastReportedHeading) > 0.06;
+        if (moveEmitCooldown <= 0 && (moved || Number.isNaN(lastReportedX))) {
+          moveEmitCooldown = 0.06;
+          lastReportedX = navigator.pos.x;
+          lastReportedZ = navigator.pos.y;
+          lastReportedHeading = navigator.heading;
+          onMoveRef.current?.({
+            x: navigator.pos.x,
+            z: navigator.pos.y,
+            heading: navigator.heading,
+            nearbyBuilding: currentNearbyBuilding,
+          });
         }
 
-        // 2) Animate Sky Twinkling Stars & Pond Shimmer
-        starsPoints.rotation.y = elapsed * 0.008;
-        for (let i = 0; i < starCount; i++) {
-          const twinkle = 0.62 + 0.38 * Math.sin(elapsed * 2.1 + starPhases[i]);
-          starColors[i * 3] = starBaseColors[i * 3] * twinkle;
-          starColors[i * 3 + 1] = starBaseColors[i * 3 + 1] * twinkle;
-          starColors[i * 3 + 2] = starBaseColors[i * 3 + 2] * twinkle;
-        }
-        starColorAttr.needsUpdate = true;
+        // 7) Smooth Diorama Follow Camera
+        computeFollowCamera(false);
+        const camK = 1 - Math.exp(-dt * 6.0);
+        camCurPos.lerp(camDesPos, camK);
+        camCurLook.lerp(camDesLook, camK);
+        camera.position.copy(camCurPos);
+        camera.lookAt(camCurLook);
 
-        pondRingMat.emissiveIntensity = 0.42 + Math.sin(elapsed * 1.45) * 0.14;
-
-        // 3) Animate Floating Satellite Rocks, Swaying Torii Lanterns, and Warm Toro Flicker
-        for (let i = 0; i < floatingIslets.length; i++) {
-          const islet = floatingIslets[i];
-          islet.mesh.position.y = islet.baseY + Math.sin(elapsed * islet.speed + islet.phase) * 0.16;
-          islet.mesh.rotation.y += delta * 0.12;
-        }
-
-        hangingLanternPivots.forEach((pivot, idx) => {
-          pivot.rotation.z = Math.sin(elapsed * 1.85 + idx * 1.4) * 0.11;
-          pivot.rotation.x = Math.cos(elapsed * 1.3 + idx * 0.9) * 0.045;
-        });
-
-        toroLights.forEach((light, idx) => {
-          light.intensity =
-            (22 + lvlFactor * 6) +
-            Math.sin(elapsed * 4.2 + idx * 1.7) * 2.2 +
-            Math.cos(elapsed * 7.1 + idx) * 1.1;
-        });
-
-        // 4) Animate 5 Interactive Shrines (floating crystals, aura rings, hover/active glow)
-        const activeHover = hoveredStationRef.current;
-        SHRINE_CONFIGS.forEach((cfg, idx) => {
-          const sh = shrines[cfg.id];
-          const isHighlighted = activeHover === cfg.id || station === cfg.id;
-          const speedMult = isHighlighted ? 2.4 : 1.0;
-
-          const floatTargetY =
-            sh.crystalBaseY +
-            (isHighlighted ? 0.18 : 0) +
-            Math.sin(elapsed * 2.1 + idx * 1.1) * 0.09;
-          sh.crystal.position.y = THREE.MathUtils.damp(sh.crystal.position.y, floatTargetY, 7, delta);
-          sh.crystal.rotation.y += delta * 1.15 * speedMult;
-
-          sh.ring.rotation.z += delta * 0.95 * speedMult;
-          if (sh.secondaryRing) {
-            sh.secondaryRing.rotation.y -= delta * 0.72 * speedMult;
-            sh.secondaryRing.rotation.x += delta * 0.35;
+        // 8) Animate Sky Drift, Twinkling Night Stars, Doorway Pads & Quest Beacon
+        backdrop.skyMat.uniforms.uTime.value = elapsed;
+        if (backdrop.starsMesh.visible) {
+          backdrop.starsMesh.rotation.y = elapsed * 0.004;
+          for (let i = 0; i < backdrop.starPhases.length; i++) {
+            const tw = 0.65 + 0.35 * Math.sin(elapsed * 1.7 + backdrop.starPhases[i]);
+            backdrop.starColors[i * 3] = backdrop.starBaseColors[i * 3] * tw;
+            backdrop.starColors[i * 3 + 1] = backdrop.starBaseColors[i * 3 + 1] * tw;
+            backdrop.starColors[i * 3 + 2] = backdrop.starBaseColors[i * 3 + 2] * tw;
           }
+          backdrop.starColorAttr.needsUpdate = true;
+        }
 
-          const targetLight =
-            sh.baseLightIntensity * (1 + lvlFactor * 0.28) * (isHighlighted ? 1.55 : 1.0);
-          sh.light.intensity = THREE.MathUtils.damp(sh.light.intensity, targetLight, 6, delta);
-
-          const targetEmissive = isHighlighted ? 2.15 : 1.15 + lvlFactor * 0.3;
-          sh.crystalMat.emissiveIntensity = THREE.MathUtils.damp(
-            sh.crystalMat.emissiveIntensity,
-            targetEmissive,
-            6,
-            delta,
-          );
-          sh.plinthGlowMat.emissiveIntensity = THREE.MathUtils.damp(
-            sh.plinthGlowMat.emissiveIntensity,
-            isHighlighted ? 1.85 : 0.82,
-            6,
-            delta,
-          );
-
-          if (sh.haloSprite) {
-            sh.haloSprite.position.y = sh.crystal.position.y;
-            const baseScale = cfg.id === 'pro' ? 2.15 : 1.55;
-            const pulse =
-              baseScale *
-              (isHighlighted ? 1.32 : 1.0 + lvlFactor * 0.14) *
-              (0.94 + Math.sin(elapsed * 2.4 + idx) * 0.08);
-            sh.haloSprite.scale.set(pulse, pulse, 1);
+        const recId = recommendedRef.current;
+        for (const b of builtBuildings) {
+          const isNear = currentNearbyBuilding === b.spec.id;
+          const isRec = recId === b.spec.id;
+          const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
+          b.padRingMat.opacity = isNear ? 0.98 : isRec ? 0.65 + pulse * 0.32 : 0.45 + pulse * 0.16;
+          b.padDiscMat.opacity = isNear ? 0.38 : isRec ? 0.24 + pulse * 0.14 : 0.14;
+          if (isRec) {
+            questBeacon.position.set(b.spec.padX, 2.1 + Math.sin(elapsed * 3.2) * 0.2, b.spec.padZ);
+            questBeacon.rotation.y = elapsed * 1.6;
           }
-        });
+        }
 
-        // 5) Animate 160 Instanced Sakura Petals (1 draw call)
-        for (let i = 0; i < SAKURA_COUNT; i++) {
+        if (tapRingLife > 0) {
+          if (!navigator.isAutoWalking) {
+            tapRingLife = Math.max(0, tapRingLife - dt * 3.2);
+          }
+          const pulseScale = 0.88 + Math.sin(elapsed * 8) * 0.14;
+          tapRing.scale.setScalar(pulseScale);
+          tapRingMat.opacity = tapRingLife * 0.85;
+        } else if (tapRingMat.opacity !== 0) {
+          tapRingMat.opacity = 0;
+        }
+
+        // 9) Progress-Lit 6 Toro Stepping-Stone Lanterns (brightest in evening & night!)
+        const litCount = litLanternsRef.current;
+        const lampBoost = 0.42 + currentPalette.lamps * 0.58;
+        for (let i = 0; i < toroItems.length; i++) {
+          const item = toroItems[i];
+          const target = i < litCount ? 1 : 0;
+          item.glow = THREE.MathUtils.damp(item.glow, target, 4.2, dt);
+          const flick = 0.92 + Math.sin(elapsed * 4.2 + i * 1.5) * 0.08;
+          item.haloMat.opacity = item.glow * 0.78 * lampBoost * flick;
+          item.haloSprite.scale.setScalar(item.glow > 0.02 ? 1.52 * item.glow * flick : 0.001);
+          item.poolMat.opacity = item.glow * 0.42 * currentPalette.lamps * flick;
+          item.coreMat.color.set(item.glow > 0.25 ? '#FFD47D' : '#3C4256');
+        }
+
+        // 10) 260 Lush Swirling 3D Pink Sakura Petals across the whole village
+        const gust = Math.sin(elapsed * 0.55) * 0.25;
+        for (let i = 0; i < petalCount; i++) {
           const p = petals[i];
-          const windGust = Math.sin(elapsed * 0.8 + p.phase) * 0.24;
-          p.x += (p.vx + windGust) * delta;
-          p.y += p.vy * delta;
-          p.z += (p.vz + Math.cos(elapsed * 0.65 + p.phase) * 0.14) * delta;
+          p.x += (p.vx + gust + Math.sin(elapsed * 1.3 + p.phase) * 0.22) * dt;
+          p.y += (p.vy + Math.cos(elapsed * 1.8 + p.phase) * 0.08) * dt;
+          p.z += (p.vz + Math.cos(elapsed * 0.95 + p.phase) * 0.16) * dt;
+          p.rx += dt * p.spinX;
+          p.ry += dt * p.spinY;
+          p.rz += dt * p.spinZ;
 
-          p.rotX += p.spinX * delta;
-          p.rotY += p.spinY * delta;
-          p.rotZ += p.spinZ * delta;
-
-          if (p.y < -0.4 || p.x > 7.8 || p.z > 7.5) {
-            p.x = -7.2 + Math.random() * 10.5;
-            p.y = 4.6 + Math.random() * 2.4;
-            p.z = -6.8 + Math.random() * 11.0;
+          if (p.y < 0.06 || p.x > 19) {
+            p.x = -19 + Math.random() * 28;
+            p.y = 6.5 + Math.random() * 5.0;
+            p.z = -14 + Math.random() * 30;
           }
-
           dummy.position.set(p.x, p.y, p.z);
-          dummy.rotation.set(p.rotX, p.rotY, p.rotZ);
+          dummy.rotation.set(p.rx, p.ry, p.rz);
           dummy.scale.setScalar(p.scale);
           dummy.updateMatrix();
-          sakuraMesh.setMatrixAt(i, dummy.matrix);
+          petalInst.setMatrixAt(i, dummy.matrix);
         }
-        sakuraMesh.instanceMatrix.needsUpdate = true;
+        petalInst.instanceMatrix.needsUpdate = true;
 
-        // 6) Animate 80-Particle Dynamic 3D Celebration Burst Pool
-        let burstDirty = false;
-        for (let i = 0; i < BURST_COUNT; i++) {
-          const b = burstPool[i];
-          if (!b.active) continue;
-          burstDirty = true;
-          b.life += delta;
-          if (b.life >= b.maxLife) {
-            b.active = false;
-            dummy.position.set(0, -50, 0);
-            dummy.scale.setScalar(0);
+        // 11) 48 Celebration Sparkles around Student Avatar
+        let sparkDirty = false;
+        for (let i = 0; i < sparkCount; i++) {
+          const s = sparks[i];
+          if (!s.active) continue;
+          sparkDirty = true;
+          s.life += dt;
+          if (s.life >= s.maxLife) {
+            s.active = false;
+            dummy.position.set(0, -10, 0);
+            dummy.scale.copy(zeroScale);
             dummy.updateMatrix();
-            burstMesh.setMatrixAt(i, dummy.matrix);
+            sparkInst.setMatrixAt(i, dummy.matrix);
             continue;
           }
-
-          b.vy -= 4.2 * delta; // graceful gravity
-          b.vx *= 1 - 0.6 * delta;
-          b.vz *= 1 - 0.6 * delta;
-          b.x += b.vx * delta;
-          b.y += b.vy * delta;
-          b.z += b.vz * delta;
-          b.rotX += b.spinX * delta;
-          b.rotY += b.spinY * delta;
-
-          const progress = b.life / b.maxLife;
-          const fadeScale = b.baseScale * Math.sin((1 - progress) * Math.PI * 0.5);
-
-          dummy.position.set(b.x, b.y, b.z);
-          dummy.rotation.set(b.rotX, b.rotY, 0);
-          dummy.scale.setScalar(Math.max(0.001, fadeScale));
+          const t = s.life / s.maxLife;
+          s.x += s.vx * dt;
+          s.y += s.vy * (1 - t * 0.55) * dt;
+          s.z += s.vz * dt;
+          const sc = Math.max(0.001, s.baseScale * Math.sin(t * Math.PI));
+          dummy.position.set(s.x, s.y, s.z);
+          dummy.rotation.set(s.life * 4, s.life * 3, 0);
+          dummy.scale.setScalar(sc);
           dummy.updateMatrix();
-          burstMesh.setMatrixAt(i, dummy.matrix);
+          sparkInst.setMatrixAt(i, dummy.matrix);
         }
-        if (burstDirty) {
-          burstMesh.instanceMatrix.needsUpdate = true;
-        }
+        if (sparkDirty) sparkInst.instanceMatrix.needsUpdate = true;
 
-        if (burstLightEnergy > 0.05) {
-          burstLightEnergy = THREE.MathUtils.damp(burstLightEnergy, 0, 4.5, delta);
-          burstLight.intensity = burstLightEnergy;
-        } else if (burstLight.intensity !== 0) {
-          burstLight.intensity = 0;
-        }
-
-        // 7) Render Frame
         renderer.render(scene, camera);
+      };
 
-        // Undo micro-shake before projecting pins / next frame OrbitControls
-        if (appliedShake) {
-          camera.position.sub(shakeOffset);
-        }
-
-        // 8) Project 5 Shrine Positions to Non-Overlapping 2D Floating Pins (clamped [14%..86%] width)
-        if (canInteract) {
-          const minX = Math.max(viewportWidth * 0.14, 52);
-          const maxX = Math.min(viewportWidth * 0.86, viewportWidth - 52);
-          const padTop = viewportWidth < 460 ? 104 : 98;
-          const padBottom = viewportWidth < 460 ? 154 : 138;
-
-          for (let i = 0; i < SHRINE_CONFIGS.length; i++) {
-            const cfg = SHRINE_CONFIGS[i];
-            const sh = shrines[cfg.id];
-            projectVec.copy(sh.pinAnchor).project(camera);
-
-            const isInFront = projectVec.z >= -1 && projectVec.z <= 1;
-            const px = (projectVec.x * 0.5 + 0.5) * viewportWidth;
-            const py = (-projectVec.y * 0.5 + 0.5) * viewportHeight;
-
-            projectedPins[i].x = THREE.MathUtils.clamp(px, minX, Math.max(minX, maxX));
-            projectedPins[i].y = THREE.MathUtils.clamp(
-              py,
-              padTop,
-              Math.max(padTop, viewportHeight - padBottom),
-            );
-            projectedPins[i].visible = isInFront;
-          }
-
-          // Pairwise non-overlapping repulsion pass so pins never stack on top of each other
-          const minDx = viewportWidth < 460 ? 104 : 122;
-          const minDy = 38;
-          for (let iter = 0; iter < 3; iter++) {
-            for (let i = 0; i < projectedPins.length; i++) {
-              const a = projectedPins[i];
-              if (!a.visible) continue;
-              for (let j = i + 1; j < projectedPins.length; j++) {
-                const b = projectedPins[j];
-                if (!b.visible) continue;
-                const dx = b.x - a.x;
-                const dy = b.y - a.y;
-                if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
-                  const pushY = (minDy - Math.abs(dy)) * 0.52;
-                  if (dy >= 0) {
-                    a.y -= pushY;
-                    b.y += pushY;
-                  } else {
-                    a.y += pushY;
-                    b.y -= pushY;
-                  }
-                  a.y = THREE.MathUtils.clamp(a.y, padTop, Math.max(padTop, viewportHeight - padBottom));
-                  b.y = THREE.MathUtils.clamp(b.y, padTop, Math.max(padTop, viewportHeight - padBottom));
-                }
-              }
-            }
-          }
-
-          for (let i = 0; i < projectedPins.length; i++) {
-            const pin = projectedPins[i];
-            const el = pinRefs.current[pin.id];
-            if (!el) continue;
-            if (pin.visible) {
-              el.style.transform = `translate3d(${pin.x.toFixed(1)}px, ${pin.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-              el.style.opacity = '1';
-              el.style.pointerEvents = 'auto';
-            } else {
-              el.style.opacity = '0';
-              el.style.pointerEvents = 'none';
-            }
-          }
+      const syncPause = () => {
+        if (!renderer) return;
+        const isTownActive = activeStationRef.current === 'home';
+        if (isTownActive) {
+          handleResize();
+          renderer.setAnimationLoop(tickFrame);
         } else {
-          for (let i = 0; i < SHRINE_CONFIGS.length; i++) {
-            const el = pinRefs.current[SHRINE_CONFIGS[i].id];
-            if (el && el.style.opacity !== '0') {
-              el.style.opacity = '0';
-              el.style.pointerEvents = 'none';
-            }
-          }
+          heldKeys.clear();
+          hideJoystick();
+          navigator.stop();
+          renderer.setAnimationLoop(null);
         }
-      });
+      };
+      syncPauseRef.current = syncPause;
+      syncPause();
     } catch {
       setWebglFailed(true);
     }
 
     return () => {
-      syncControlsRef.current = null;
+      disposed = true;
       triggerEffectRef.current = null;
+      triggerWalkRef.current = null;
+      syncPauseRef.current = null;
+      refreshSignsRef.current = null;
+      syncDaytimeRef.current = null;
+      syncTalkingNpcRef.current = null;
 
       cleanupListeners.forEach((fn) => fn());
       resizeObserver?.disconnect();
 
-      if (renderer) {
-        renderer.setAnimationLoop(null);
-      }
-
+      if (renderer) renderer.setAnimationLoop(null);
       if (timer) {
         timer.disconnect();
         timer.dispose();
       }
 
-      controls?.dispose();
-      envRenderTarget?.dispose();
+      propsBundle?.dispose();
+      npcsBundle?.dispose();
+      toonKit.dispose();
 
-      // Thoroughly dispose all scene geometries, materials, and textures
       if (scene) {
         const geometries = new Set<THREE.BufferGeometry>();
         const materials = new Set<THREE.Material>();
         const textures = new Set<THREE.Texture>(extraTextures);
 
         scene.traverse((obj) => {
-          const meshLike = obj as THREE.Mesh;
-          if (meshLike.geometry && typeof meshLike.geometry.dispose === 'function') {
-            geometries.add(meshLike.geometry);
+          const mObj = obj as THREE.Mesh;
+          if (mObj.geometry && typeof mObj.geometry.dispose === 'function') {
+            geometries.add(mObj.geometry);
           }
-          const mat = meshLike.material;
+          const mat = mObj.material;
           if (Array.isArray(mat)) {
             mat.forEach((m) => materials.add(m));
           } else if (mat) {
@@ -2283,17 +1701,15 @@ export function KaigoWorld3D({
         });
 
         materials.forEach((mat) => {
-          const matRecord = mat as unknown as Record<string, unknown>;
-          for (const key of Object.keys(matRecord)) {
-            const val = matRecord[key];
-            if (val instanceof THREE.Texture) {
-              textures.add(val);
-            }
+          const rec = mat as unknown as Record<string, unknown>;
+          for (const key of Object.keys(rec)) {
+            const val = rec[key];
+            if (val instanceof THREE.Texture) textures.add(val);
           }
           mat.dispose();
         });
-        geometries.forEach((geo) => geo.dispose());
-        textures.forEach((tex) => tex.dispose());
+        geometries.forEach((g) => g.dispose());
+        textures.forEach((t) => t.dispose());
       }
 
       if (renderer) {
@@ -2305,107 +1721,164 @@ export function KaigoWorld3D({
     };
   }, []);
 
-  const isMy = lang === 'my';
-  const showInteractivePins = interactive && activeStation === 'home';
+  const ariaLabel =
+    lang === 'my'
+      ? 'ကျိုတိုလေ့လာရေးမြို့ ၃D မြေပုံ — လမ်းလျှောက်၍ အဆောက်အဦများနှင့် ဇာတ်ကောင်များထံ သွားရောက်ပါ'
+      : 'Kyoto Study Town 3D Walkable Map — walk around, talk with characters, and enter buildings';
+
+  const isTownVisible = activeStation === 'home';
+  const showSunGlare = isTownVisible && overlayLook.glareOpacity > 0.04;
+  const beamAngle = overlayLook.glareXPercent > 50 ? -28 : 26;
 
   return (
     <div
       className="relative w-full h-full overflow-hidden select-none"
       style={{
-        background:
-          'radial-gradient(ellipse 70% 55% at 54% 24%, rgba(230, 72, 96, 0.22), rgba(234, 179, 84, 0.08) 38%, #060A15 74%)',
+        background: `linear-gradient(180deg, ${overlayLook.skyZenith} 0%, ${overlayLook.skyMid} 44%, ${overlayLook.skyHorizon} 74%, #1A1E29 100%)`,
       }}
     >
       {webglFailed ? (
-        /* Graceful midnight Kyoto gradient fallback for no-GPU / headless browsers */
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6">
-          <div
-            className="w-40 h-40 rounded-full opacity-75 blur-xl pointer-events-none"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(247, 207, 134, 0.85) 0%, rgba(230, 72, 96, 0.45) 55%, transparent 75%)',
-            }}
-          />
-          {showInteractivePins && (
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-md z-10">
-              {SHRINE_CONFIGS.map((shrine) => (
-                <button
-                  key={shrine.id}
-                  type="button"
-                  onClick={() => onSelectStation(shrine.id)}
-                  className="px-3 py-1.5 rounded-full bg-[#070B14]/85 border border-slate-700/80 hover:border-slate-400 text-xs font-semibold text-[#F2F5FA] flex items-center gap-2 transition cursor-pointer"
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: shrine.accentCss }}
-                  />
-                  <span className={isMy ? 'font-my-heading' : 'font-latin'}>
-                    {isMy ? shrine.labelMy : shrine.labelEn}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+        /* Graceful no-GPU interactive Kyoto Town fallback (zero emojis!) */
+        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 gap-4">
+          <div className="text-center max-w-sm">
+            <h2 className="font-my-display text-xl font-bold text-[#F5F2EC]">
+              {lang === 'my' ? 'ကျိုတိုလေ့လာရေးမြို့' : 'Kyoto Study Town'}
+            </h2>
+            <p className="font-my-body text-sm text-[#A1A6B4] mt-1">
+              {lang === 'my'
+                ? 'လေ့ကျင့်လိုသော အဆောက်အဦကို ရွေးချယ်၍ ဝင်ရောက်ပါ'
+                : 'Select a building below to step inside and start learning'}
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 w-full max-w-md">
+            {BUILDING_SPECS.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => (onEnterBuilding ? onEnterBuilding(b.id) : onSelectStation?.(b.id))}
+                className="choice-tile px-3 py-3 text-left flex flex-col gap-1"
+              >
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: b.accentHex }}
+                />
+                <span className="font-my-heading text-sm font-bold text-[#F5F2EC]">
+                  {lang === 'my' ? b.titleMy : b.titleEn}
+                </span>
+                <span className="font-jp text-xs text-[#F0B44C]">{b.titleJp}</span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : (
         <>
           <div
             ref={containerRef}
             className="absolute inset-0 w-full h-full"
-            aria-label="KaigoPass 3D Kyoto Sanctuary Island"
+            role="application"
+            aria-label={ariaLabel}
           />
 
-          {/* Projected 2D Floating Landmark Pins over 3D Shrines */}
-          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            {SHRINE_CONFIGS.map((shrine) => {
-              const isHovered = hoveredPin === shrine.id;
-              return (
-                <button
-                  key={shrine.id}
-                  ref={(el) => {
-                    pinRefs.current[shrine.id] = el;
-                  }}
-                  type="button"
-                  onClick={() => onSelectStation(shrine.id)}
-                  onMouseEnter={() => {
-                    hoveredStationRef.current = shrine.id;
-                    setHoveredPin(shrine.id);
-                  }}
-                  onMouseLeave={() => {
-                    if (hoveredStationRef.current === shrine.id) {
-                      hoveredStationRef.current = null;
-                      setHoveredPin(null);
-                    }
-                  }}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    opacity: 0,
-                    pointerEvents: 'none',
-                    borderColor: isHovered ? shrine.accentCss : 'rgba(148, 163, 184, 0.28)',
-                    boxShadow: isHovered
-                      ? `0 0 18px ${shrine.accentCss}55`
-                      : '0 4px 16px rgba(2, 6, 18, 0.6)',
-                  }}
-                  className="px-2 sm:px-2.5 py-1 rounded-full bg-[#070B14]/84 backdrop-blur-md border text-[11px] font-semibold text-[#F2F5FA] flex items-center gap-1.5 max-w-[136px] sm:max-w-none whitespace-nowrap transition-[border-color,box-shadow,background-color] duration-150 hover:bg-[#111A2E]/95 cursor-pointer"
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
+          {/* True Diagonal Optical Sun Glare: Soft Volumetric Golden Sunbeams + Lower-Opposite Quadrant Lens Bokeh (ZERO second sun!) */}
+          {showSunGlare && (
+            <div
+              className="absolute inset-0 pointer-events-none overflow-hidden transition-opacity duration-700"
+              style={{ opacity: overlayLook.glareOpacity }}
+              aria-hidden="true"
+            >
+              {/* Volumetric diagonal golden sunbeams radiating cleanly from the single 3D sky sun */}
+              <div
+                className="absolute w-[18vmax] h-[96vmax] origin-top sun-glare-breathe"
+                style={{
+                  left: `${overlayLook.glareXPercent}%`,
+                  top: `${overlayLook.glareYPercent - 10}%`,
+                  transform: `translateX(-50%) rotate(${beamAngle}deg)`,
+                  background: `linear-gradient(180deg, ${overlayLook.glareColor}2A 0%, ${overlayLook.glareColor}0E 48%, transparent 100%)`,
+                  filter: 'blur(18px)',
+                  mixBlendMode: 'screen',
+                }}
+              />
+              <div
+                className="absolute w-[10vmax] h-[86vmax] origin-top"
+                style={{
+                  left: `${overlayLook.glareXPercent + (overlayLook.glareXPercent > 50 ? -5 : 5)}%`,
+                  top: `${overlayLook.glareYPercent - 8}%`,
+                  transform: `translateX(-50%) rotate(${beamAngle + (beamAngle > 0 ? 12 : -12)}deg)`,
+                  background: `linear-gradient(180deg, rgba(255,248,226,0.2) 0%, ${overlayLook.glareColor}08 58%, transparent 100%)`,
+                  filter: 'blur(14px)',
+                  mixBlendMode: 'screen',
+                }}
+              />
+              {/* True cinema lens-axis optical flare ghosts (in center & lower-opposite quadrant, far from sun disc!) */}
+              {[1.06, 1.36, 1.62].map((s, idx) => {
+                const lx = overlayLook.glareXPercent + (50 - overlayLook.glareXPercent) * s;
+                const ly = overlayLook.glareYPercent + (50 - overlayLook.glareYPercent) * s;
+                const sz = idx === 1 ? 58 : idx === 0 ? 34 : 24;
+                const ringOpacity = idx === 1 ? 0.14 : 0.18;
+                return (
+                  <div
+                    key={idx}
+                    className="absolute rounded-full"
                     style={{
-                      backgroundColor: shrine.accentCss,
-                      boxShadow: `0 0 8px ${shrine.accentCss}`,
+                      left: `${lx}%`,
+                      top: `${ly}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      marginLeft: `-${sz / 2}px`,
+                      marginTop: `-${sz / 2}px`,
+                      opacity: ringOpacity,
+                      background: `radial-gradient(circle, transparent 58%, ${overlayLook.glareColor} 80%, rgba(255,214,232,0.85) 93%, transparent 100%)`,
+                      mixBlendMode: 'screen',
                     }}
                   />
-                  <span className={`truncate ${isMy ? 'font-my-heading leading-snug' : 'font-latin'}`}>
-                    {isMy ? shrine.labelMy : shrine.labelEn}
-                  </span>
-                  <span className="hidden sm:inline font-jp text-[10px] text-slate-400">
-                    {shrine.jp}
-                  </span>
-                </button>
-              );
-            })}
+                );
+              })}
+            </div>
+          )}
+
+          {/* Subtle Daytime Color Grade & Edge Vignette */}
+          {isTownVisible && (
+            <div
+              className="absolute inset-0 pointer-events-none transition-all duration-700"
+              style={{
+                background: `radial-gradient(ellipse 85% 75% at 50% 48%, transparent 56%, rgba(12, 13, 24, ${overlayLook.vignette.toFixed(2)}) 100%)`,
+              }}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Lush Foreground Falling Pink Sakura Petals drifting gently across the whole screen */}
+          {isTownVisible && (
+            <div className="absolute inset-0 pointer-events-none overflow-hidden z-[15]" aria-hidden="true">
+              {SCREEN_SAKURA_PETALS.map((petal, idx) => (
+                <svg
+                  key={idx}
+                  viewBox="0 0 24 24"
+                  className="sakura-petal-overlay"
+                  style={
+                    {
+                      left: petal.left,
+                      width: `${petal.size}px`,
+                      height: `${petal.size}px`,
+                      animationDuration: `${petal.duration}s`,
+                      animationDelay: `${petal.delay}s`,
+                      opacity: petal.opacity,
+                      '--sway': `${petal.sway}px`,
+                    } as React.CSSProperties
+                  }
+                >
+                  <path
+                    d="M12 21 C6.5 16.5 3.5 11.2 5.2 6.4 C6.5 2.8 9.6 2.2 12 5.2 C14.4 2.2 17.5 2.8 18.8 6.4 C20.5 11.2 17.5 16.5 12 21 Z"
+                    fill={petal.color}
+                  />
+                </svg>
+              ))}
+            </div>
+          )}
+
+          {/* Floating Thumb Joystick (appears wherever user drags on canvas) */}
+          <div ref={joyRingRef} className="joy-ring" aria-hidden="true">
+            <div ref={joyKnobRef} className="joy-knob" />
           </div>
         </>
       )}
