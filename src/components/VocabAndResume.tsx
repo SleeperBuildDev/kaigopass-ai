@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, CheckCircle2, RotateCw, Lock, Printer, FileText, BookMarked, Sparkles } from 'lucide-react';
 import type { VocabCard } from '../data/vocabDeck';
 import { speakJapanese } from '../lib/speech';
@@ -8,7 +8,14 @@ interface VocabAndResumeProps {
   cards: VocabCard[];
   lang: 'my' | 'en';
   student: StudentProfile | null;
+  initialSubTab?: 'vocab' | 'resume';
+  onSubTabChange?: (subTab: 'vocab' | 'resume') => void;
   onRequireUpgrade: () => void;
+  onGameEvent?: (
+    type: 'correct' | 'wrong' | 'levelup',
+    xp: number,
+    questEvent?: 'answer' | 'keigo' | 'vocab',
+  ) => void;
 }
 
 const MOTIVATION_TEMPLATES = {
@@ -29,11 +36,19 @@ const MOTIVATION_TEMPLATES = {
   },
 };
 
-export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, student, onRequireUpgrade }) => {
+export const VocabAndResume: React.FC<VocabAndResumeProps> = ({
+  cards,
+  lang,
+  student,
+  initialSubTab,
+  onSubTabChange,
+  onRequireUpgrade,
+  onGameEvent,
+}) => {
   const isMy = lang === 'my';
   const isPro = Boolean(student?.is_pro);
 
-  const [subTab, setSubTab] = useState<'vocab' | 'resume'>('vocab');
+  const [subTab, setSubTab] = useState<'vocab' | 'resume'>(initialSubTab || 'vocab');
   const [sector, setSector] = useState<'all' | 'kaigo' | 'food_service' | 'food_mfg' | 'jft_hospitality'>('all');
   const [flipped, setFlipped] = useState<Record<string, boolean>>({});
   const [known, setKnown] = useState<Record<string, boolean>>(() => {
@@ -43,6 +58,20 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
       return {};
     }
   });
+  const awardedVocabRef = useRef<Set<string>>(
+    new Set(Object.keys(known).filter((k) => Boolean(known[k]))),
+  );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  function switchSubTab(nextTab: 'vocab' | 'resume') {
+    setSubTab(nextTab);
+    onSubTabChange?.(nextTab);
+  }
 
   // JIS Rirekisho state
   const [fullName, setFullName] = useState(student?.name || 'MAY THET KHINE');
@@ -65,9 +94,15 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
   const knownCount = Object.values(known).filter(Boolean).length;
 
   function toggleKnown(id: string) {
-    const next = { ...known, [id]: !known[id] };
+    const nextVal = !known[id];
+    const next = { ...known, [id]: nextVal };
     setKnown(next);
     localStorage.setItem('kp_known_vocab', JSON.stringify(next));
+
+    if (nextVal && !awardedVocabRef.current.has(id)) {
+      awardedVocabRef.current.add(id);
+      onGameEvent?.('correct', 10, 'vocab');
+    }
   }
 
   return (
@@ -86,7 +121,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
         <div className="inline-flex rounded-xl bg-[#0E1525] border border-slate-800 p-1 self-start no-print">
           <button
             type="button"
-            onClick={() => setSubTab('vocab')}
+            onClick={() => switchSubTab('vocab')}
             className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               subTab === 'vocab' ? 'bg-[#E64860] text-white' : 'text-slate-400 hover:text-white'
             }`}
@@ -96,7 +131,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('resume')}
+            onClick={() => switchSubTab('resume')}
             className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               subTab === 'resume' ? 'bg-[#E64860] text-white' : 'text-slate-400 hover:text-white'
             }`}

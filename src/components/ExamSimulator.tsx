@@ -14,6 +14,8 @@ import {
   BookOpen,
   Eye,
   EyeOff,
+  Flame,
+  Shield,
 } from 'lucide-react';
 import type { SSWQuestion } from '../data/questionsKaigo';
 import { speakJapanese } from '../lib/speech';
@@ -26,6 +28,11 @@ interface ExamSimulatorProps {
   initialSector?: string;
   onRequireUpgrade: () => void;
   onAttemptSaved: () => void;
+  onGameEvent?: (
+    type: 'correct' | 'wrong' | 'levelup',
+    xp: number,
+    questEvent?: 'answer' | 'keigo' | 'vocab',
+  ) => void;
 }
 
 const SECTORS = [
@@ -44,6 +51,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
   initialSector,
   onRequireUpgrade,
   onAttemptSaved,
+  onGameEvent,
 }) => {
   const isMy = lang === 'my';
   const isPro = Boolean(student?.is_pro);
@@ -57,10 +65,19 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
   const [idx, setIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
+  const [gradedIds, setGradedIds] = useState<Record<string, boolean>>({});
+  const [sessionCombo, setSessionCombo] = useState(0);
+  const [maxSessionCombo, setMaxSessionCombo] = useState(0);
   const [showReading, setShowReading] = useState(true);
   const [showBurmese, setShowBurmese] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(900);
+
+  useEffect(() => {
+    if (!active && initialSector) {
+      setSelectedSector(initialSector);
+    }
+  }, [initialSector, active]);
 
   useEffect(() => {
     if (!active || finished || studyMode !== 'exam') return;
@@ -104,13 +121,34 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
     setIdx(0);
     setAnswers({});
     setFlagged({});
+    setGradedIds({});
+    setSessionCombo(0);
+    setMaxSessionCombo(0);
     setFinished(false);
     setShowGrid(false);
     setSecondsLeft((meta?.minutes || 15) * 60);
     setActive(true);
   }
 
+  function handleSelectOption(q: SSWQuestion, optionIndex: number) {
+    setAnswers((a) => ({ ...a, [q.id]: optionIndex }));
+
+    if (!gradedIds[q.id]) {
+      setGradedIds((prev) => ({ ...prev, [q.id]: true }));
+      if (optionIndex === q.correctIndex) {
+        const nextCombo = sessionCombo + 1;
+        setSessionCombo(nextCombo);
+        setMaxSessionCombo((best) => Math.max(best, nextCombo));
+        onGameEvent?.('correct', 25 + nextCombo * 5, 'answer');
+      } else {
+        setSessionCombo(0);
+        onGameEvent?.('wrong', 0, 'answer');
+      }
+    }
+  }
+
   function handleFinishExam() {
+    if (finished) return;
     setFinished(true);
     let correct = 0;
     const breakdown: Record<string, { correct: number; total: number }> = {};
@@ -123,6 +161,9 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
       }
     }
     const pct = sessionQs.length > 0 ? Math.round((correct / sessionQs.length) * 100) : 0;
+    if (pct >= 60) {
+      onGameEvent?.('levelup', 100);
+    }
     if (student?.phone) {
       saveExamAttempt({
         student_phone: student.phone,
@@ -301,6 +342,14 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
             <div className="text-center px-6 py-4 rounded-2xl bg-[#070B14]/70 border border-slate-700/60 shrink-0">
               <div className={`text-4xl font-extrabold font-latin ${passed ? 'text-[#22C59B]' : 'text-[#E64860]'}`}>{pct}%</div>
               <div className="text-xs text-slate-400 mt-1">{correct} / {sessionQs.length}</div>
+              {maxSessionCombo >= 2 && (
+                <div className="text-[11px] font-bold text-[#EAB354] mt-1">
+                  Max Combo x{maxSessionCombo >= 5 ? 5 : maxSessionCombo >= 3 ? 3 : 2}
+                </div>
+              )}
+              {passed && (
+                <div className="text-[11px] font-bold text-[#22C59B] mt-0.5">+100 XP Boss Clear</div>
+              )}
             </div>
           </div>
 
@@ -406,9 +455,57 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
   const chosenIdx = answers[currentQ.id];
   const revealNow = studyMode === 'practice' && chosenIdx !== undefined;
   const answeredCount = Object.keys(answers).length;
+  const correctSoFar = sessionQs.reduce(
+    (sum, q) => sum + (answers[q.id] === q.correctIndex ? 1 : 0),
+    0,
+  );
+  const bossDamageCount = studyMode === 'practice' ? correctSoFar : answeredCount;
+  const bossHpPct =
+    sessionQs.length > 0
+      ? Math.max(0, Math.round(((sessionQs.length - bossDamageCount) / sessionQs.length) * 100))
+      : 100;
+  const comboMult = sessionCombo >= 5 ? 5 : sessionCombo >= 3 ? 3 : sessionCombo >= 2 ? 2 : 1;
 
   return (
     <div className="space-y-4">
+      {/* Prometric Boss HP Bar + Live Combo Multiplier */}
+      <div className="rounded-2xl bg-[#0B1222]/95 border border-slate-700/70 px-4 py-3 space-y-2">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Shield className="w-4 h-4 text-[#E64860] shrink-0" />
+            <span className={`font-bold text-white truncate ${isMy ? 'font-my-heading' : ''}`}>
+              {isMy ? 'Prometric Boss ခံနိုင်ရည် (HP)' : 'Prometric Boss HP'}
+            </span>
+            <span className="font-latin font-bold text-[#ff8fa0] shrink-0">{bossHpPct}%</span>
+          </div>
+          <div
+            className={`px-2.5 py-1 rounded-full border text-[11px] font-extrabold font-latin flex items-center gap-1 shrink-0 transition ${
+              comboMult >= 3
+                ? 'bg-[#EAB354]/20 border-[#EAB354] text-[#FDE68A]'
+                : comboMult === 2
+                  ? 'bg-[#22C59B]/20 border-[#22C59B] text-[#6EE7C8]'
+                  : 'bg-[#070B14] border-slate-700 text-slate-400'
+            }`}
+          >
+            <Flame className={`w-3.5 h-3.5 ${comboMult >= 2 ? 'text-[#EAB354]' : 'text-slate-500'}`} />
+            <span>x{comboMult}</span>
+            {sessionCombo >= 2 && <span className="text-[10px] opacity-85">({sessionCombo})</span>}
+          </div>
+        </div>
+        <div className="h-2.5 rounded-full bg-[#060A15] border border-slate-800 overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-500"
+            style={{
+              width: `${bossHpPct}%`,
+              background:
+                bossHpPct <= 35
+                  ? 'linear-gradient(90deg, #22C59B 0%, #EAB354 100%)'
+                  : 'linear-gradient(90deg, #E64860 0%, #F472B6 55%, #EAB354 100%)',
+            }}
+          />
+        </div>
+      </div>
+
       {/* Prometric Top HUD */}
       <div className="rounded-2xl bg-[#0E1525] border border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -552,7 +649,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
                 key={oi}
                 type="button"
                 disabled={revealNow}
-                onClick={() => setAnswers((a) => ({ ...a, [currentQ.id]: oi }))}
+                onClick={() => handleSelectOption(currentQ, oi)}
                 className={`w-full text-left p-4 rounded-xl border transition flex items-start gap-3.5 cursor-pointer ${cls}`}
               >
                 <span className="w-7 h-7 rounded-lg bg-[#151F35] border border-slate-700 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">

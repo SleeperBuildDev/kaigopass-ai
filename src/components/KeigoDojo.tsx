@@ -9,9 +9,20 @@ interface KeigoDojoProps {
   lang: 'my' | 'en';
   student: StudentProfile | null;
   onRequireUpgrade: () => void;
+  onGameEvent?: (
+    type: 'correct' | 'wrong' | 'levelup',
+    xp: number,
+    questEvent?: 'answer' | 'keigo' | 'vocab',
+  ) => void;
 }
 
-export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, onRequireUpgrade }) => {
+export const KeigoDojo: React.FC<KeigoDojoProps> = ({
+  scenarios,
+  lang,
+  student,
+  onRequireUpgrade,
+  onGameEvent,
+}) => {
   const isMy = lang === 'my';
   const isPro = Boolean(student?.is_pro);
 
@@ -62,7 +73,14 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
         required_markers: current.required_markers,
         user_response_ja: answer,
       });
-      if (res.ok) setGrade(res.result);
+      if (res.ok) {
+        setGrade(res.result);
+        if (res.result.score >= 65) {
+          onGameEvent?.('correct', 40, 'keigo');
+        } else {
+          onGameEvent?.('wrong', 0);
+        }
+      }
     } catch {
       // ignore
     } finally {
