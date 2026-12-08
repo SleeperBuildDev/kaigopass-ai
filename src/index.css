@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "MM Khyay";
+  src: url("/fonts/myanmarkhyay.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MM Sanpya";
+  src: url("/fonts/myanmarsanpya.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MM Padauk";
+  src: url("/fonts/padauk-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MM Padauk";
+  src: url("/fonts/padauk-medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MM Padauk";
+  src: url("/fonts/padauk-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg-void: #070B14;
+  --bg-surface: #0E1525;
+  --bg-elevated: #151F35;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --accent-crimson: #E64860;
+  --accent-jade: #22C59B;
+  --accent-gold: #EAB354;
+  --ink-primary: #F2F5FA;
+  --ink-muted: #93A3BC;
+}
+
+html, body {
+  background-color: #070B14;
+  color: #F2F5FA;
+  overflow-x: hidden;
+  max-width: 100vw;
+  font-family: "MM Padauk", "Plus Jakarta Sans", "Noto Sans JP", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Strict Burmese Typography Hygiene: NEVER apply letter-spacing to Myanmar Unicode */
+.font-my-display {
+  font-family: "MM Khyay", "MM Sanpya", "MM Padauk", sans-serif;
+  letter-spacing: 0 !important;
+  line-height: 1.52;
+}
+
+.font-my-heading {
+  font-family: "MM Sanpya", "MM Padauk", sans-serif;
+  letter-spacing: 0 !important;
+  line-height: 1.56;
+}
+
+.font-my-body {
+  font-family: "MM Padauk", "Plus Jakarta Sans", sans-serif;
+  letter-spacing: 0 !important;
+  line-height: 1.82;
+}
+
+.font-jp {
+  font-family: "Noto Sans JP", "Plus Jakarta Sans", sans-serif;
+  line-height: 1.65;
+}
+
+.font-latin {
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+/* Deep midnight studio atmospheric backdrop */
+.studio-backdrop {
+  background:
+    radial-gradient(ellipse 80% 50% at 80% -10%, rgba(230, 72, 96, 0.13), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 10% 15%, rgba(34, 197, 155, 0.08), transparent 55%),
+    radial-gradient(ellipse 90% 60% at 50% 100%, rgba(234, 179, 84, 0.06), transparent 65%),
+    #070B14;
+}
+
+.glass-bar {
+  background: rgba(7, 11, 20, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.desk-card {
+  background: linear-gradient(180deg, rgba(21, 31, 53, 0.72) 0%, rgba(14, 21, 37, 0.92) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Print styling for JIS Rirekisho PDF export */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    display: block !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}

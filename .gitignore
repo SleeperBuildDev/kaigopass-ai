@@ -1,0 +1,6 @@
+node_modules/
+dist/
+qa/
+marketing/videos/_chrome_profile/
+*.log
+.DS_Store
