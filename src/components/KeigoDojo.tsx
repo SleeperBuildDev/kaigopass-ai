@@ -77,7 +77,7 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
       <div>
         <p className="text-xs font-medium text-[#EAB354] mb-1">AI Japanese Keigo Interview Coach</p>
         <h2 className={isMy ? 'font-my-display text-2xl sm:text-3xl font-bold text-white' : 'text-2xl sm:text-3xl font-bold text-white'}>
-          {isMy ? 'ဂျပန် SSW အင်တာဗျူး နှင့် Keigo လေ့ကျင့်ခန်း' : 'SSW Hiring & Workplace Keigo Dojo'}
+          {isMy ? 'ဂျပန် SSW အင်တာဗျူး နှင့် Keigo လေ့ကျင့်ခန်း' : 'SSW Hiring & Workplace Keigo Dojo'}
         </h2>
       </div>
 
@@ -114,11 +114,11 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
         <div className="desk-card rounded-2xl p-6 text-center space-y-4">
           <Lock className="w-8 h-8 text-[#EAB354] mx-auto" />
           <h3 className={isMy ? 'font-my-heading text-lg font-bold text-white' : 'text-lg font-bold text-white'}>
-            {isMy ? 'ဤ Keigo အင်တာဗျူးလေ့ကျင့်ခန်းသည် Pro အကောင့်အတွက် ဖြစ်ပါသည်' : 'Unlock All 12 SSW Keigo Interview Drills'}
+            {isMy ? 'ဤ Keigo အင်တာဗျူးလေ့ကျင့်ခန်းသည် Pro အကောင့်အတွက် ဖြစ်ပါသည်' : 'Unlock All 12 SSW Keigo Interview Drills'}
           </h3>
           <p className="font-my-body text-sm text-slate-300 max-w-md mx-auto">
             {isMy
-              ? 'ဂျပန် Caregiving, Food Service နှင့် အလုပ်ရှင်အင်တာဗျူး ၁၂ မျိုးလုံးကို AI Keigo အမှတ်ပေးစနစ်ဖြင့် လေ့ကျင့်နိုင်ရန် Pro ဖွင့်လှစ်ပါ။'
+              ? 'ဂျပန် Caregiving, Food Service နှင့် အလုပ်ရှင်အင်တာဗျူး ၁၂ မျိုးလုံးကို AI Keigo အမှတ်ပေးစနစ်ဖြင့် လေ့ကျင့်နိုင်ရန် Pro ဖွင့်လှစ်ပါ။'
               : 'Upgrade with KBZPay to access all 12 real Japan hiring and workplace Keigo drills with AI politeness scoring.'}
           </p>
           <button
@@ -126,7 +126,7 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
             onClick={onRequireUpgrade}
             className="px-6 py-3 rounded-xl bg-[#E64860] hover:bg-[#d63d54] text-white text-sm font-semibold cursor-pointer"
           >
-            {isMy ? 'KBZPay ဖြင့် Pro ဖွင့်မည်' : 'Unlock Pro via KBZPay'}
+            {isMy ? 'KBZPay ဖြင့် Pro ဖွင့်မည်' : 'Unlock Pro via KBZPay'}
           </button>
         </div>
       ) : (
@@ -169,7 +169,7 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-slate-300">
-                {isMy ? 'သင်၏ ဂျပန် Keigo အဖြေ (အသံဖြင့်ပြောပါ သို့မဟုတ် စာရိုက်ပါ)' : 'Your Japanese Keigo Response (Speak or Type)'}
+                {isMy ? 'သင်၏ ဂျပန် Keigo အဖြေ (အသံဖြင့်ပြောပါ သို့မဟုတ် စာရိုက်ပါ)' : 'Your Japanese Keigo Response (Speak or Type)'}
               </label>
               {supportsJapaneseRecognition() && (
                 <button
@@ -182,7 +182,7 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
                   }`}
                 >
                   {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-[#E64860]" />}
-                  <span>{listening ? (isMy ? 'ရပ်မည်' : 'Stop Mic') : (isMy ? 'ဂျပန်အသံဖြင့်ဖြေမည်' : 'Speak Japanese')}</span>
+                  <span>{listening ? (isMy ? 'ရပ်မည်' : 'Stop Mic') : (isMy ? 'ဂျပန်အသံဖြင့်ဖြေမည်' : 'Speak Japanese')}</span>
                 </button>
               )}
             </div>
@@ -204,14 +204,14 @@ export const KeigoDojo: React.FC<KeigoDojoProps> = ({ scenarios, lang, student, 
                 className="px-5 py-3 rounded-xl bg-[#E64860] hover:bg-[#d63d54] disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
               >
                 {grading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                <span>{isMy ? 'AI ဖြင့် Keigo အမှတ်စစ်မည်' : 'Grade My Keigo'}</span>
+                <span>{isMy ? 'AI ဖြင့် Keigo အမှတ်စစ်မည်' : 'Grade My Keigo'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowModel((m) => !m)}
                 className="px-4 py-3 rounded-xl bg-[#151F35] border border-slate-700 text-slate-200 text-sm font-semibold cursor-pointer"
               >
-                {showModel ? (isMy ? 'စံပြအဖြေ ပိတ်မည်' : 'Hide Model Answer') : (isMy ? 'စံပြ Keigo အဖြေကြည့်မည်' : 'Show Model Answer')}
+                {showModel ? (isMy ? 'စံပြအဖြေ ပိတ်မည်' : 'Hide Model Answer') : (isMy ? 'စံပြ Keigo အဖြေကြည့်မည်' : 'Show Model Answer')}
               </button>
             </div>
           </div>

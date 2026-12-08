@@ -68,8 +68,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, lang, onSuc
             <ShieldCheck className="w-5 h-5 text-[#E64860]" />
             <h3 className={isMy ? 'font-my-heading text-base font-bold text-white' : 'font-bold text-base text-white'}>
               {mode === 'register'
-                ? isMy ? 'ကျောင်းသားအကောင့်အသစ် ဖွင့်မည်' : 'Create Student Account'
-                : isMy ? 'ကျောင်းသားအကောင့် ဝင်ရောက်မည်' : 'Student Sign In'}
+                ? isMy ? 'ကျောင်းသားအကောင့်အသစ် ဖွင့်မည်' : 'Create Student Account'
+                : isMy ? 'ကျောင်းသားအကောင့် ဝင်ရောက်မည်' : 'Student Sign In'}
             </h3>
           </div>
           <button type="button" onClick={onClose} className="p-2 rounded-lg text-slate-400 hover:text-white">
@@ -86,7 +86,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, lang, onSuc
                 mode === 'register' ? 'bg-[#151F35] text-white border border-slate-700' : 'text-slate-400'
               }`}
             >
-              {isMy ? 'အကောင့်အသစ်' : 'New Account'}
+              {isMy ? 'အကောင့်အသစ်' : 'New Account'}
             </button>
             <button
               type="button"
@@ -95,7 +95,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, lang, onSuc
                 mode === 'login' ? 'bg-[#151F35] text-white border border-slate-700' : 'text-slate-400'
               }`}
             >
-              {isMy ? 'အကောင့်ဝင်ရန်' : 'Sign In'}
+              {isMy ? 'အကောင့်ဝင်ရန်' : 'Sign In'}
             </button>
           </div>
 
@@ -138,7 +138,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, lang, onSuc
 
                 <div>
                   <label className={`block text-xs text-slate-300 mb-1.5 ${isMy ? 'font-my-body' : ''}`}>
-                    {isMy ? 'ဖြေဆိုမည့် SSW လုပ်ငန်းကဏ္ဍ' : 'Target SSW Sector'}
+                    {isMy ? 'ဖြေဆိုမည့် SSW လုပ်ငန်းကဏ္ဍ' : 'Target SSW Sector'}
                   </label>
                   <select
                     value={sector}
@@ -188,8 +188,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, lang, onSuc
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               <span className={isMy ? 'font-my-heading' : ''}>
                 {mode === 'register'
-                  ? isMy ? 'အခမဲ့ အကောင့်ဖွင့်မည်' : 'Create Free Account'
-                  : isMy ? 'အကောင့်ဝင်ရောက်မည်' : 'Sign In'}
+                  ? isMy ? 'အခမဲ့ အကောင့်ဖွင့်မည်' : 'Create Free Account'
+                  : isMy ? 'အကောင့်ဝင်ရောက်မည်' : 'Sign In'}
               </span>
             </button>
           </form>

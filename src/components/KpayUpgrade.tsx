@@ -47,8 +47,8 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
       titleMy: 'လစဉ် Pro Pass (၃၀ ရက်)',
       titleEn: 'Monthly Pro Pass (30 Days)',
       price: Number(settings.price_monthly_mmk || 45000),
-      tag: isMy ? 'စတင်လေ့ကျင့်ရန်' : 'Starter',
-      perksMy: ['SSW မေးခွန်း ၁၂၀+ လုံး (ကဏ္ဍ ၅ မျိုး)', 'AI Keigo အင်တာဗျူး ၁၂ မျိုး', 'Offline ဝေါဟာရ Flashcards ၁၂၀', 'JIS ကိုယ်ရေးရာဇဝင် PDF ထုတ်ယူခွင့်'],
+      tag: isMy ? 'စတင်လေ့ကျင့်ရန်' : 'Starter',
+      perksMy: ['SSW မေးခွန်း ၁၂၀+ လုံး (ကဏ္ဍ ၅ မျိုး)', 'AI Keigo အင်တာဗျူး ၁၂ မျိုး', 'Offline ဝေါဟာရ Flashcards ၁၂၀', 'JIS ကိုယ်ရေးရာဇဝင် PDF ထုတ်ယူခွင့်'],
       perksEn: ['Full 120+ SSW CBT bank (5 tracks)', 'All 12 AI Keigo interview drills', '120 offline workplace flashcards', 'JIS Rirekisho PDF resume builder'],
     },
     {
@@ -58,7 +58,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
       price: Number(settings.price_exam60_mmk || 95000),
       tag: isMy ? 'အရွေးအများဆုံး' : 'Most Popular',
       highlight: true,
-      perksMy: ['Pro လုပ်ဆောင်ချက်အားလုံး ၆၀ ရက် အပြည့်', 'Prometric အချိန်မှတ်စာမေးပွဲ အကန့်အသတ်မရှိ', 'အမှားပြန်လည်စစ်ဆေးခန်း နှင့် Readiness Report', 'KBZPay ၁၅ မိနစ်အတွင်း အမြန်စစ်ဆေးဖွင့်လှစ်'],
+      perksMy: ['Pro လုပ်ဆောင်ချက်အားလုံး ၆၀ ရက် အပြည့်', 'Prometric အချိန်မှတ်စာမေးပွဲ အကန့်အသတ်မရှိ', 'အမှားပြန်လည်စစ်ဆေးခန်း နှင့် Readiness Report', 'KBZPay ၁၅ မိနစ်အတွင်း အမြန်စစ်ဆေးဖွင့်လှစ်'],
       perksEn: ['Full Pro access for 60 full days', 'Unlimited timed Prometric mock exams', 'Mistake Clinic & Readiness Scorecard', 'Priority 15-minute KBZPay activation'],
     },
     {
@@ -67,7 +67,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
       titleEn: 'Japan SSW-2 / Diaspora Pass (90 Days)',
       price: Number(settings.price_diaspora_mmk || 180000),
       tag: 'JP / TH / MY',
-      perksMy: ['၉၀ ရက် အပြည့်အဝ အသုံးပြုခွင့်', 'ဂျပန်ရောက်ပြီးသူများအတွက် SSW-2 နှင့် အဆင့်မြင့် Keigo', 'မိသားစုမှ မြန်မာ KBZPay ဖြင့် ဝယ်ယူပေးနိုင်သည်', 'အသစ်တိုးမေးခွန်းအားလုံး အလိုအလျောက်ရရှိ'],
+      perksMy: ['၉၀ ရက် အပြည့်အဝ အသုံးပြုခွင့်', 'ဂျပန်ရောက်ပြီးသူများအတွက် SSW-2 နှင့် အဆင့်မြင့် Keigo', 'မိသားစုမှ မြန်မာ KBZPay ဖြင့် ဝယ်ယူပေးနိုင်သည်', 'အသစ်တိုးမေးခွန်းအားလုံး အလိုအလျောက်ရရှိ'],
       perksEn: ['90 days full platform access', 'Advanced Keigo & SSW-2 track prep', 'Payable via family KBZPay in Myanmar', 'All newly added CMS questions included'],
     },
   ];
@@ -156,7 +156,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
         setCouponMsg({
           type: 'ok',
           text: isMy
-            ? `ကူပွန်အောင်မြင်ပါသည်။ Pro အကောင့် ${res.duration_days} ရက် ချက်ချင်းဖွင့်ပေးပြီးပါပြီ။`
+            ? `ကူပွန်အောင်မြင်ပါသည်။ Pro အကောင့် ${res.duration_days} ရက် ချက်ချင်းဖွင့်ပေးပြီးပါပြီ။`
             : `Coupon activated! Pro unlocked for ${res.duration_days} days.`,
         });
       }
@@ -172,11 +172,11 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
       <div>
         <p className="text-xs font-medium text-[#EAB354] mb-1">KBZPay Instant Upgrade</p>
         <h2 className={isMy ? 'font-my-display text-2xl sm:text-3xl font-bold text-white' : 'text-2xl sm:text-3xl font-bold text-white'}>
-          {isMy ? 'KBZPay ဖြင့် Pro အကောင့် ဖွင့်လှစ်ရန်' : 'Upgrade to Pro with KBZPay'}
+          {isMy ? 'KBZPay ဖြင့် Pro အကောင့် ဖွင့်လှစ်ရန်' : 'Upgrade to Pro with KBZPay'}
         </h2>
         <p className={`text-sm text-slate-300 mt-1.5 max-w-2xl ${isMy ? 'font-my-body' : ''}`}>
           {isMy
-            ? 'သင်တန်းကျောင်းတက်လျှင် ၂ သိန်းမှ ၅ သိန်းကျပ် ကုန်ကျသော်လည်း KaigoPass AI ဖြင့် ၄၅,၀၀၀ ကျပ်မှစတင်၍ ဖုန်းထဲတွင် ၂၄ နာရီ Offline လေ့ကျင့်နိုင်ပါပြီ။'
+            ? 'သင်တန်းကျောင်းတက်လျှင် ၂ သိန်းမှ ၅ သိန်းကျပ် ကုန်ကျသော်လည်း KaigoPass AI ဖြင့် ၄၅,၀၀၀ ကျပ်မှစတင်၍ ဖုန်းထဲတွင် ၂၄ နာရီ Offline လေ့ကျင့်နိုင်ပါပြီ။'
             : 'Undercut 200k-500k MMK classes by 75%. Pay directly via KBZPay, upload your slip, and unlock full access within 15 minutes.'}
         </p>
       </div>
@@ -188,7 +188,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
             <CheckCircle2 className="w-6 h-6 text-[#22C59B] shrink-0" />
             <div>
               <div className="text-sm font-bold text-white">
-                {isMy ? `Pro အကောင့် ဖွင့်လှစ်ထားပြီးဖြစ်ပါသည် (${student.plan.toUpperCase()})` : `Pro Active (${student.plan.toUpperCase()})`}
+                {isMy ? `Pro အကောင့် ဖွင့်လှစ်ထားပြီးဖြစ်ပါသည် (${student.plan.toUpperCase()})` : `Pro Active (${student.plan.toUpperCase()})`}
               </div>
               <div className="text-xs text-slate-300">
                 {isMy ? 'သက်တမ်းကုန်ဆုံးရက် - ' : 'Valid until: '}
@@ -263,7 +263,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
         <div className="lg:col-span-5 desk-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2 text-xs font-bold text-[#22C59B]">
             <ShieldCheck className="w-4 h-4" />
-            <span>{isMy ? 'အဆင့် (၁) KBZPay ဖြင့် ငွေလွှဲပါ' : 'Step 1: Transfer via KBZPay'}</span>
+            <span>{isMy ? 'အဆင့် (၁) KBZPay ဖြင့် ငွေလွှဲပါ' : 'Step 1: Transfer via KBZPay'}</span>
           </div>
 
           {settings.kpay_qr_image ? (
@@ -295,13 +295,13 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
           </div>
 
           <div className="p-3.5 rounded-xl bg-[#070B14] border border-slate-800 flex items-center justify-between">
-            <span className="text-xs text-slate-400">{isMy ? 'လွှဲရမည့်ပမာဏ' : 'Exact Amount'}</span>
+            <span className="text-xs text-slate-400">{isMy ? 'လွှဲရမည့်ပမာဏ' : 'Exact Amount'}</span>
             <span className="text-base font-extrabold text-[#EAB354] font-latin">{formatMmk(selectedPlan.price)}</span>
           </div>
 
           <p className="font-my-body text-xs text-slate-400">
             {isMy
-              ? 'ငွေလွှဲပြီးပါက KBZPay ပြေစာ (Screenshot) နှင့် နောက်ဆုံး Transaction ID ဂဏန်း ၆ လုံးကို ညာဘက်တွင် တင်ပေးပါ။'
+              ? 'ငွေလွှဲပြီးပါက KBZPay ပြေစာ (Screenshot) နှင့် နောက်ဆုံး Transaction ID ဂဏန်း ၆ လုံးကို ညာဘက်တွင် တင်ပေးပါ။'
               : 'After transferring, submit your 6-digit KBZPay Transaction ID and receipt screenshot in Step 2.'}
           </p>
         </div>
@@ -310,7 +310,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
         <div className="lg:col-span-7 desk-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-[#E64860]">
-              {isMy ? 'အဆင့် (၂) KBZPay ပြေစာ တင်သွင်းပါ' : 'Step 2: Submit KBZPay Receipt'}
+              {isMy ? 'အဆင့် (၂) KBZPay ပြေစာ တင်သွင်းပါ' : 'Step 2: Submit KBZPay Receipt'}
             </span>
             <span className="text-xs text-slate-400 flex items-center gap-1">
               <Clock className="w-3.5 h-3.5" /> 15-min SLA
@@ -383,7 +383,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
               <span className={isMy ? 'font-my-heading' : ''}>
                 {student
                   ? isMy ? `ပြေစာတင်သွင်းမည် (${formatMmk(selectedPlan.price)})` : `Submit Slip (${formatMmk(selectedPlan.price)})`
-                  : isMy ? 'အကောင့်ဝင်ပြီး ပြေစာတင်သွင်းမည်' : 'Sign In & Submit KBZPay Slip'}
+                  : isMy ? 'အကောင့်ဝင်ပြီး ပြေစာတင်သွင်းမည်' : 'Sign In & Submit KBZPay Slip'}
               </span>
             </button>
           </form>
@@ -426,7 +426,7 @@ export const KpayUpgrade: React.FC<KpayUpgradeProps> = ({
           </div>
           <p className="font-my-body text-xs text-slate-300">
             {isMy
-              ? `ကျောင်းသား ၃၀ ဦးစာ Pro Coupon ကုဒ်များကို တစ်လလျှင် ${formatMmk(settings.price_school_mmk || 600000)} ဖြင့် ဝယ်ယူပြီး သင်တန်းသားများအားလုံး Prometric အောင်ချက်မြှင့်တင်နိုင်ပါသည်။`
+              ? `ကျောင်းသား ၃၀ ဦးစာ Pro Coupon ကုဒ်များကို တစ်လလျှင် ${formatMmk(settings.price_school_mmk || 600000)} ဖြင့် ဝယ်ယူပြီး သင်တန်းသားများအားလုံး Prometric အောင်ချက်မြှင့်တင်နိုင်ပါသည်။`
               : `Equip 30 students with full SSW CBT + Keigo Pro codes for ${formatMmk(settings.price_school_mmk || 600000)}/month.`}
           </p>
         </div>

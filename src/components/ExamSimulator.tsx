@@ -150,7 +150,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
           <div>
             <p className="text-xs font-medium text-[#EAB354] mb-1">Prometric CBT Simulator</p>
             <h2 className={isMy ? 'font-my-display text-2xl sm:text-3xl font-bold text-white' : 'text-2xl sm:text-3xl font-bold text-white'}>
-              {isMy ? 'ဂျပန် SSW စာမေးပွဲ လေ့ကျင့်ခန်းများ' : 'Japan SSW Prometric CBT Exam Bank'}
+              {isMy ? 'ဂျပန် SSW စာမေးပွဲ လေ့ကျင့်ခန်းများ' : 'Japan SSW Prometric CBT Exam Bank'}
             </h2>
           </div>
           <div className="inline-flex rounded-xl bg-[#0E1525] border border-slate-800 p-1 self-start">
@@ -161,7 +161,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
                 studyMode === 'practice' ? 'bg-[#E64860] text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              {isMy ? 'လေ့ကျင့်မှု (ချက်ချင်းရှင်းပြ)' : 'Study Mode (Instant Explain)'}
+              {isMy ? 'လေ့ကျင့်မှု (ချက်ချင်းရှင်းပြ)' : 'Study Mode (Instant Explain)'}
             </button>
             <button
               type="button"
@@ -181,14 +181,14 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#22C59B]">
                 <Award className="w-4 h-4" />
-                <span>{isMy ? 'အခမဲ့ စတင်စစ်ဆေးရန် (အကောင့်မလိုပါ)' : 'Free Diagnostic (No Payment Needed)'}</span>
+                <span>{isMy ? 'အခမဲ့ စတင်စစ်ဆေးရန် (အကောင့်မလိုပါ)' : 'Free Diagnostic (No Payment Needed)'}</span>
               </div>
               <h3 className={isMy ? 'font-my-heading text-lg sm:text-xl font-bold text-white' : 'text-xl font-bold text-white'}>
-                {isMy ? '၁၅ မိနစ် Prometric အဆင့်စစ် Diagnostic စာမေးပွဲ' : '15-Minute Official-Style SSW Diagnostic'}
+                {isMy ? '၁၅ မိနစ် Prometric အဆင့်စစ် Diagnostic စာမေးပွဲ' : '15-Minute Official-Style SSW Diagnostic'}
               </h3>
               <p className={`text-sm text-slate-300 max-w-xl ${isMy ? 'font-my-body' : ''}`}>
                 {isMy
-                  ? 'မေးခွန်း ၁၅ ပုဒ် ဖြေဆိုပြီး သင်၏ အားနည်းချက်ကဏ္ဍ၊ အောင်မြင်နိုင်ခြေရာခိုင်နှုန်း နှင့် မြန်မာဘာသာ အသေးစိတ်ရှင်းလင်းချက်ကို ချက်ချင်းရယူပါ။'
+                  ? 'မေးခွန်း ၁၅ ပုဒ် ဖြေဆိုပြီး သင်၏ အားနည်းချက်ကဏ္ဍ၊ အောင်မြင်နိုင်ခြေရာခိုင်နှုန်း နှင့် မြန်မာဘာသာ အသေးစိတ်ရှင်းလင်းချက်ကို ချက်ချင်းရယူပါ။'
                   : 'Complete 15 realistic Prometric questions across Kaigo, Food Service & JFT-Basic to get an instant pass probability and Burmese breakdown.'}
               </p>
             </div>
@@ -226,10 +226,10 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
                   <p className={`text-xs text-slate-400 ${isMy ? 'font-my-body' : ''}`}>
                     {isPro
                       ? isMy
-                        ? `Pro အကောင့်ဖြစ်သောကြောင့် မေးခွန်း ${totalAvail} ပုဒ်လုံး ဖြေဆိုနိုင်ပါပြီ။`
+                        ? `Pro အကောင့်ဖြစ်သောကြောင့် မေးခွန်း ${totalAvail} ပုဒ်လုံး ဖြေဆိုနိုင်ပါပြီ။`
                         : `Pro unlocked: all ${totalAvail} questions available offline.`
                       : isMy
-                        ? `အခမဲ့နမူနာ ${freeCount} ပုဒ် စမ်းသပ်ဖြေဆိုနိုင်သည် (Pro ဖြင့် ${totalAvail} ပုဒ်လုံး ဖွင့်မည်)။`
+                        ? `အခမဲ့နမူနာ ${freeCount} ပုဒ် စမ်းသပ်ဖြေဆိုနိုင်သည် (Pro ဖြင့် ${totalAvail} ပုဒ်လုံး ဖွင့်မည်)။`
                         : `${freeCount} free sample questions included (${totalAvail} total with Pro).`}
                   </p>
                 </div>
@@ -241,7 +241,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
                     className="flex-1 py-2.5 px-4 rounded-xl bg-[#151F35] hover:bg-[#1d2b47] border border-slate-700 text-white text-sm font-semibold transition cursor-pointer"
                   >
                     {isPro
-                      ? isMy ? 'စတင်လေ့ကျင့်မည်' : 'Start Full Set'
+                      ? isMy ? 'စတင်လေ့ကျင့်မည်' : 'Start Full Set'
                       : isMy ? `အခမဲ့ ${freeCount} ပုဒ် စမ်းမည်` : `Try ${freeCount} Free`}
                   </button>
                   {!isPro && (
@@ -289,12 +289,12 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
               </div>
               <h2 className={isMy ? 'font-my-display text-2xl sm:text-3xl font-bold text-white' : 'text-3xl font-bold text-white'}>
                 {passed
-                  ? isMy ? `ဂုဏ်ယူပါသည် — အောင်မှတ်ပြည့်မီသည် (${pct}%)` : `Passed Prometric Benchmark (${pct}%)`
-                  : isMy ? `ထပ်မံလေ့ကျင့်ရန် လိုအပ်သေးသည် (${pct}%)` : `Needs More Practice (${pct}%)`}
+                  ? isMy ? `ဂုဏ်ယူပါသည် — အောင်မှတ်ပြည့်မီသည် (${pct}%)` : `Passed Prometric Benchmark (${pct}%)`
+                  : isMy ? `ထပ်မံလေ့ကျင့်ရန် လိုအပ်သေးသည် (${pct}%)` : `Needs More Practice (${pct}%)`}
               </h2>
               <p className={`text-sm text-slate-300 ${isMy ? 'font-my-body' : ''}`}>
                 {isMy
-                  ? `မေးခွန်း ${sessionQs.length} ပုဒ်တွင် ${correct} ပုဒ် မှန်ကန်ပါသည်။ (Prometric တရားဝင်အောင်မှတ် = 60% နှင့်အထက်)`
+                  ? `မေးခွန်း ${sessionQs.length} ပုဒ်တွင် ${correct} ပုဒ် မှန်ကန်ပါသည်။ (Prometric တရားဝင်အောင်မှတ် = 60% နှင့်အထက်)`
                   : `You answered ${correct} of ${sessionQs.length} correctly. Official Prometric SSW passing benchmark is 60%+.`}
               </p>
             </div>
@@ -341,7 +341,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
                 onClick={onRequireUpgrade}
                 className="px-5 py-3 rounded-xl bg-[#E64860] hover:bg-[#d63d54] text-white text-sm font-semibold cursor-pointer"
               >
-                {isMy ? 'KBZPay ဖြင့် မေးခွန်း ၁၂၀+ လုံး ဖွင့်မည်' : 'Unlock All 120+ Questions via KBZPay'}
+                {isMy ? 'KBZPay ဖြင့် မေးခွန်း ၁၂၀+ လုံး ဖွင့်မည်' : 'Unlock All 120+ Questions via KBZPay'}
               </button>
             )}
           </div>

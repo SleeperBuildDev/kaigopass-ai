@@ -58,7 +58,7 @@ html, body {
   color: #F2F5FA;
   overflow-x: hidden;
   max-width: 100vw;
-  font-family: "MM Padauk", "Plus Jakarta Sans", "Noto Sans JP", system-ui, sans-serif;
+  font-family: "Plus Jakarta Sans", "MM Padauk", "Noto Sans JP", system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 

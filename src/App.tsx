@@ -222,7 +222,7 @@ export default function App() {
               className="px-2.5 py-1.5 rounded-lg bg-[#0E1525] border border-[#22C59B]/35 text-xs font-semibold text-[#22C59B] flex items-center gap-1 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isMy ? 'App ထည့်ရန်' : 'Install App'}</span>
+              <span className="hidden sm:inline">{isMy ? 'App ထည့်ရန်' : 'Install App'}</span>
             </button>
 
             {student ? (
@@ -284,22 +284,22 @@ export default function App() {
                 }}
               />
 
-              <div className="relative z-10 p-6 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-7 space-y-5">
+              <div className="relative z-10 p-5 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-center">
+                <div className="lg:col-span-7 space-y-4 sm:space-y-5">
                   <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#22C59B]">
                     <ShieldCheck className="w-4 h-4" />
                     <span>Official MHLW &amp; OTAFF Syllabus Aligned (2026)</span>
                   </div>
 
-                  <h1 className={isMy ? 'font-my-display text-3xl sm:text-4xl lg:text-[42px] font-bold text-white py-1' : 'text-3xl sm:text-5xl font-extrabold text-white leading-tight'}>
+                  <h1 className={isMy ? 'font-my-display text-[26px] sm:text-4xl lg:text-[40px] font-bold text-white py-0.5' : 'text-3xl sm:text-5xl font-extrabold text-white leading-tight'}>
                     {isMy
-                      ? 'ဂျပန် SSW စာမေးပွဲနှင့် Keigo အင်တာဗျူးကို ဖုန်းထဲမှတစ်ဆင့် တစ်ကြိမ်တည်းအောင်မြင်အောင် လေ့ကျင့်ပါ'
+                      ? 'ဂျပန် SSW စာမေးပွဲနှင့် Keigo အင်တာဗျူးကို ဖုန်းထဲမှတစ်ဆင့် တစ်ကြိမ်တည်းအောင်မြင်အောင် လေ့ကျင့်ပါ'
                       : 'Pass Japan SSW Prometric Exams and Keigo Interviews on Your First Attempt'}
                   </h1>
 
                   <p className={`text-sm sm:text-base text-slate-300 max-w-xl ${isMy ? 'font-my-body' : ''}`}>
                     {isMy
-                      ? 'Kaigo ကျွမ်းကျင်မှု၊ Kaigo ဂျပန်စာ၊ Food Service၊ Food Manufacturing နှင့် JFT-Basic မေးခွန်း ၁၂၀+ ကို မြန်မာဘာသာအသေးစိတ်ရှင်းလင်းချက်၊ ဂျပန်အသံထွက် နှင့် Offline စနစ်ဖြင့် Android နှင့် iPhone နှစ်မျိုးလုံးတွင် လေ့ကျင့်နိုင်ပါပြီ။'
+                      ? 'Kaigo ကျွမ်းကျင်မှု၊ Kaigo ဂျပန်စာ၊ Food Service၊ Food Manufacturing နှင့် JFT-Basic မေးခွန်း ၁၂၀+ ကို မြန်မာဘာသာအသေးစိတ်ရှင်းလင်းချက်၊ ဂျပန်အသံထွက် နှင့် Offline စနစ်ဖြင့် Android နှင့် iPhone နှစ်မျိုးလုံးတွင် လေ့ကျင့်နိုင်ပါပြီ။'
                       : '120+ authentic Prometric-style SSW questions with deep Burmese explanations, AI Japanese Keigo voice coaching, 120 workplace flashcards, and JIS Rirekisho resume export — works offline on Android and iPhone.'}
                   </p>
 
@@ -321,7 +321,7 @@ export default function App() {
                     >
                       <Smartphone className="w-4 h-4 text-[#22C59B]" />
                       <span className={isMy ? 'font-my-heading' : ''}>
-                        {isMy ? 'Android / iPhone App ထည့်သွင်းရန်' : 'Install on Android & iOS'}
+                        {isMy ? 'Android / iPhone App ထည့်သွင်းရန်' : 'Install on Android & iOS'}
                       </span>
                     </button>
                   </div>
@@ -424,7 +424,7 @@ export default function App() {
                     accent: 'text-[#E64860]',
                     titleMy: 'Prometric CBT စာမေးပွဲ',
                     titleEn: 'Prometric CBT Simulator',
-                    descMy: 'Kaigo၊ Food Service၊ Food Mfg နှင့် JFT မေးခွန်း ၁၂၀+ ကို အချိန်မှတ် ဖြေဆိုနိုင်သည်။',
+                    descMy: 'Kaigo၊ Food Service၊ Food Mfg နှင့် JFT မေးခွန်း ၁၂၀+ ကို အချိန်မှတ် ဖြေဆိုနိုင်သည်။',
                     descEn: '120+ timed Prometric questions across all 5 SSW sectors with Burmese breakdowns.',
                     action: () => setTab('exam'),
                   },
@@ -433,7 +433,7 @@ export default function App() {
                     accent: 'text-[#22C59B]',
                     titleMy: 'AI Keigo အင်တာဗျူး',
                     titleEn: 'AI Keigo Voice Dojo',
-                    descMy: 'ဂျပန်အသံထွက် နှေး/မြန် နားထောင်ပြီး ယဉ်ကျေးသော Keigo ဖြေဆိုမှုကို AI ဖြင့် အမှတ်စစ်ပါ။',
+                    descMy: 'ဂျပန်အသံထွက် နှေး/မြန် နားထောင်ပြီး ယဉ်ကျေးသော Keigo ဖြေဆိုမှုကို AI ဖြင့် အမှတ်စစ်ပါ။',
                     descEn: '12 real Japan hiring and caregiving dialogues with slow/normal JP audio and AI grading.',
                     action: () => setTab('keigo'),
                   },
@@ -442,16 +442,16 @@ export default function App() {
                     accent: 'text-[#EAB354]',
                     titleMy: 'ဝေါဟာရ ၁၂၀ + JIS CV',
                     titleEn: '120 Vocab + JIS Resume',
-                    descMy: 'လုပ်ငန်းခွင်သုံး Kanji Flashcards ၁၂၀ နှင့် ဂျပန်စံချိန်မီ 履歴書 PDF ချက်ချင်းထုတ်ယူပါ။',
+                    descMy: 'လုပ်ငန်းခွင်သုံး Kanji Flashcards ၁၂၀ နှင့် ဂျပန်စံချိန်မီ 履歴書 PDF ချက်ချင်းထုတ်ယူပါ။',
                     descEn: 'Offline audio flashcards plus a print-ready Japanese JIS Rirekisho resume generator.',
                     action: () => setTab('vocab'),
                   },
                   {
                     icon: WifiOff,
                     accent: 'text-sky-400',
-                    titleMy: 'Offline နှင့် KBZPay',
+                    titleMy: 'Offline နှင့် KBZPay',
                     titleEn: 'Offline PWA + KBZPay',
-                    descMy: 'မီးပျက်ချိန် Offline သုံးနိုင်ပြီး KBZPay ဖြင့် ၁၅ မိနစ်အတွင်း Pro ဖွင့်လှစ်နိုင်သည်။',
+                    descMy: 'မီးပျက်ချိန် Offline သုံးနိုင်ပြီး KBZPay ဖြင့် ၁၅ မိနစ်အတွင်း Pro ဖွင့်လှစ်နိုင်သည်။',
                     descEn: 'Works on Android & iOS during Yangon blackouts with instant KBZPay slip upgrade.',
                     action: () => setTab('pro'),
                   },
@@ -492,7 +492,7 @@ export default function App() {
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5">
                       {isMy
-                        ? `ဖြေဆိုပြီးစာမေးပွဲ - ${student.total_exams} | အမြင့်ဆုံးအမှတ် - ${student.best_score}% | အဆင့် - ${student.is_pro ? 'PRO' : 'FREE'}`
+                        ? `ဖြေဆိုပြီးစာမေးပွဲ - ${student.total_exams} | အမြင့်ဆုံးအမှတ် - ${student.best_score}% | အဆင့် - ${student.is_pro ? 'PRO' : 'FREE'}`
                         : `Exams taken: ${student.total_exams} | Best score: ${student.best_score}% | Plan: ${student.is_pro ? 'PRO' : 'FREE'}`}
                     </div>
                   </div>
@@ -522,7 +522,7 @@ export default function App() {
                 <span className="font-semibold text-slate-300">KaigoPass AI</span>
                 <span className="ml-2 font-my-body">
                   {isMy
-                    ? 'ဂျပန် SSW စာမေးပွဲနှင့် ဘာသာစကား လေ့ကျင့်ရေးဆော့ဖ်ဝဲ (အလုပ်အကိုင်ပွဲစားအေဂျင်စီ မဟုတ်ပါ)'
+                    ? 'ဂျပန် SSW စာမေးပွဲနှင့် ဘာသာစကား လေ့ကျင့်ရေးဆော့ဖ်ဝဲ (အလုပ်အကိုင်ပွဲစားအေဂျင်စီ မဟုတ်ပါ)'
                     : 'Independent SSW Exam-Prep & Keigo Software (Not a recruitment broker)'}
                 </span>
               </div>

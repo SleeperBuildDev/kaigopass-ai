@@ -28,7 +28,7 @@ export const InstallSheet: React.FC<InstallSheetProps> = ({
             <img src="./icons/icon-192.png" alt="KaigoPass AI" className="w-9 h-9 rounded-lg border border-slate-700" />
             <div>
               <h3 className={isMy ? 'font-my-heading text-base font-bold text-white' : 'font-latin text-base font-bold text-white'}>
-                {isMy ? 'ဖုန်းပေါ်တွင် App အဖြစ် ထည့်သွင်းရန်' : 'Install KaigoPass AI on Your Phone'}
+                {isMy ? 'ဖုန်းပေါ်တွင် App အဖြစ် ထည့်သွင်းရန်' : 'Install KaigoPass AI on Your Phone'}
               </h3>
               <p className="text-xs text-slate-400">Android Chrome &amp; iPhone Safari (PWA)</p>
             </div>
@@ -48,7 +48,7 @@ export const InstallSheet: React.FC<InstallSheetProps> = ({
             <WifiOff className="w-5 h-5 text-[#22C59B] shrink-0 mt-0.5" />
             <p className={isMy ? 'font-my-body text-sm text-slate-200' : 'text-sm text-slate-200'}>
               {isMy
-                ? 'App အဖြစ် ထည့်သွင်းထားပါက ရန်ကုန်မီးပျက်ချိန်နှင့် အင်တာနက်လိုင်းနှေးချိန်များတွင်ပါ CBT မေးခွန်း ၁၂၀+ နှင့် Flashcards များကို Offline ဆက်လက်လေ့ကျင့်နိုင်ပါသည်။'
+                ? 'App အဖြစ် ထည့်သွင်းထားပါက ရန်ကုန်မီးပျက်ချိန်နှင့် အင်တာနက်လိုင်းနှေးချိန်များတွင်ပါ CBT မေးခွန်း ၁၂၀+ နှင့် Flashcards များကို Offline ဆက်လက်လေ့ကျင့်နိုင်ပါသည်။'
                 : 'Installing adds a home-screen icon and caches all 120+ CBT questions and flashcards for offline study during Yangon blackouts.'}
             </p>
           </div>
@@ -70,7 +70,7 @@ export const InstallSheet: React.FC<InstallSheetProps> = ({
               >
                 <Download className="w-4 h-4" />
                 <span className={isMy ? 'font-my-heading' : ''}>
-                  {isMy ? 'Android ဖုန်းတွင် ချက်ချင်းထည့်သွင်းမည်' : 'Install Now on Android'}
+                  {isMy ? 'Android ဖုန်းတွင် ချက်ချင်းထည့်သွင်းမည်' : 'Install Now on Android'}
                 </span>
               </button>
             ) : (
@@ -79,7 +79,7 @@ export const InstallSheet: React.FC<InstallSheetProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-[#22C59B] shrink-0 mt-1" />
                   <span>
                     {isMy
-                      ? '၁။ Chrome ဘရောက်ဇာ၏ ညာဘက်အပေါ်ထောင့်ရှိ အစက် ၃ စက် (Menu) ကို နှိပ်ပါ။'
+                      ? '၁။ Chrome ဘရောက်ဇာ၏ ညာဘက်အပေါ်ထောင့်ရှိ အစက် ၃ စက် (Menu) ကို နှိပ်ပါ။'
                       : '1. Tap the three-dot menu at the top-right corner of Chrome.'}
                   </span>
                 </li>
@@ -109,7 +109,7 @@ export const InstallSheet: React.FC<InstallSheetProps> = ({
                 <Share className="w-4 h-4 text-[#EAB354] shrink-0 mt-1" />
                 <span>
                   {isMy
-                    ? '၁။ Safari ဖြင့် ဝင်ရောက်ပြီး ဖန်သားပြင်အောက်ခြေ အလယ်ရှိ Share ခလုတ်ကို နှိပ်ပါ။'
+                    ? '၁။ Safari ဖြင့် ဝင်ရောက်ပြီး ဖန်သားပြင်အောက်ခြေ အလယ်ရှိ Share ခလုတ်ကို နှိပ်ပါ။'
                     : '1. Open this site in Safari and tap the Share icon at the bottom center.'}
                 </span>
               </li>

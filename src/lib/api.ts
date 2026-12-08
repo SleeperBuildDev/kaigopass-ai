@@ -95,7 +95,7 @@ export const FALLBACK_SETTINGS: AppSettings = {
   support_telegram: 'https://t.me/kaigopassmm',
   support_facebook: 'https://www.facebook.com',
   support_viber: '09-790-000-000',
-  announcement_my: '2026 ဂျပန် SSW (Kaigo / Food / JFT) စာမေးပွဲအတွက် ၁၅ မိနစ် အခမဲ့ Diagnostic စစ်ဆေးပြီး မိမိ၏ အောင်မြင်နိုင်ခြေကို ချက်ချင်းကြည့်ရှုနိုင်ပါပြီ။',
+  announcement_my: '2026 ဂျပန် SSW (Kaigo / Food / JFT) စာမေးပွဲအတွက် ၁၅ မိနစ် အခမဲ့ Diagnostic စစ်ဆေးပြီး မိမိ၏ အောင်မြင်နိုင်ခြေကို ချက်ချင်းကြည့်ရှုနိုင်ပါပြီ။',
   announcement_en: 'Take the free 15-minute Prometric SSW Diagnostic and get an instant Burmese score breakdown.',
   has_gemini_key: false,
 };

@@ -15,17 +15,17 @@ const MOTIVATION_TEMPLATES = {
   kaigo: {
     label: 'Kaigo Nursing Care (介護)',
     ja: '私はミャンマーで高齢者の方のお世話をした経験があり、日本の高い介護技術と相手を尊重する心を学びたいと考えております。特定技能（介護）として、利用者様が毎日安心して笑顔で過ごせるよう、丁寧な声かけと安全な介助に努めてまいります。',
-    my: 'မြန်မာနိုင်ငံတွင် သက်ကြီးရွယ်အိုပြုစုစောင့်ရှောက်ခဲ့သော အတွေ့အကြုံရှိပြီး ဂျပန်နိုင်ငံ၏ အဆင့်မြင့် Kaigo နည်းစနစ်နှင့် လေးစားမှုစိတ်ဓာတ်ကို လေ့လာလိုပါသည်။ အသုံးပြုသူများ နေ့စဉ်စိတ်ချမ်းသာစွာ နေထိုင်နိုင်ရန် ဂရုတစိုက် ပြုစုဆောင်ရွက်သွားပါမည်။',
+    my: 'မြန်မာနိုင်ငံတွင် သက်ကြီးရွယ်အိုပြုစုစောင့်ရှောက်ခဲ့သော အတွေ့အကြုံရှိပြီး ဂျပန်နိုင်ငံ၏ အဆင့်မြင့် Kaigo နည်းစနစ်နှင့် လေးစားမှုစိတ်ဓာတ်ကို လေ့လာလိုပါသည်။ အသုံးပြုသူများ နေ့စဉ်စိတ်ချမ်းသာစွာ နေထိုင်နိုင်ရန် ဂရုတစိုက် ပြုစုဆောင်ရွက်သွားပါမည်။',
   },
   food: {
     label: 'Food Service (外食業)',
     ja: '日本の清潔な衛生管理（HACCP）と心のこもったおもてなしに深く感銘を受けました。特定技能（外食業）として、安全な調理作業と丁寧な接客を徹底し、お客様に喜んでいただける店舗づくりに貢献したいと考えております。',
-    my: 'ဂျပန်နိုင်ငံ၏ HACCP သန့်ရှင်းရေးစနစ်နှင့် စေတနာပါသော ဧည့်ဝတ်ပြုမှုကို လေးစားမိပါသည်။ Food Service ဝန်ထမ်းအဖြစ် ဘေးကင်းသောချက်ပြုတ်မှုနှင့် ယဉ်ကျေးသောဝန်ဆောင်မှုဖြင့် ဆိုင်တိုးတက်အောင် ကြိုးစားဆောင်ရွက်သွားပါမည်။',
+    my: 'ဂျပန်နိုင်ငံ၏ HACCP သန့်ရှင်းရေးစနစ်နှင့် စေတနာပါသော ဧည့်ဝတ်ပြုမှုကို လေးစားမိပါသည်။ Food Service ဝန်ထမ်းအဖြစ် ဘေးကင်းသောချက်ပြုတ်မှုနှင့် ယဉ်ကျေးသောဝန်ဆောင်မှုဖြင့် ဆိုင်တိုးတက်အောင် ကြိုးစားဆောင်ရွက်သွားပါမည်။',
   },
   mfg: {
     label: 'Food Manufacturing (飲食料品製造)',
     ja: '日本の食品製造現場における徹底した品質管理と5S活動に強い関心を持っております。決められた衛生ルールと安全手順を正確に守り、安心・安全な食品を届けるチームの一員として責任を持って働きたいです。',
-    my: 'ဂျပန်အစားအသောက်စက်ရုံများ၏ တိကျသောအရည်အသွေးထိန်းသိမ်းမှုနှင့် 5S စနစ်ကို စိတ်ဝင်စားပါသည်။ စည်းကမ်းနှင့် ဘေးကင်းရေးလမ်းညွှန်များကို တိကျစွာလိုက်နာပြီး တာဝန်ကျေပွန်စွာ ထမ်းဆောင်သွားပါမည်။',
+    my: 'ဂျပန်အစားအသောက်စက်ရုံများ၏ တိကျသောအရည်အသွေးထိန်းသိမ်းမှုနှင့် 5S စနစ်ကို စိတ်ဝင်စားပါသည်။ စည်းကမ်းနှင့် ဘေးကင်းရေးလမ်းညွှန်များကို တိကျစွာလိုက်နာပြီး တာဝန်ကျေပွန်စွာ ထမ်းဆောင်သွားပါမည်။',
   },
 };
 
@@ -197,7 +197,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
                     className="w-full py-1.5 rounded-lg bg-[#070B14] border border-slate-800 text-[11px] text-slate-300 hover:text-white flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <RotateCw className="w-3 h-3" />
-                    <span>{isFlip ? (isMy ? 'ဥပမာဝါကျ ပိတ်ရန်' : 'Hide Example') : (isMy ? 'ဥပမာဝါကျ ကြည့်ရန်' : 'Show Example')}</span>
+                    <span>{isFlip ? (isMy ? 'ဥပမာဝါကျ ပိတ်ရန်' : 'Hide Example') : (isMy ? 'ဥပမာဝါကျ ကြည့်ရန်' : 'Show Example')}</span>
                   </button>
                 </div>
               );
@@ -210,7 +210,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
                 <Lock className="w-5 h-5 text-[#E64860] shrink-0" />
                 <p className="font-my-body text-sm text-slate-200">
                   {isMy
-                    ? `ကျန်ရှိသော ဝေါဟာရကတ် ${totalMatching - filtered.length} ခုလုံးကို Offline ဖြင့် လေ့ကျင့်ရန် Pro အကောင့် ဖွင့်လှစ်ပါ။`
+                    ? `ကျန်ရှိသော ဝေါဟာရကတ် ${totalMatching - filtered.length} ခုလုံးကို Offline ဖြင့် လေ့ကျင့်ရန် Pro အကောင့် ဖွင့်လှစ်ပါ။`
                     : `Unlock the remaining ${totalMatching - filtered.length} specialized SSW flashcards with Pro.`}
                 </p>
               </div>
@@ -219,7 +219,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
                 onClick={onRequireUpgrade}
                 className="shrink-0 px-5 py-2.5 rounded-xl bg-[#E64860] text-white text-xs font-bold cursor-pointer"
               >
-                {isMy ? 'KBZPay ဖြင့် ဖွင့်မည်' : 'Unlock via KBZPay'}
+                {isMy ? 'KBZPay ဖြင့် ဖွင့်မည်' : 'Unlock via KBZPay'}
               </button>
             </div>
           )}
@@ -232,7 +232,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
           {/* Input Form (Hidden during Print) */}
           <div className="lg:col-span-5 desk-card rounded-2xl p-5 space-y-4 no-print">
             <h3 className="font-my-heading text-base font-bold text-white">
-              {isMy ? '၁။ သင်၏အချက်အလက်များ ဖြည့်သွင်းပါ' : '1. Enter Your Details'}
+              {isMy ? '၁။ သင်၏အချက်အလက်များ ဖြည့်သွင်းပါ' : '1. Enter Your Details'}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -271,7 +271,7 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({ cards, lang, stu
             </div>
 
             <div>
-              <label className="block text-xs text-slate-400 mb-1">学歴・職歴 ({isMy ? 'ပညာအရည်အချင်း နှင့် အလုပ်အတွေ့အကြုံ' : 'Education & Work'})</label>
+              <label className="block text-xs text-slate-400 mb-1">学歴・職歴 ({isMy ? 'ပညာအရည်အချင်း နှင့် အလုပ်အတွေ့အကြုံ' : 'Education & Work'})</label>
               <textarea rows={3} value={education} onChange={(e) => setEducation(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white font-jp text-xs" />
             </div>
 
