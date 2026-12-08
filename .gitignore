@@ -1,6 +1,10 @@
 node_modules/
 dist/
 qa/
-marketing/videos/_chrome_profile/
+marketing/videos/
+**/__pycache__/
+*.pyc
+*.wav
+*.mp4
 *.log
 .DS_Store
