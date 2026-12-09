@@ -1,7 +1,10 @@
 // Hybrid Kyoto 4-Cycle Background Music Engine:
-// 1) Automatically plays custom seamless-looping Gemini MP3 songs placed in public/audio/bgm/
-//    and listed in public/audio/bgm/tracks.json (with smooth crossfade & automatic voice ducking!)
-// 2) Gracefully uses subtle procedural Kyoto lo-fi synthesis whenever a custom MP3 slot is empty.
+// 1) Plays custom mastered seamless-looping Gemini MP3 songs from public/audio/bgm/
+//    (seeded synchronously for instant iOS Safari / Android Chrome gesture playback,
+//    with optional overrides from public/audio/bgm/tracks.json, smooth ~700ms crossfades,
+//    automatic voice ducking, and instant microphone recording mute/pause).
+// 2) Gracefully falls back to subtle procedural Kyoto lo-fi synthesis ONLY if a custom
+//    MP3 slot is disabled or triggers an HTMLAudioElement error event.
 
 import {
   getAudioContextAndBus,
@@ -15,6 +18,20 @@ import type { ResolvedDayPeriod } from '../components/kaigoDaytime';
 
 type TrackManifest = Partial<Record<ResolvedDayPeriod, string | null>>;
 
+interface Mp3TrackHandle {
+  el: HTMLAudioElement;
+  url: string;
+  volume: number;
+  fadeFrom: number;
+  fadeTarget: number;
+  fadeStartMs: number;
+  fadeDurationMs: number;
+  hasStartedPlaying: boolean;
+  playInFlight: boolean;
+  playToken: number;
+  cleanupListeners: () => void;
+}
+
 interface SongSpec {
   bpm: number;
   swing: number;
@@ -27,6 +44,13 @@ interface SongSpec {
   padVol: number;
   bassVol: number;
 }
+
+const DEFAULT_TRACK_MANIFEST: Record<ResolvedDayPeriod, string> = {
+  morning: 'bgm_morning.mp3',
+  afternoon: 'bgm_afternoon.mp3',
+  evening: 'bgm_evening.mp3',
+  night: 'bgm_night.mp3',
+};
 
 const FALLBACK_SONGS: Record<ResolvedDayPeriod, SongSpec> = {
   morning: {
@@ -115,6 +139,15 @@ const BASE_SYNTH_VOL = 0.2;
 const QUIET_SYNTH_VOL = 0.09;
 const DUCKED_SYNTH_VOL = 0.04;
 
+const CROSSFADE_MS = 700;
+const DUCK_DOWN_MS = 180;
+const DUCK_UP_MS = 480;
+const MUTE_FADE_MS = 220;
+const RESUME_FADE_MS = 650;
+const FADE_TICK_MS = 33;
+
+const GESTURE_UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'click', 'keydown'] as const;
+
 function getAssetPrefix(): string {
   const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
   return base.endsWith('/') ? base : `${base}/`;
@@ -126,22 +159,217 @@ class KyotoBgmController {
   private period: ResolvedDayPeriod = 'evening';
   private started = false;
   private inQuietMode = false;
+  private micRecording = false;
+  private pageHidden = false;
 
-  // Custom MP3 loop layer (populated via public/audio/bgm/tracks.json!)
-  private manifest: TrackManifest = {};
+  // Custom MP3 loop layer: pre-seeded synchronously so .play() fires inside the user's tap gesture,
+  // then optionally overridden by public/audio/bgm/tracks.json.
+  private manifest: TrackManifest = { ...DEFAULT_TRACK_MANIFEST };
   private manifestLoaded = false;
-  private activeMp3: HTMLAudioElement | null = null;
-  private activeMp3Url = '';
+  private failedUrls = new Set<string>();
+  private activeTrack: Mp3TrackHandle | null = null;
+  private fadingOutTracks: Mp3TrackHandle[] = [];
   private mp3FadeTimer: number | null = null;
+  private needsGestureUnlock = false;
+  private gestureListenersArmed = false;
+  private volumeControlSupported: boolean | null = null;
 
-  // Procedural fallback layer (active only when no MP3 exists for current period)
+  // Procedural fallback layer (active only when no MP3 exists or MP3 fires an error event)
   private timerId: number | null = null;
   private barIndex = 0;
   private stepIndex = 0;
   private nextStepTime = 0;
   private bars: Array<Array<[number, number]>> = generate16Bars(FALLBACK_SONGS.evening);
+
+  // Global subscriptions
+  private listenersAttached = false;
   private unsubVoice: (() => void) | null = null;
   private unsubMute: (() => void) | null = null;
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      this.pageHidden = Boolean(document.hidden);
+    }
+    this.attachListeners();
+  }
+
+  private nowMs(): number {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  private canControlVolume(): boolean {
+    if (this.volumeControlSupported !== null) return this.volumeControlSupported;
+    if (typeof Audio === 'undefined') {
+      this.volumeControlSupported = false;
+      return false;
+    }
+    try {
+      const probe = new Audio();
+      probe.volume = 0.5;
+      this.volumeControlSupported = Math.abs(probe.volume - 0.5) < 0.05;
+    } catch {
+      this.volumeControlSupported = false;
+    }
+    return this.volumeControlSupported;
+  }
+
+  private shouldSilenceBgm(): boolean {
+    return !this.started || isSfxMuted() || isBgmMuted() || this.micRecording || this.pageHidden;
+  }
+
+  private attachListeners(): void {
+    if (this.listenersAttached || typeof window === 'undefined') return;
+    this.listenersAttached = true;
+    this.unsubVoice = onVoiceSpeakingChange(() => this.syncGain());
+    this.unsubMute = onMuteChange(() => this.syncGain());
+    window.addEventListener('kp-mic-state', this.onMicStateEvent);
+    window.addEventListener('online', this.onOnline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+  }
+
+  private detachListeners(): void {
+    if (!this.listenersAttached) return;
+    this.listenersAttached = false;
+    this.unsubVoice?.();
+    this.unsubMute?.();
+    this.unsubVoice = null;
+    this.unsubMute = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('kp-mic-state', this.onMicStateEvent);
+      window.removeEventListener('online', this.onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+  }
+
+  private armGestureUnlock(): void {
+    if (this.gestureListenersArmed || typeof window === 'undefined') return;
+    this.gestureListenersArmed = true;
+    for (const evt of GESTURE_UNLOCK_EVENTS) {
+      window.addEventListener(evt, this.onUserGesture, { capture: true, passive: true });
+    }
+  }
+
+  private disarmGestureUnlock(): void {
+    if (!this.gestureListenersArmed || typeof window === 'undefined') return;
+    this.gestureListenersArmed = false;
+    for (const evt of GESTURE_UNLOCK_EVENTS) {
+      window.removeEventListener(evt, this.onUserGesture, { capture: true });
+    }
+  }
+
+  private onUserGesture = (): void => {
+    if (!this.started) {
+      this.needsGestureUnlock = false;
+      this.disarmGestureUnlock();
+      return;
+    }
+    if (this.shouldSilenceBgm()) return;
+
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+
+    if (this.activeTrack && this.activeTrack.el.paused && !this.activeTrack.playInFlight) {
+      this.activeTrack.el.muted = false;
+      this.tryPlayTrack(this.activeTrack);
+    } else if (!this.activeTrack) {
+      this.needsGestureUnlock = false;
+      this.disarmGestureUnlock();
+    }
+  };
+
+  private onMicStateEvent = (event: Event): void => {
+    const detail = (event as CustomEvent<{ recording?: boolean } | null>).detail;
+    const nextRecording = Boolean(detail?.recording);
+    if (this.micRecording === nextRecording) return;
+    this.micRecording = nextRecording;
+
+    if (nextRecording) {
+      // Immediately mute & pause all BGM elements to prevent mic echo and Android/iOS audio-focus conflicts.
+      this.releaseAllFadingOut();
+      if (this.activeTrack) {
+        this.pauseTrackSilently(this.activeTrack);
+      }
+      this.syncGain();
+      return;
+    }
+
+    // Mic recording stopped: smoothly fade BGM back in.
+    if (this.started && !this.shouldSilenceBgm()) {
+      if (this.activeTrack) {
+        const target = this.getTargetMp3Volume();
+        const now = this.nowMs();
+        this.activeTrack.el.muted = false;
+        this.activeTrack.volume = 0;
+        this.activeTrack.fadeFrom = 0;
+        this.activeTrack.fadeTarget = target;
+        this.activeTrack.fadeStartMs = now;
+        this.activeTrack.fadeDurationMs = RESUME_FADE_MS;
+        try {
+          this.activeTrack.el.volume = 0;
+        } catch {
+          // ignore
+        }
+        this.tryPlayTrack(this.activeTrack);
+      } else {
+        this.activateCurrentTrack();
+      }
+    }
+    this.syncGain();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (typeof document === 'undefined') return;
+    const hidden = Boolean(document.hidden);
+    if (this.pageHidden === hidden) return;
+    this.pageHidden = hidden;
+
+    if (hidden) {
+      this.releaseAllFadingOut();
+      if (this.activeTrack) {
+        this.pauseTrackSilently(this.activeTrack);
+      }
+      this.syncGain();
+      return;
+    }
+
+    if (this.started && !this.shouldSilenceBgm()) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      if (this.activeTrack) {
+        const target = this.getTargetMp3Volume();
+        const now = this.nowMs();
+        this.activeTrack.el.muted = false;
+        this.activeTrack.volume = 0;
+        this.activeTrack.fadeFrom = 0;
+        this.activeTrack.fadeTarget = target;
+        this.activeTrack.fadeStartMs = now;
+        this.activeTrack.fadeDurationMs = RESUME_FADE_MS;
+        try {
+          this.activeTrack.el.volume = 0;
+        } catch {
+          // ignore
+        }
+        this.tryPlayTrack(this.activeTrack);
+      } else {
+        this.activateCurrentTrack();
+      }
+    }
+    this.syncGain();
+  };
+
+  private onOnline = (): void => {
+    if (this.failedUrls.size === 0) return;
+    this.failedUrls.clear();
+    if (this.started && !this.activeTrack) {
+      this.activateCurrentTrack();
+    }
+  };
 
   private async ensureManifest(): Promise<void> {
     if (this.manifestLoaded || typeof window === 'undefined') return;
@@ -150,119 +378,425 @@ class KyotoBgmController {
       const res = await fetch(`${getAssetPrefix()}audio/bgm/tracks.json`, { cache: 'no-cache' });
       if (res.ok) {
         const data = (await res.json()) as TrackManifest;
-        this.manifest = data || {};
-        if (this.started) {
-          this.activateCurrentTrack();
+        if (data && typeof data === 'object') {
+          this.manifest = { ...data };
+          if (this.started) {
+            this.activateCurrentTrack();
+          }
         }
       }
     } catch {
-      // keep synth fallback silently
+      // Keep synchronous DEFAULT_TRACK_MANIFEST; any actual MP3 load error falls back to synth cleanly.
     }
   }
 
   private getTrackUrlFor(period: ResolvedDayPeriod): string | null {
-    const file = this.manifest[period] || this.manifest.afternoon || this.manifest.morning || null;
-    if (!file) return null;
-    return `${getAssetPrefix()}audio/bgm/${file}`;
+    const file = period in this.manifest ? this.manifest[period] : DEFAULT_TRACK_MANIFEST[period];
+    if (!file || typeof file !== 'string') return null;
+    const url = `${getAssetPrefix()}audio/bgm/${file}`;
+    if (this.failedUrls.has(url)) return null;
+    return url;
   }
 
   public start(initialPeriod: ResolvedDayPeriod): void {
+    if (typeof window === 'undefined') return;
+    this.attachListeners();
     this.period = initialPeriod;
     this.bars = generate16Bars(FALLBACK_SONGS[initialPeriod]);
-    const bus = getAudioContextAndBus();
-    if (!bus) return;
+    this.failedUrls.clear();
+    if (typeof document !== 'undefined') {
+      this.pageHidden = Boolean(document.hidden);
+    }
 
-    if (!this.ctx || !this.outGain) {
+    const bus = getAudioContextAndBus();
+    if (bus && (!this.ctx || !this.outGain)) {
       this.ctx = bus.ctx;
       this.outGain = this.ctx.createGain();
       this.outGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
       this.outGain.connect(bus.destination);
-
-      this.unsubVoice = onVoiceSpeakingChange(() => this.syncGain());
-      this.unsubMute = onMuteChange(() => this.syncGain());
     }
 
     if (!this.started) {
       this.started = true;
       this.barIndex = 0;
       this.stepIndex = 0;
-      this.nextStepTime = this.ctx.currentTime + 0.14;
+      if (this.ctx) {
+        this.nextStepTime = this.ctx.currentTime + 0.14;
+      }
       this.timerId = window.setInterval(() => this.tickSynth(), 120);
-      this.mp3FadeTimer = window.setInterval(() => this.tickMp3Volume(), 60);
+      this.mp3FadeTimer = window.setInterval(() => this.tickMp3Volume(), FADE_TICK_MS);
     }
 
-    void this.ensureManifest();
+    // Start the known default MP3 SYNCHRONOUSLY inside this user gesture so iOS Safari & Android Chrome
+    // never reject .play() after async manifest resolution.
+    this.needsGestureUnlock = false;
     this.activateCurrentTrack();
+    void this.ensureManifest();
     this.syncGain();
+  }
+
+  private createTrackHandle(url: string): Mp3TrackHandle {
+    const el = new Audio(url);
+    el.loop = true;
+    el.preload = 'auto';
+    el.muted = this.shouldSilenceBgm();
+    try {
+      el.volume = 0;
+    } catch {
+      // ignore read-only volume on iOS
+    }
+    el.setAttribute('playsinline', '');
+    (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+
+    const now = this.nowMs();
+    const handle: Mp3TrackHandle = {
+      el,
+      url,
+      volume: 0,
+      fadeFrom: 0,
+      fadeTarget: 0,
+      fadeStartMs: now,
+      fadeDurationMs: CROSSFADE_MS,
+      hasStartedPlaying: false,
+      playInFlight: false,
+      playToken: 0,
+      cleanupListeners: () => {},
+    };
+
+    const onPlaying = () => {
+      if (this.activeTrack !== handle) return;
+      if (!handle.hasStartedPlaying) {
+        handle.hasStartedPlaying = true;
+        const t = this.nowMs();
+        handle.volume = 0;
+        handle.fadeFrom = 0;
+        handle.fadeStartMs = t;
+      }
+    };
+
+    const onError = () => {
+      if (this.activeTrack === handle) {
+        this.failedUrls.add(url);
+        this.releaseTrack(handle);
+        this.activeTrack = null;
+        this.needsGestureUnlock = false;
+        this.disarmGestureUnlock();
+        this.syncGain();
+        return;
+      }
+      const idx = this.fadingOutTracks.indexOf(handle);
+      if (idx !== -1) {
+        this.fadingOutTracks.splice(idx, 1);
+        this.releaseTrack(handle);
+      }
+    };
+
+    el.addEventListener('playing', onPlaying);
+    el.addEventListener('error', onError);
+    handle.cleanupListeners = () => {
+      el.removeEventListener('playing', onPlaying);
+      el.removeEventListener('error', onError);
+    };
+
+    return handle;
+  }
+
+  private pauseTrackSilently(handle: Mp3TrackHandle): void {
+    const now = this.nowMs();
+    handle.playToken += 1;
+    handle.playInFlight = false;
+    handle.volume = 0;
+    handle.fadeFrom = 0;
+    handle.fadeTarget = 0;
+    handle.fadeStartMs = now;
+    handle.fadeDurationMs = 1;
+    handle.el.muted = true;
+    try {
+      handle.el.volume = 0;
+      if (!handle.el.paused) {
+        handle.el.pause();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private tryPlayTrack(handle: Mp3TrackHandle): void {
+    if (this.shouldSilenceBgm() || handle.playInFlight) return;
+    const token = ++handle.playToken;
+    handle.playInFlight = true;
+    try {
+      const playPromise = handle.el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (handle.playToken !== token) return;
+            handle.playInFlight = false;
+            if (this.activeTrack !== handle) {
+              if (!this.fadingOutTracks.includes(handle)) {
+                this.releaseTrack(handle);
+              }
+              return;
+            }
+            if (this.shouldSilenceBgm()) {
+              this.pauseTrackSilently(handle);
+              return;
+            }
+            this.needsGestureUnlock = false;
+            this.disarmGestureUnlock();
+          })
+          .catch((err: unknown) => {
+            if (handle.playToken !== token) return;
+            handle.playInFlight = false;
+            if (this.activeTrack !== handle || this.shouldSilenceBgm()) return;
+            const name = (err as { name?: string } | null)?.name ?? '';
+            if (name === 'NotSupportedError') {
+              this.failedUrls.add(handle.url);
+              this.releaseTrack(handle);
+              this.activeTrack = null;
+              this.syncGain();
+              return;
+            }
+            this.needsGestureUnlock = true;
+            this.armGestureUnlock();
+          });
+      } else {
+        if (handle.playToken !== token) return;
+        handle.playInFlight = false;
+        if (this.activeTrack === handle) {
+          this.needsGestureUnlock = false;
+          this.disarmGestureUnlock();
+        }
+      }
+    } catch (err: unknown) {
+      if (handle.playToken !== token) return;
+      handle.playInFlight = false;
+      const name = (err as { name?: string } | null)?.name ?? '';
+      if (name === 'NotSupportedError') {
+        this.failedUrls.add(handle.url);
+        this.releaseTrack(handle);
+        this.activeTrack = null;
+        this.syncGain();
+        return;
+      }
+      this.needsGestureUnlock = true;
+      this.armGestureUnlock();
+    }
+  }
+
+  private setTrackFadeTarget(handle: Mp3TrackHandle, nextTarget: number, durationMs: number): void {
+    const clamped = Math.max(0, Math.min(1, nextTarget));
+    if (Math.abs(handle.fadeTarget - clamped) < 0.001) return;
+    const now = this.nowMs();
+    this.updateTrackInterpolatedVolume(handle, now);
+    handle.fadeFrom = handle.volume;
+    handle.fadeTarget = clamped;
+    handle.fadeStartMs = now;
+    handle.fadeDurationMs = Math.max(1, durationMs);
+  }
+
+  private updateTrackInterpolatedVolume(handle: Mp3TrackHandle, now: number): boolean {
+    const elapsed = Math.max(0, now - handle.fadeStartMs);
+    const t = Math.min(1, elapsed / Math.max(1, handle.fadeDurationMs));
+    const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
+    handle.volume = Math.max(0, Math.min(1, handle.fadeFrom + (handle.fadeTarget - handle.fadeFrom) * eased));
+    return t >= 1;
+  }
+
+  private releaseTrack(handle: Mp3TrackHandle): void {
+    handle.playToken += 1;
+    handle.playInFlight = false;
+    handle.cleanupListeners();
+    try {
+      handle.el.muted = true;
+      handle.el.volume = 0;
+      handle.el.pause();
+      handle.el.removeAttribute('src');
+      handle.el.load();
+    } catch {
+      // ignore
+    }
+  }
+
+  private releaseAllFadingOut(): void {
+    while (this.fadingOutTracks.length > 0) {
+      const track = this.fadingOutTracks.pop();
+      if (track) this.releaseTrack(track);
+    }
+  }
+
+  private releaseAllTracks(): void {
+    this.releaseAllFadingOut();
+    if (this.activeTrack) {
+      this.releaseTrack(this.activeTrack);
+      this.activeTrack = null;
+    }
+  }
+
+  private fadeOutActiveTrack(durationMs: number): void {
+    const old = this.activeTrack;
+    this.activeTrack = null;
+    if (!old) return;
+
+    const now = this.nowMs();
+    this.updateTrackInterpolatedVolume(old, now);
+
+    // On iOS Safari (read-only HTMLAudioElement.volume), or if already paused/silent,
+    // release cleanly right away so two full-volume tracks never clash.
+    if (!this.canControlVolume() || old.el.paused || old.volume <= 0.004) {
+      this.releaseTrack(old);
+      return;
+    }
+
+    old.fadeFrom = old.volume;
+    old.fadeTarget = 0;
+    old.fadeStartMs = now;
+    old.fadeDurationMs = Math.max(120, durationMs);
+    this.fadingOutTracks.push(old);
+
+    while (this.fadingOutTracks.length > 3) {
+      const oldest = this.fadingOutTracks.shift();
+      if (oldest) this.releaseTrack(oldest);
+    }
   }
 
   private activateCurrentTrack(): void {
     const nextUrl = this.getTrackUrlFor(this.period);
     if (!nextUrl) {
-      this.stopMp3();
+      this.fadeOutActiveTrack(CROSSFADE_MS);
       this.syncGain();
       return;
     }
-    if (this.activeMp3 && this.activeMp3Url === nextUrl) {
-      if (this.activeMp3.paused && !isSfxMuted() && !isBgmMuted()) {
-        void this.activeMp3.play().catch(() => {});
+
+    if (this.activeTrack && this.activeTrack.url === nextUrl) {
+      if (!this.shouldSilenceBgm()) {
+        this.activeTrack.el.muted = false;
+        this.setTrackFadeTarget(this.activeTrack, this.getTargetMp3Volume(), RESUME_FADE_MS);
+        if (this.activeTrack.el.paused) {
+          this.tryPlayTrack(this.activeTrack);
+        }
       }
       this.syncGain();
       return;
     }
 
-    this.stopMp3();
+    if (this.shouldSilenceBgm()) {
+      this.releaseAllTracks();
+    } else {
+      this.fadeOutActiveTrack(CROSSFADE_MS);
+    }
+
     try {
-      const el = new Audio(nextUrl);
-      el.loop = true;
-      el.preload = 'auto';
-      el.volume = 0.01;
-      this.activeMp3 = el;
-      this.activeMp3Url = nextUrl;
-      if (!isSfxMuted() && !isBgmMuted()) {
-        void el.play().catch(() => {});
+      const handle = this.createTrackHandle(nextUrl);
+      this.activeTrack = handle;
+      if (!this.shouldSilenceBgm()) {
+        handle.el.muted = false;
+        this.setTrackFadeTarget(handle, this.getTargetMp3Volume(), CROSSFADE_MS);
+        this.tryPlayTrack(handle);
+      } else {
+        handle.el.muted = true;
       }
     } catch {
-      this.stopMp3();
+      this.failedUrls.add(nextUrl);
+      this.activeTrack = null;
     }
+
     this.syncGain();
   }
 
-  private stopMp3(): void {
-    if (this.activeMp3) {
-      try {
-        this.activeMp3.pause();
-        this.activeMp3.src = '';
-      } catch {
-        // ignore
-      }
-      this.activeMp3 = null;
-      this.activeMp3Url = '';
-    }
-  }
-
   private getTargetMp3Volume(): number {
-    if (!this.started || isSfxMuted() || isBgmMuted()) return 0;
+    if (this.shouldSilenceBgm()) return 0;
     if (isVoiceSpeaking()) return DUCKED_MP3_VOL;
     return this.inQuietMode ? QUIET_MP3_VOL : BASE_MP3_VOL;
   }
 
   private tickMp3Volume(): void {
-    if (!this.activeMp3) return;
+    const now = this.nowMs();
+
+    // 1. Fade out previous crossfading track(s), then pause & release cleanly.
+    for (let i = this.fadingOutTracks.length - 1; i >= 0; i -= 1) {
+      const track = this.fadingOutTracks[i];
+      const done = this.updateTrackInterpolatedVolume(track, now);
+      try {
+        track.el.volume = track.volume;
+      } catch {
+        // ignore
+      }
+      if (done || track.volume <= 0.002 || track.el.paused) {
+        this.fadingOutTracks.splice(i, 1);
+        this.releaseTrack(track);
+      }
+    }
+
+    // 2. Fade / manage active track.
+    const active = this.activeTrack;
+    if (!active) return;
+
     const target = this.getTargetMp3Volume();
+    if (Math.abs(active.fadeTarget - target) > 0.001) {
+      const dur =
+        target <= 0.001
+          ? MUTE_FADE_MS
+          : target < active.volume
+            ? DUCK_DOWN_MS
+            : DUCK_UP_MS;
+      this.setTrackFadeTarget(active, target, dur);
+    }
+
     if (target <= 0.001) {
-      const next = Math.max(0, this.activeMp3.volume - 0.045);
-      this.activeMp3.volume = next;
-      if (next <= 0.002 && !this.activeMp3.paused) {
-        this.activeMp3.pause();
+      const done = !this.canControlVolume() || this.updateTrackInterpolatedVolume(active, now);
+      try {
+        active.el.volume = active.volume;
+      } catch {
+        // ignore
+      }
+      if (done || active.volume <= 0.002) {
+        this.pauseTrackSilently(active);
       }
       return;
     }
-    if (this.activeMp3.paused) {
-      void this.activeMp3.play().catch(() => {});
+
+    active.el.muted = false;
+    if (active.el.paused) {
+      active.volume = 0;
+      active.fadeFrom = 0;
+      active.fadeStartMs = now;
+      try {
+        active.el.volume = 0;
+      } catch {
+        // ignore
+      }
+      if (!this.needsGestureUnlock && !active.playInFlight) {
+        this.tryPlayTrack(active);
+      }
+      return;
     }
-    const diff = target - this.activeMp3.volume;
-    this.activeMp3.volume = Math.max(0, Math.min(1, this.activeMp3.volume + diff * 0.22));
+
+    if (!active.hasStartedPlaying && active.el.currentTime > 0) {
+      active.hasStartedPlaying = true;
+      active.volume = 0;
+      active.fadeFrom = 0;
+      active.fadeStartMs = now;
+    }
+
+    if (!active.hasStartedPlaying) {
+      active.volume = 0;
+      active.fadeFrom = 0;
+      active.fadeStartMs = now;
+      try {
+        active.el.volume = 0;
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    this.updateTrackInterpolatedVolume(active, now);
+    try {
+      active.el.volume = active.volume;
+    } catch {
+      // ignore
+    }
   }
 
   public setPeriod(nextPeriod: ResolvedDayPeriod): void {
@@ -274,7 +808,7 @@ class KyotoBgmController {
     if (this.started) {
       this.activateCurrentTrack();
     }
-    if (this.ctx && this.outGain && !this.activeMp3) {
+    if (this.ctx && this.outGain && !this.activeTrack) {
       const now = this.ctx.currentTime;
       this.outGain.gain.cancelScheduledValues(now);
       this.outGain.gain.setTargetAtTime(0.015, now, 0.18);
@@ -288,22 +822,40 @@ class KyotoBgmController {
   }
 
   public syncGain(): void {
-    if (this.activeMp3 && !isSfxMuted() && !isBgmMuted() && this.started && this.activeMp3.paused) {
-      void this.activeMp3.play().catch(() => {});
+    if (this.activeTrack) {
+      const target = this.getTargetMp3Volume();
+      if (target <= 0.001) {
+        if (!this.canControlVolume() || this.micRecording || this.pageHidden) {
+          this.pauseTrackSilently(this.activeTrack);
+        } else {
+          this.setTrackFadeTarget(this.activeTrack, 0, MUTE_FADE_MS);
+        }
+      } else {
+        this.activeTrack.el.muted = false;
+        const dur = target < this.activeTrack.volume ? DUCK_DOWN_MS : DUCK_UP_MS;
+        this.setTrackFadeTarget(this.activeTrack, target, dur);
+        if (this.activeTrack.el.paused && !this.needsGestureUnlock && !this.activeTrack.playInFlight) {
+          this.tryPlayTrack(this.activeTrack);
+        }
+      }
     }
+
     if (!this.ctx || !this.outGain) return;
     // Mute synth completely whenever a custom Gemini MP3 song is active!
-    const silent = isSfxMuted() || isBgmMuted() || !this.started || Boolean(this.activeMp3);
+    const silent = this.shouldSilenceBgm() || Boolean(this.activeTrack);
     let target = silent ? 0.0001 : this.inQuietMode ? QUIET_SYNTH_VOL : BASE_SYNTH_VOL;
     if (!silent && isVoiceSpeaking()) {
       target = DUCKED_SYNTH_VOL;
     }
-    this.outGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+    const timeConst = this.micRecording || this.pageHidden ? 0.025 : 0.12;
+    this.outGain.gain.setTargetAtTime(target, this.ctx.currentTime, timeConst);
   }
 
   public stop(): void {
     this.started = false;
-    this.stopMp3();
+    this.needsGestureUnlock = false;
+    this.disarmGestureUnlock();
+    this.releaseAllTracks();
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
@@ -317,15 +869,15 @@ class KyotoBgmController {
 
   public dispose(): void {
     this.stop();
-    this.unsubVoice?.();
-    this.unsubMute?.();
-    this.unsubVoice = null;
-    this.unsubMute = null;
+    this.detachListeners();
+    this.micRecording = false;
+    this.ctx = null;
+    this.outGain = null;
   }
 
   private tickSynth(): void {
-    if (!this.ctx || !this.outGain || !this.started || this.activeMp3) return;
-    if (this.ctx.state !== 'running' || isSfxMuted() || isBgmMuted()) {
+    if (!this.ctx || !this.outGain || !this.started || this.activeTrack) return;
+    if (this.ctx.state !== 'running' || this.shouldSilenceBgm()) {
       this.nextStepTime = this.ctx.currentTime + 0.15;
       return;
     }

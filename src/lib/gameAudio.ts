@@ -27,11 +27,13 @@ export type VoiceClipId =
   | 'npc_ma_hnin'
   | 'npc_station_tanaka'
   | 'npc_obaa_yuki'
-  | 'npc_mochi_shiba';
+  | 'npc_mochi_shiba'
+  | 'npc_maya_cofounder';
 
 export const NPC_VOICE_MAP: Record<string, VoiceClipId> = {
   sensei_sato: 'npc_sensei_sato',
   ko_aung: 'npc_ko_aung',
+  maya_cofounder: 'npc_maya_cofounder',
   chef_takahashi: 'npc_chef_takahashi',
   ma_hnin: 'npc_ma_hnin',
   station_tanaka: 'npc_station_tanaka',

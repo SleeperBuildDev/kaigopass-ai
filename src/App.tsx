@@ -26,6 +26,7 @@ import {
   Moon,
   MessageCircle,
   Navigation,
+  ExternalLink,
 } from 'lucide-react';
 import type { SSWQuestion } from './data/questionsKaigo';
 import {
@@ -1175,6 +1176,21 @@ export default function App() {
                         <p className={`text-xs text-[#A1A6B4] mt-0.5 ${isMy ? 'font-my-body' : ''}`}>
                           {isMy ? activeNpc.roleMy : activeNpc.roleEn}
                         </p>
+                        {activeNpc.externalUrl && !isNpcLastLine && (
+                          <a
+                            href={activeNpc.externalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              stopVoice();
+                              playClick();
+                            }}
+                            className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#242836] hover:bg-[#2E3342] border border-[#F0B44C]/35 text-[11px] font-bold font-latin text-[#F0B44C] no-underline transition"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                            <span>{activeNpc.externalUrl.replace(/^https?:\/\/(www\.)?/, '')}</span>
+                          </a>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1266,7 +1282,32 @@ export default function App() {
                     <ArrowRight className="w-4 h-4" strokeWidth={2.4} />
                   </button>
                 ) : (
-                  <div className="flex items-center gap-2.5">
+                  <div
+                    className={`flex gap-2.5 ${
+                      activeNpc.externalUrl
+                        ? 'flex-col sm:flex-row items-stretch sm:items-center'
+                        : 'items-center'
+                    }`}
+                  >
+                    {activeNpc.externalUrl && (
+                      <a
+                        href={activeNpc.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          stopVoice();
+                          playClick();
+                        }}
+                        className="btn-tactile btn-jade ring-2 ring-[#F0B44C]/65 flex-1 min-h-[50px] px-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer no-underline text-center"
+                      >
+                        <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                        <span className={isMy ? 'font-my-heading' : ''}>
+                          {isMy
+                            ? activeNpc.externalLabelMy || 'ဟုတ်ကဲ့ — ဝက်ဘ်ဆိုက်သို့ သွားမယ်'
+                            : activeNpc.externalLabelEn || 'Yes — Visit Website'}
+                        </span>
+                      </a>
+                    )}
                     {activeNpc.suggestedBuilding && (
                       <button
                         type="button"
@@ -1295,11 +1336,17 @@ export default function App() {
                         setActiveNpc(null);
                       }}
                       className={`btn-tactile btn-neutral min-h-[50px] px-5 rounded-2xl text-xs sm:text-sm font-bold cursor-pointer ${
-                        activeNpc.suggestedBuilding ? 'shrink-0' : 'flex-1'
+                        activeNpc.externalUrl || activeNpc.suggestedBuilding ? 'shrink-0' : 'flex-1'
                       }`}
                     >
                       <span className={isMy ? 'font-my-heading' : ''}>
-                        {isMy ? 'ပိတ်မည်' : 'Close'}
+                        {activeNpc.externalUrl
+                          ? isMy
+                            ? 'နောက်မှသွားမယ်'
+                            : 'Not now'
+                          : isMy
+                            ? 'ပိတ်မည်'
+                            : 'Close'}
                       </span>
                     </button>
                   </div>

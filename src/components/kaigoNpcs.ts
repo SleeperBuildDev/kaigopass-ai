@@ -22,6 +22,9 @@ export interface NpcProfile {
   suggestedBuilding?: BuildingId;
   suggestedLabelMy?: string;
   suggestedLabelEn?: string;
+  externalUrl?: string;
+  externalLabelMy?: string;
+  externalLabelEn?: string;
 }
 
 export interface TownNpcsBundle {
@@ -39,7 +42,15 @@ export interface TownNpcsBundle {
 // ============================================================================
 // Internal Appearance & Blueprint Types
 // ============================================================================
-type HairStyle = 'bob' | 'short' | 'chef_toque' | 'ponytail' | 'railway_cap' | 'silver_bun' | 'shiba';
+type HairStyle =
+  | 'bob'
+  | 'short'
+  | 'chef_toque'
+  | 'ponytail'
+  | 'railway_cap'
+  | 'silver_bun'
+  | 'long_wave'
+  | 'shiba';
 
 interface NpcAppearance {
   kind: 'human' | 'shiba';
@@ -56,6 +67,9 @@ interface NpcAppearance {
   elderSmile?: boolean;
   backpackHex?: string;
   clipboard?: boolean;
+  notebook?: boolean;
+  scarfHex?: string;
+  hairClipHex?: string;
   cane?: boolean;
   apron?: boolean;
   bandanaHex?: string;
@@ -75,6 +89,9 @@ interface NpcBlueprint {
   suggestedBuilding?: BuildingId;
   suggestedLabelMy?: string;
   suggestedLabelEn?: string;
+  externalUrl?: string;
+  externalLabelMy?: string;
+  externalLabelEn?: string;
   lines: NpcDialogueLine[];
   startX: number;
   startZ: number;
@@ -184,6 +201,56 @@ const NPC_BLUEPRINTS: readonly NpcBlueprint[] = [
       topAccentHex: '#F3F6FA',
       bottomHex: '#26344C',
       shoeHex: '#EFECE6',
+    },
+  },
+  {
+    id: 'maya_cofounder',
+    nameMy: 'မာရာ (Maya)',
+    nameEn: 'Maya',
+    nameJp: '共同創設者 マヤ',
+    roleMy: 'KaigoPass AI ပူးတွဲတည်ထောင်သူ',
+    roleEn: 'Co-Founder, KaigoPass AI',
+    accentHex: '#C83E52',
+    tipXpReward: 15,
+    externalUrl: 'https://www.writermaya.com',
+    externalLabelMy: 'ဟုတ်ကဲ့ — writermaya.com သို့ သွားမယ်',
+    externalLabelEn: 'Yes — Visit writermaya.com',
+    startX: -2.15,
+    startZ: 2.05,
+    homeYaw: 0.62,
+    lines: [
+      {
+        ja: 'はじめまして！KaigoPass AI 共同創設者のマヤです。',
+        reading: 'Hajimemashite! KaigoPass AI kyoudou-sousetsusha no Maya desu.',
+        my: 'မင်္ဂလာပါရှင်၊ မာရာ (Maya) ပါ။ KaigoPass AI ရဲ့ ပူးတွဲတည်ထောင်သူဖြစ်ပြီး ဂျပန် SSW ခရီးစဉ်ကို ကြိုးစားနေတဲ့ သင်တန်းသားအားလုံးကို နွေးထွေးစွာ ကြိုဆိုပါတယ်ရှင်။',
+        en: 'Nice to meet you! I am Maya, Co-Founder of KaigoPass AI. Warmest welcome to our Kyoto town as you prepare for your Japan SSW journey.',
+      },
+      {
+        ja: 'この京都の町で、試験・敬語・漢字を毎日少しずつ楽しんでね。',
+        reading: 'Kono Kyouto no machi de, shiken, keigo, kanji o mainichi sukoshi zutsu tanoshinde ne.',
+        my: 'ဒီကျိုတိုမြို့လေးထဲမှာ စာမေးပွဲခန်းမ၊ Keigo စကားပြောဒိုဂျိုနဲ့ ဝေါဟာရစာကြည့်တိုက်တွေကို နေ့တိုင်း နည်းနည်းစီ ပျော်ပျော်ရွှင်ရွှင် လေ့ကျင့်သွားရင် ဂျပန်အိပ်မက်ဆီ အမြန်ဆုံး ရောက်နိုင်မှာပါရှင်။',
+        en: 'Explore the Exam Hall, Keigo Dojo, and Kanji Library a little every day in this Kyoto town — steady daily practice will carry you straight to your Japan dream.',
+      },
+      {
+        ja: 'よかったら、私のウェブサイト writermaya.com にも遊びに来ませんか？',
+        reading: 'Yokattara, watashi no webusaito writermaya.com ni mo asobi ni kimasen ka?',
+        my: 'မာရာရဲ့ ကိုယ်ပိုင်ဝက်ဘ်ဆိုက် www.writermaya.com မှာလည်း မြန်မာဇာတ်ညွှန်းရေးနည်း၊ ပုံပြင်တွေနဲ့ ဖန်တီးမှုသင်ခန်းစာတွေ မျှဝေထားပါတယ်။ အခု တစ်ခါတည်း သွားလည်ကြည့်ချင်သလားရှင်။',
+        en: 'Would you also like to visit my personal website www.writermaya.com for Burmese scriptwriting, stories, and creative lessons? Tap Yes below to open it right now!',
+      },
+    ],
+    appearance: {
+      kind: 'human',
+      scale: 0.97,
+      skinHex: '#F3C9A6',
+      hairHex: '#1F1822',
+      hairStyle: 'long_wave',
+      topHex: '#8C2334',
+      topAccentHex: '#FAF3E6',
+      bottomHex: '#2C232A',
+      shoeHex: '#5A2A2E',
+      scarfHex: '#E8B852',
+      hairClipHex: '#F0B44C',
+      notebook: true,
     },
   },
   {
@@ -764,6 +831,23 @@ function renderNpcPortrait(bp: NpcBlueprint): string {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (app.scarfHex) {
+      // Cream inner blouse + warm gold author's scarf & founder lapel pin (Maya)
+      ctx.fillStyle = app.topAccentHex;
+      ctx.fillRect(52, 94, 24, 34);
+      ctx.fillStyle = app.scarfHex;
+      ctx.beginPath();
+      ctx.roundRect(38, 90, 52, 16, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(66, 102, 16, 24, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = KYOTO.gold;
+      ctx.beginPath();
+      ctx.arc(44, 113, 4, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillStyle = app.topAccentHex;
       ctx.fillRect(52, 94, 24, 34);
@@ -776,11 +860,16 @@ function renderNpcPortrait(bp: NpcBlueprint): string {
       }
     }
 
-    // Back hair / ponytail / silver bun silhouette behind head
+    // Back hair / ponytail / long_wave / silver bun silhouette behind head
     ctx.fillStyle = app.hairHex;
     if (app.hairStyle === 'ponytail') {
       ctx.beginPath();
       ctx.ellipse(98, 70, 15, 22, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (app.hairStyle === 'long_wave') {
+      ctx.beginPath();
+      ctx.roundRect(19, 32, 90, 88, 22);
       ctx.fill();
       ctx.stroke();
     } else if (app.hairStyle === 'bob') {
@@ -844,6 +933,20 @@ function renderNpcPortrait(bp: NpcBlueprint): string {
       ctx.beginPath();
       ctx.arc(64, 26, 5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (app.hairStyle === 'long_wave') {
+      // Stylish side-swept bangs + golden author hairclip (Maya)
+      ctx.beginPath();
+      ctx.roundRect(26, 22, 76, 24, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillRect(26, 36, 11, 44);
+      ctx.fillRect(91, 36, 11, 44);
+      // Warm golden hairclip bar accent
+      ctx.fillStyle = app.hairClipHex ?? KYOTO.gold;
+      ctx.beginPath();
+      ctx.roundRect(75, 34, 16, 6, 3);
+      ctx.fill();
+      ctx.stroke();
     } else {
       // Sculpted blocky bangs across forehead
       ctx.beginPath();
@@ -924,7 +1027,7 @@ function shortestAngleDiff(current: number, target: number): number {
 }
 
 // ============================================================================
-// Build All 7 Animated Talkable 3D NPCs
+// Build All 8 Animated Talkable 3D NPCs
 // ============================================================================
 interface LiveNpcActor {
   profile: NpcProfile;
@@ -1028,6 +1131,12 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
       tv.box(0, 0.25, -0.22, 0.27, 0.1, 0.06, shade(app.backpackHex, 0.78));
       tv.box(0, 0.18, -0.245, 0.05, 0.05, 0.03, KYOTO.gold);
     }
+    if (app.scarfHex) {
+      // Stylish cream-gold draped scarf + golden co-founder lapel pin (Maya)
+      tv.box(0, 0.335, 0.015, 0.35, 0.075, 0.25, app.scarfHex);
+      tv.box(0.08, 0.21, 0.125, 0.085, 0.19, 0.035, shade(app.scarfHex, 0.92));
+      tv.box(-0.095, 0.23, 0.12, 0.04, 0.04, 0.025, KYOTO.gold);
+    }
     const torsoMesh = tv.mesh(kit, { outline: true, px: 1.65 });
     ownedGeos.push(torsoMesh.geometry);
     torsoMesh.raycast = () => {};
@@ -1088,6 +1197,19 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
       hv.box(0.21, 0.28, -0.02, 0.07, 0.24, 0.34, app.hairHex);
       hv.box(0, 0.48, -0.1, 0.18, 0.16, 0.18, shade(app.hairHex, 0.94)); // tidy silver bun!
       hv.box(0, 0.45, -0.12, 0.24, 0.04, 0.04, '#C274B0'); // plum hairpin
+    } else if (app.hairStyle === 'long_wave') {
+      // Stylish long flowing dark wavy hair + side-swept bangs & golden hairclip (Maya)
+      hv.box(0, 0.415, -0.01, 0.46, 0.11, 0.45, app.hairHex);
+      hv.box(0, 0.465, -0.02, 0.38, 0.045, 0.36, shade(app.hairHex, 1.25));
+      hv.box(0, 0.14, -0.19, 0.46, 0.54, 0.11, app.hairHex); // long flowing back drape
+      hv.box(0, -0.08, -0.2, 0.4, 0.2, 0.1, shade(app.hairHex, 0.92)); // soft lower wave
+      hv.box(-0.22, 0.16, -0.01, 0.085, 0.46, 0.36, app.hairHex); // left framing lock
+      hv.box(0.22, 0.16, -0.01, 0.085, 0.46, 0.36, app.hairHex); // right framing lock
+      hv.box(-0.21, -0.05, 0.03, 0.075, 0.16, 0.14, app.hairHex);
+      hv.box(0.21, -0.05, 0.03, 0.075, 0.16, 0.14, app.hairHex);
+      hv.box(-0.07, 0.365, 0.2, 0.24, 0.095, 0.055, app.hairHex); // side-swept bangs
+      hv.box(0.13, 0.355, 0.2, 0.14, 0.11, 0.055, app.hairHex);
+      hv.box(0.14, 0.34, 0.225, 0.095, 0.035, 0.025, app.hairClipHex ?? KYOTO.gold); // golden clip
     }
 
     const headMesh = hv.mesh(kit, { outline: true, px: 1.7 });
@@ -1124,6 +1246,14 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
       if (app.clipboard && side === -1) {
         av.box(-0.04, -0.28, 0.09, 0.16, 0.22, 0.03, KYOTO.wood);
         av.box(-0.04, -0.28, 0.108, 0.12, 0.17, 0.015, '#FAF6EC');
+      }
+      if (app.notebook && side === -1) {
+        // Golden-accented maroon writer's notebook + golden pen (Maya)
+        av.box(-0.045, -0.27, 0.095, 0.15, 0.2, 0.04, '#6E1F2A');
+        av.box(-0.045, -0.27, 0.112, 0.12, 0.17, 0.018, '#FAF5EB');
+        av.box(-0.105, -0.27, 0.095, 0.035, 0.205, 0.045, KYOTO.gold);
+        av.box(-0.04, -0.23, 0.118, 0.085, 0.028, 0.015, KYOTO.gold);
+        av.boxRot(-0.01, -0.28, 0.13, 0.024, 0.17, 0.024, '#F5C963', 0, 0, 0.42);
       }
       if (app.cane && side === -1) {
         av.cyl(-0.02, -0.7, -0.26, 0.06, 0.024, KYOTO.woodDark, 6);
@@ -1197,6 +1327,9 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
       suggestedBuilding: bp.suggestedBuilding,
       suggestedLabelMy: bp.suggestedLabelMy,
       suggestedLabelEn: bp.suggestedLabelEn,
+      externalUrl: bp.externalUrl,
+      externalLabelMy: bp.externalLabelMy,
+      externalLabelEn: bp.externalLabelEn,
     };
 
     return {
@@ -1361,6 +1494,9 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
       suggestedBuilding: bp.suggestedBuilding,
       suggestedLabelMy: bp.suggestedLabelMy,
       suggestedLabelEn: bp.suggestedLabelEn,
+      externalUrl: bp.externalUrl,
+      externalLabelMy: bp.externalLabelMy,
+      externalLabelEn: bp.externalLabelEn,
     };
 
     return {
