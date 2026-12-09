@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v6';
+const CACHE_NAME = 'kaigopass-pwa-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -59,9 +59,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // On-demand cache-first for full (non-Range) BGM MP3 requests so large tracks cache once
-  // on first play without re-downloading ~2.8MB in the background on every loop/switch.
-  if (url.pathname.includes('/audio/bgm/') && url.pathname.endsWith('.mp3')) {
+  // Runtime lazy cache-first for full (non-Range) BGM MP3s and Open-World per-town MP3 voices
+  if (
+    (url.pathname.includes('/audio/bgm/') || url.pathname.includes('/audio/openworld/')) &&
+    url.pathname.endsWith('.mp3')
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
@@ -77,7 +79,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app bundle, fonts, tracks.json, voices, and offline exam bank
+  // Runtime lazy cache-first for content-hashed open-world town JS chunks
+  if (
+    url.pathname.includes('/assets/') &&
+    /town[1-5][A-Za-z0-9_-]*\.js$/i.test(url.pathname)
+  ) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((networkRes) => {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return networkRes;
+        }).catch(() => new Response('', { status: 503, statusText: 'Offline' }));
+      })
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for app bundle, fonts, manifests, Town 0 voices, and offline exam bank
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req).then((networkRes) => {

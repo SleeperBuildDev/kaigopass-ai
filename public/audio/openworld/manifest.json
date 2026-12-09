@@ -1,0 +1,747 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T19:52:19Z",
+  "totalClips": 148,
+  "clips": {
+    "ow_evt_evt_lantern_festival_parade": {
+      "path": "events/ow_evt_evt_lantern_festival_parade.mp3",
+      "duration": 6.066,
+      "townId": "town5"
+    },
+    "ow_evt_evt_mochi_3am_grind": {
+      "path": "events/ow_evt_evt_mochi_3am_grind.mp3",
+      "duration": 7.718,
+      "townId": "town1"
+    },
+    "ow_evt_evt_mochi_hq_audition": {
+      "path": "events/ow_evt_evt_mochi_hq_audition.mp3",
+      "duration": 7.533,
+      "townId": "town4"
+    },
+    "ow_evt_evt_obaa_bridge_rescue": {
+      "path": "events/ow_evt_evt_obaa_bridge_rescue.mp3",
+      "duration": 6.87,
+      "townId": "town1"
+    },
+    "ow_evt_evt_ramen_haccp_alarm": {
+      "path": "events/ow_evt_evt_ramen_haccp_alarm.mp3",
+      "duration": 7.69,
+      "townId": "town2"
+    },
+    "ow_evt_evt_uba_rush_tea": {
+      "path": "events/ow_evt_evt_uba_rush_tea.mp3",
+      "duration": 6.738,
+      "townId": "town1"
+    },
+    "ow_gate_town2": {
+      "path": "gates/ow_gate_town2.mp3",
+      "duration": 11.049,
+      "townId": "town2"
+    },
+    "ow_gate_town3": {
+      "path": "gates/ow_gate_town3.mp3",
+      "duration": 9.32,
+      "townId": "town3"
+    },
+    "ow_gate_town4": {
+      "path": "gates/ow_gate_town4.mp3",
+      "duration": 9.762,
+      "townId": "town4"
+    },
+    "ow_gate_town5": {
+      "path": "gates/ow_gate_town5.mp3",
+      "duration": 8.187,
+      "townId": "town5"
+    },
+    "ow_npc_t1_aung_1": {
+      "path": "town1/ow_npc_t1_aung_1.mp3",
+      "duration": 6.581,
+      "townId": "town1"
+    },
+    "ow_npc_t1_aung_2": {
+      "path": "town1/ow_npc_t1_aung_2.mp3",
+      "duration": 5.142,
+      "townId": "town1"
+    },
+    "ow_npc_t1_bus_driver_1": {
+      "path": "town1/ow_npc_t1_bus_driver_1.mp3",
+      "duration": 4.254,
+      "townId": "town1"
+    },
+    "ow_npc_t1_bus_driver_2": {
+      "path": "town1/ow_npc_t1_bus_driver_2.mp3",
+      "duration": 4.266,
+      "townId": "town1"
+    },
+    "ow_npc_t1_dr_suzuki_1": {
+      "path": "town1/ow_npc_t1_dr_suzuki_1.mp3",
+      "duration": 3.366,
+      "townId": "town1"
+    },
+    "ow_npc_t1_dr_suzuki_2": {
+      "path": "town1/ow_npc_t1_dr_suzuki_2.mp3",
+      "duration": 7.088,
+      "townId": "town1"
+    },
+    "ow_npc_t1_hooper_daiki_1": {
+      "path": "town1/ow_npc_t1_hooper_daiki_1.mp3",
+      "duration": 4.19,
+      "townId": "town1"
+    },
+    "ow_npc_t1_hooper_daiki_2": {
+      "path": "town1/ow_npc_t1_hooper_daiki_2.mp3",
+      "duration": 5.583,
+      "townId": "town1"
+    },
+    "ow_npc_t1_ko_kyaw_1": {
+      "path": "town1/ow_npc_t1_ko_kyaw_1.mp3",
+      "duration": 5.918,
+      "townId": "town1"
+    },
+    "ow_npc_t1_ko_kyaw_2": {
+      "path": "town1/ow_npc_t1_ko_kyaw_2.mp3",
+      "duration": 4.684,
+      "townId": "town1"
+    },
+    "ow_npc_t1_konbini_kenji_1": {
+      "path": "town1/ow_npc_t1_konbini_kenji_1.mp3",
+      "duration": 3.749,
+      "townId": "town1"
+    },
+    "ow_npc_t1_konbini_kenji_2": {
+      "path": "town1/ow_npc_t1_konbini_kenji_2.mp3",
+      "duration": 4.378,
+      "townId": "town1"
+    },
+    "ow_npc_t1_librarian_ayako_1": {
+      "path": "town1/ow_npc_t1_librarian_ayako_1.mp3",
+      "duration": 5.093,
+      "townId": "town1"
+    },
+    "ow_npc_t1_librarian_ayako_2": {
+      "path": "town1/ow_npc_t1_librarian_ayako_2.mp3",
+      "duration": 3.495,
+      "townId": "town1"
+    },
+    "ow_npc_t1_ma_su_1": {
+      "path": "town1/ow_npc_t1_ma_su_1.mp3",
+      "duration": 7.085,
+      "townId": "town1"
+    },
+    "ow_npc_t1_ma_su_2": {
+      "path": "town1/ow_npc_t1_ma_su_2.mp3",
+      "duration": 6.303,
+      "townId": "town1"
+    },
+    "ow_npc_t1_mochi_guide_1": {
+      "path": "town1/ow_npc_t1_mochi_guide_1.mp3",
+      "duration": 6.828,
+      "townId": "town1"
+    },
+    "ow_npc_t1_mochi_guide_2": {
+      "path": "town1/ow_npc_t1_mochi_guide_2.mp3",
+      "duration": 4.387,
+      "townId": "town1"
+    },
+    "ow_npc_t1_neighbor_sato_1": {
+      "path": "town1/ow_npc_t1_neighbor_sato_1.mp3",
+      "duration": 4.877,
+      "townId": "town1"
+    },
+    "ow_npc_t1_neighbor_sato_2": {
+      "path": "town1/ow_npc_t1_neighbor_sato_2.mp3",
+      "duration": 5.096,
+      "townId": "town1"
+    },
+    "ow_npc_t1_nurse_yui_1": {
+      "path": "town1/ow_npc_t1_nurse_yui_1.mp3",
+      "duration": 4.477,
+      "townId": "town1"
+    },
+    "ow_npc_t1_nurse_yui_2": {
+      "path": "town1/ow_npc_t1_nurse_yui_2.mp3",
+      "duration": 5.542,
+      "townId": "town1"
+    },
+    "ow_npc_t1_obaa_fumiko_1": {
+      "path": "town1/ow_npc_t1_obaa_fumiko_1.mp3",
+      "duration": 5.638,
+      "townId": "town1"
+    },
+    "ow_npc_t1_obaa_fumiko_2": {
+      "path": "town1/ow_npc_t1_obaa_fumiko_2.mp3",
+      "duration": 4.903,
+      "townId": "town1"
+    },
+    "ow_npc_t1_rooftop_sensei_1": {
+      "path": "town1/ow_npc_t1_rooftop_sensei_1.mp3",
+      "duration": 3.421,
+      "townId": "town1"
+    },
+    "ow_npc_t1_rooftop_sensei_2": {
+      "path": "town1/ow_npc_t1_rooftop_sensei_2.mp3",
+      "duration": 4.28,
+      "townId": "town1"
+    },
+    "ow_npc_t1_uba_1": {
+      "path": "town1/ow_npc_t1_uba_1.mp3",
+      "duration": 8.045,
+      "townId": "town1"
+    },
+    "ow_npc_t1_uba_2": {
+      "path": "town1/ow_npc_t1_uba_2.mp3",
+      "duration": 6.951,
+      "townId": "town1"
+    },
+    "ow_npc_t2_baker_miho_1": {
+      "path": "town2/ow_npc_t2_baker_miho_1.mp3",
+      "duration": 5.695,
+      "townId": "town2"
+    },
+    "ow_npc_t2_baker_miho_2": {
+      "path": "town2/ow_npc_t2_baker_miho_2.mp3",
+      "duration": 5.412,
+      "townId": "town2"
+    },
+    "ow_npc_t2_chef_gate_1": {
+      "path": "town2/ow_npc_t2_chef_gate_1.mp3",
+      "duration": 5.027,
+      "townId": "town2"
+    },
+    "ow_npc_t2_chef_gate_2": {
+      "path": "town2/ow_npc_t2_chef_gate_2.mp3",
+      "duration": 4.361,
+      "townId": "town2"
+    },
+    "ow_npc_t2_dj_ko_min_1": {
+      "path": "town2/ow_npc_t2_dj_ko_min_1.mp3",
+      "duration": 6.213,
+      "townId": "town2"
+    },
+    "ow_npc_t2_dj_ko_min_2": {
+      "path": "town2/ow_npc_t2_dj_ko_min_2.mp3",
+      "duration": 4.439,
+      "townId": "town2"
+    },
+    "ow_npc_t2_inspector_oda_1": {
+      "path": "town2/ow_npc_t2_inspector_oda_1.mp3",
+      "duration": 4.689,
+      "townId": "town2"
+    },
+    "ow_npc_t2_inspector_oda_2": {
+      "path": "town2/ow_npc_t2_inspector_oda_2.mp3",
+      "duration": 7.936,
+      "townId": "town2"
+    },
+    "ow_npc_t2_izakaya_mama_1": {
+      "path": "town2/ow_npc_t2_izakaya_mama_1.mp3",
+      "duration": 5.81,
+      "townId": "town2"
+    },
+    "ow_npc_t2_izakaya_mama_2": {
+      "path": "town2/ow_npc_t2_izakaya_mama_2.mp3",
+      "duration": 7.203,
+      "townId": "town2"
+    },
+    "ow_npc_t2_ramen_apprentice_1": {
+      "path": "town2/ow_npc_t2_ramen_apprentice_1.mp3",
+      "duration": 4.538,
+      "townId": "town2"
+    },
+    "ow_npc_t2_ramen_apprentice_2": {
+      "path": "town2/ow_npc_t2_ramen_apprentice_2.mp3",
+      "duration": 5.876,
+      "townId": "town2"
+    },
+    "ow_npc_t3_dorm_ma_may_1": {
+      "path": "town3/ow_npc_t3_dorm_ma_may_1.mp3",
+      "duration": 6.594,
+      "townId": "town3"
+    },
+    "ow_npc_t3_dorm_ma_may_2": {
+      "path": "town3/ow_npc_t3_dorm_ma_may_2.mp3",
+      "duration": 7.402,
+      "townId": "town3"
+    },
+    "ow_npc_t3_elder_hiroshi_1": {
+      "path": "town3/ow_npc_t3_elder_hiroshi_1.mp3",
+      "duration": 5.077,
+      "townId": "town3"
+    },
+    "ow_npc_t3_elder_hiroshi_2": {
+      "path": "town3/ow_npc_t3_elder_hiroshi_2.mp3",
+      "duration": 5.182,
+      "townId": "town3"
+    },
+    "ow_npc_t3_kaigo_lead_1": {
+      "path": "town3/ow_npc_t3_kaigo_lead_1.mp3",
+      "duration": 4.312,
+      "townId": "town3"
+    },
+    "ow_npc_t3_kaigo_lead_2": {
+      "path": "town3/ow_npc_t3_kaigo_lead_2.mp3",
+      "duration": 4.855,
+      "townId": "town3"
+    },
+    "ow_npc_t3_nurse_haruka_1": {
+      "path": "town3/ow_npc_t3_nurse_haruka_1.mp3",
+      "duration": 5.325,
+      "townId": "town3"
+    },
+    "ow_npc_t3_nurse_haruka_2": {
+      "path": "town3/ow_npc_t3_nurse_haruka_2.mp3",
+      "duration": 5.791,
+      "townId": "town3"
+    },
+    "ow_npc_t3_pharmacist_rin_1": {
+      "path": "town3/ow_npc_t3_pharmacist_rin_1.mp3",
+      "duration": 5.645,
+      "townId": "town3"
+    },
+    "ow_npc_t3_pharmacist_rin_2": {
+      "path": "town3/ow_npc_t3_pharmacist_rin_2.mp3",
+      "duration": 7.409,
+      "townId": "town3"
+    },
+    "ow_npc_t3_rehab_pt_1": {
+      "path": "town3/ow_npc_t3_rehab_pt_1.mp3",
+      "duration": 5.837,
+      "townId": "town3"
+    },
+    "ow_npc_t3_rehab_pt_2": {
+      "path": "town3/ow_npc_t3_rehab_pt_2.mp3",
+      "duration": 4.675,
+      "townId": "town3"
+    },
+    "ow_npc_t4_factory_chief_1": {
+      "path": "town4/ow_npc_t4_factory_chief_1.mp3",
+      "duration": 5.843,
+      "townId": "town4"
+    },
+    "ow_npc_t4_factory_chief_2": {
+      "path": "town4/ow_npc_t4_factory_chief_2.mp3",
+      "duration": 6.448,
+      "townId": "town4"
+    },
+    "ow_npc_t4_hr_watanabe_1": {
+      "path": "town4/ow_npc_t4_hr_watanabe_1.mp3",
+      "duration": 5.14,
+      "townId": "town4"
+    },
+    "ow_npc_t4_hr_watanabe_2": {
+      "path": "town4/ow_npc_t4_hr_watanabe_2.mp3",
+      "duration": 5.766,
+      "townId": "town4"
+    },
+    "ow_npc_t4_job_advisor_1": {
+      "path": "town4/ow_npc_t4_job_advisor_1.mp3",
+      "duration": 9.074,
+      "townId": "town4"
+    },
+    "ow_npc_t4_job_advisor_2": {
+      "path": "town4/ow_npc_t4_job_advisor_2.mp3",
+      "duration": 8.414,
+      "townId": "town4"
+    },
+    "ow_npc_t4_manager_mochi_1": {
+      "path": "town4/ow_npc_t4_manager_mochi_1.mp3",
+      "duration": 6.922,
+      "townId": "town4"
+    },
+    "ow_npc_t4_manager_mochi_2": {
+      "path": "town4/ow_npc_t4_manager_mochi_2.mp3",
+      "duration": 7.028,
+      "townId": "town4"
+    },
+    "ow_npc_t4_officer_kato_1": {
+      "path": "town4/ow_npc_t4_officer_kato_1.mp3",
+      "duration": 4.923,
+      "townId": "town4"
+    },
+    "ow_npc_t4_officer_kato_2": {
+      "path": "town4/ow_npc_t4_officer_kato_2.mp3",
+      "duration": 4.499,
+      "townId": "town4"
+    },
+    "ow_npc_t4_station_clerk_1": {
+      "path": "town4/ow_npc_t4_station_clerk_1.mp3",
+      "duration": 4.713,
+      "townId": "town4"
+    },
+    "ow_npc_t4_station_clerk_2": {
+      "path": "town4/ow_npc_t4_station_clerk_2.mp3",
+      "duration": 2.942,
+      "townId": "town4"
+    },
+    "ow_npc_t5_dojo_master_1": {
+      "path": "town5/ow_npc_t5_dojo_master_1.mp3",
+      "duration": 5.642,
+      "townId": "town5"
+    },
+    "ow_npc_t5_dojo_master_2": {
+      "path": "town5/ow_npc_t5_dojo_master_2.mp3",
+      "duration": 4.759,
+      "townId": "town5"
+    },
+    "ow_npc_t5_pagoda_boss_1_1": {
+      "path": "town5/ow_npc_t5_pagoda_boss_1_1.mp3",
+      "duration": 6.551,
+      "townId": "town5"
+    },
+    "ow_npc_t5_pagoda_boss_1_2": {
+      "path": "town5/ow_npc_t5_pagoda_boss_1_2.mp3",
+      "duration": 3.287,
+      "townId": "town5"
+    },
+    "ow_npc_t5_pagoda_keeper_1": {
+      "path": "town5/ow_npc_t5_pagoda_keeper_1.mp3",
+      "duration": 4.709,
+      "townId": "town5"
+    },
+    "ow_npc_t5_pagoda_keeper_2": {
+      "path": "town5/ow_npc_t5_pagoda_keeper_2.mp3",
+      "duration": 5.273,
+      "townId": "town5"
+    },
+    "ow_npc_t5_secret_hermit_1": {
+      "path": "town5/ow_npc_t5_secret_hermit_1.mp3",
+      "duration": 6.11,
+      "townId": "town5"
+    },
+    "ow_npc_t5_secret_hermit_2": {
+      "path": "town5/ow_npc_t5_secret_hermit_2.mp3",
+      "duration": 4.858,
+      "townId": "town5"
+    },
+    "ow_npc_t5_shrine_guard_1": {
+      "path": "town5/ow_npc_t5_shrine_guard_1.mp3",
+      "duration": 5.793,
+      "townId": "town5"
+    },
+    "ow_npc_t5_shrine_guard_2": {
+      "path": "town5/ow_npc_t5_shrine_guard_2.mp3",
+      "duration": 6.561,
+      "townId": "town5"
+    },
+    "ow_npc_t5_tea_master_1": {
+      "path": "town5/ow_npc_t5_tea_master_1.mp3",
+      "duration": 5.965,
+      "townId": "town5"
+    },
+    "ow_npc_t5_tea_master_2": {
+      "path": "town5/ow_npc_t5_tea_master_2.mp3",
+      "duration": 6.161,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t1_01_ok": {
+      "path": "town1/ow_sit_sit_t1_01_ok.mp3",
+      "duration": 4.889,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_01_q": {
+      "path": "town1/ow_sit_sit_t1_01_q.mp3",
+      "duration": 3.012,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_02_ok": {
+      "path": "town1/ow_sit_sit_t1_02_ok.mp3",
+      "duration": 10.473,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_02_q": {
+      "path": "town1/ow_sit_sit_t1_02_q.mp3",
+      "duration": 5.956,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_03_ok": {
+      "path": "town1/ow_sit_sit_t1_03_ok.mp3",
+      "duration": 5.709,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_03_q": {
+      "path": "town1/ow_sit_sit_t1_03_q.mp3",
+      "duration": 10.043,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_04_ok": {
+      "path": "town1/ow_sit_sit_t1_04_ok.mp3",
+      "duration": 7.81,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_04_q": {
+      "path": "town1/ow_sit_sit_t1_04_q.mp3",
+      "duration": 8.005,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_05_ok": {
+      "path": "town1/ow_sit_sit_t1_05_ok.mp3",
+      "duration": 13.188,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_05_q": {
+      "path": "town1/ow_sit_sit_t1_05_q.mp3",
+      "duration": 7.601,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_06_ok": {
+      "path": "town1/ow_sit_sit_t1_06_ok.mp3",
+      "duration": 8.86,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_06_q": {
+      "path": "town1/ow_sit_sit_t1_06_q.mp3",
+      "duration": 4.466,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_07_ok": {
+      "path": "town1/ow_sit_sit_t1_07_ok.mp3",
+      "duration": 4.215,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_07_q": {
+      "path": "town1/ow_sit_sit_t1_07_q.mp3",
+      "duration": 6.97,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_08_ok": {
+      "path": "town1/ow_sit_sit_t1_08_ok.mp3",
+      "duration": 6.89,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_08_q": {
+      "path": "town1/ow_sit_sit_t1_08_q.mp3",
+      "duration": 4.887,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_09_ok": {
+      "path": "town1/ow_sit_sit_t1_09_ok.mp3",
+      "duration": 9.973,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_09_q": {
+      "path": "town1/ow_sit_sit_t1_09_q.mp3",
+      "duration": 10.686,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_10_ok": {
+      "path": "town1/ow_sit_sit_t1_10_ok.mp3",
+      "duration": 11.244,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_10_q": {
+      "path": "town1/ow_sit_sit_t1_10_q.mp3",
+      "duration": 6.426,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_11_ok": {
+      "path": "town1/ow_sit_sit_t1_11_ok.mp3",
+      "duration": 5.146,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_11_q": {
+      "path": "town1/ow_sit_sit_t1_11_q.mp3",
+      "duration": 6.494,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_12_ok": {
+      "path": "town1/ow_sit_sit_t1_12_ok.mp3",
+      "duration": 3.644,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t1_12_q": {
+      "path": "town1/ow_sit_sit_t1_12_q.mp3",
+      "duration": 5.345,
+      "townId": "town1"
+    },
+    "ow_sit_sit_t2_01_ok": {
+      "path": "town2/ow_sit_sit_t2_01_ok.mp3",
+      "duration": 8.236,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_01_q": {
+      "path": "town2/ow_sit_sit_t2_01_q.mp3",
+      "duration": 5.879,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_02_ok": {
+      "path": "town2/ow_sit_sit_t2_02_ok.mp3",
+      "duration": 4.765,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_02_q": {
+      "path": "town2/ow_sit_sit_t2_02_q.mp3",
+      "duration": 6.89,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_03_ok": {
+      "path": "town2/ow_sit_sit_t2_03_ok.mp3",
+      "duration": 11.6,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_03_q": {
+      "path": "town2/ow_sit_sit_t2_03_q.mp3",
+      "duration": 7.426,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_04_ok": {
+      "path": "town2/ow_sit_sit_t2_04_ok.mp3",
+      "duration": 3.924,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t2_04_q": {
+      "path": "town2/ow_sit_sit_t2_04_q.mp3",
+      "duration": 5.901,
+      "townId": "town2"
+    },
+    "ow_sit_sit_t3_01_ok": {
+      "path": "town3/ow_sit_sit_t3_01_ok.mp3",
+      "duration": 11.59,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_01_q": {
+      "path": "town3/ow_sit_sit_t3_01_q.mp3",
+      "duration": 4.616,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_02_ok": {
+      "path": "town3/ow_sit_sit_t3_02_ok.mp3",
+      "duration": 5.797,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_02_q": {
+      "path": "town3/ow_sit_sit_t3_02_q.mp3",
+      "duration": 4.88,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_03_ok": {
+      "path": "town3/ow_sit_sit_t3_03_ok.mp3",
+      "duration": 4.477,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_03_q": {
+      "path": "town3/ow_sit_sit_t3_03_q.mp3",
+      "duration": 6.408,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_04_ok": {
+      "path": "town3/ow_sit_sit_t3_04_ok.mp3",
+      "duration": 10.231,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t3_04_q": {
+      "path": "town3/ow_sit_sit_t3_04_q.mp3",
+      "duration": 5.258,
+      "townId": "town3"
+    },
+    "ow_sit_sit_t4_01_ok": {
+      "path": "town4/ow_sit_sit_t4_01_ok.mp3",
+      "duration": 3.707,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_01_q": {
+      "path": "town4/ow_sit_sit_t4_01_q.mp3",
+      "duration": 4.714,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_02_ok": {
+      "path": "town4/ow_sit_sit_t4_02_ok.mp3",
+      "duration": 6.444,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_02_q": {
+      "path": "town4/ow_sit_sit_t4_02_q.mp3",
+      "duration": 8.396,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_03_ok": {
+      "path": "town4/ow_sit_sit_t4_03_ok.mp3",
+      "duration": 12.545,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_03_q": {
+      "path": "town4/ow_sit_sit_t4_03_q.mp3",
+      "duration": 8.738,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_04_ok": {
+      "path": "town4/ow_sit_sit_t4_04_ok.mp3",
+      "duration": 6.346,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t4_04_q": {
+      "path": "town4/ow_sit_sit_t4_04_q.mp3",
+      "duration": 4.922,
+      "townId": "town4"
+    },
+    "ow_sit_sit_t5_01_ok": {
+      "path": "town5/ow_sit_sit_t5_01_ok.mp3",
+      "duration": 10.831,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_01_q": {
+      "path": "town5/ow_sit_sit_t5_01_q.mp3",
+      "duration": 4.334,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_02_ok": {
+      "path": "town5/ow_sit_sit_t5_02_ok.mp3",
+      "duration": 4.46,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_02_q": {
+      "path": "town5/ow_sit_sit_t5_02_q.mp3",
+      "duration": 9.296,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_03_ok": {
+      "path": "town5/ow_sit_sit_t5_03_ok.mp3",
+      "duration": 4.814,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_03_q": {
+      "path": "town5/ow_sit_sit_t5_03_q.mp3",
+      "duration": 6.65,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_04_ok": {
+      "path": "town5/ow_sit_sit_t5_04_ok.mp3",
+      "duration": 6.995,
+      "townId": "town5"
+    },
+    "ow_sit_sit_t5_04_q": {
+      "path": "town5/ow_sit_sit_t5_04_q.mp3",
+      "duration": 3.856,
+      "townId": "town5"
+    },
+    "ow_town_town0": {
+      "path": "events/ow_town_town0.mp3",
+      "duration": 5.29,
+      "townId": "town0"
+    },
+    "ow_town_town1": {
+      "path": "town1/ow_town_town1.mp3",
+      "duration": 8.52,
+      "townId": "town1"
+    },
+    "ow_town_town2": {
+      "path": "town2/ow_town_town2.mp3",
+      "duration": 7.82,
+      "townId": "town2"
+    },
+    "ow_town_town3": {
+      "path": "town3/ow_town_town3.mp3",
+      "duration": 5.59,
+      "townId": "town3"
+    },
+    "ow_town_town4": {
+      "path": "town4/ow_town_town4.mp3",
+      "duration": 6.67,
+      "townId": "town4"
+    },
+    "ow_town_town5": {
+      "path": "town5/ow_town_town5.mp3",
+      "duration": 6.51,
+      "townId": "town5"
+    }
+  }
+}

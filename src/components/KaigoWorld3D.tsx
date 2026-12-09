@@ -28,6 +28,21 @@ import {
   type NpcProfile,
   type TownNpcsBundle,
 } from './kaigoNpcs';
+import {
+  type BuildingDoorDef,
+  type PopupEventDef,
+  type ProBlockadeDef,
+  type TownId,
+  type WorldNpcDef,
+} from '../openworld/worldTypes';
+import { OpenWorldManager } from '../openworld/openWorldManager';
+import { InteriorEngine, type InteriorScrollDef } from '../openworld/interiorEngine';
+import type {
+  ActiveInteriorState,
+  CameraViewMode,
+  LivePopupEventState,
+  TravelSpeedMode,
+} from './OpenWorldHud';
 
 export type { BuildingId, DayPeriodMode, ResolvedDayPeriod, NpcProfile, NpcDialogueLine };
 export type WorldStation = 'home' | BuildingId;
@@ -43,11 +58,31 @@ export interface WalkTargetCommand {
   seq: number;
 }
 
+export interface OpenWorldCommand {
+  type:
+    | 'enter_door'
+    | 'exit_interior'
+    | 'switch_floor'
+    | 'fast_travel'
+    | 'walk_south_to_openworld'
+    | 'guide_to_event'
+    | 'complete_event'
+    | 'trigger_event_now';
+  door?: BuildingDoorDef;
+  floor?: number;
+  townId?: TownId;
+  passed?: boolean;
+  eventId?: string;
+  seq: number;
+}
+
 export interface PlayerMapSnapshot {
   x: number;
   z: number;
   heading: number;
   nearbyBuilding: BuildingId | null;
+  currentTown?: TownId;
+  inInterior?: boolean;
 }
 
 export interface KaigoWorld3DProps {
@@ -58,8 +93,14 @@ export interface KaigoWorld3DProps {
   recommendedBuilding?: BuildingId;
   dayPeriod?: DayPeriodMode;
   activeNpcId?: string | null;
+  activeOpenNpcId?: string | null;
+  isPro?: boolean;
+  cameraMode?: CameraViewMode;
+  speedMode?: TravelSpeedMode;
+  collectedScrollIds?: ReadonlySet<string>;
   effectSignal: WorldEffectSignal | null;
   walkCommand?: WalkTargetCommand | null;
+  openWorldCommand?: OpenWorldCommand | null;
   interactive?: boolean;
   onEnterBuilding?: (building: BuildingId) => void;
   onNearbyBuildingChange?: (building: BuildingId | null) => void;
@@ -68,21 +109,36 @@ export interface KaigoWorld3DProps {
   onDayPeriodResolved?: (p: ResolvedDayPeriod) => void;
   onTalkNpc?: (npc: NpcProfile) => void;
   onNearbyNpcChange?: (npc: NpcProfile | null) => void;
+  // Open-World & Multi-Floor Interior Callbacks
+  onTownChange?: (townId: TownId, prevTown: TownId) => void;
+  onEffectiveCameraChange?: (cam: 'birdseye' | 'gta') => void;
+  onNearbyOpenDoorChange?: (door: BuildingDoorDef | null) => void;
+  onNearbyOpenNpcChange?: (npc: WorldNpcDef | null) => void;
+  onTalkOpenNpc?: (npc: WorldNpcDef) => void;
+  onInteriorChange?: (interior: ActiveInteriorState | null) => void;
+  onCollectScroll?: (scroll: InteriorScrollDef) => void;
+  onHitProBlockade?: (blockade: ProBlockadeDef) => void;
+  onLiveEventUpdate?: (live: LivePopupEventState | null) => void;
+  onOpenEventChallenge?: (event: PopupEventDef) => void;
 }
 
 // ============================================================================
-// Town Navigation & Collision (Maya nav.js A* + smooth per-axis sliding)
+// Town 0 Navigation & Collision (Maya nav.js A* + Seamless South Road Opening!)
 // ============================================================================
 type Obstacle =
   | { type: 'box'; minX: number; maxX: number; minZ: number; maxZ: number }
   | { type: 'circle'; x: number; z: number; r: number };
 
-const TOWN_BOUNDS = { minX: -17.0, maxX: 17.0, minZ: -13.5, maxZ: 16.0 };
+// Town 0 envelope extends through the middle-bottom South Road (x: -1.85..1.85, z up to 20.5)
+const TOWN_BOUNDS = { minX: -16.8, maxX: 16.8, minZ: -13.5, maxZ: 21.2 };
 const NAV_CELL = 0.48;
 const PLAYER_RADIUS = 0.36;
 const WALK_SPEED = 4.7;
+const SPRINT_SPEED = 7.4;
+const BIKE_SPEED = 10.6;
+const INTERIOR_WALK_SPEED = 4.1;
 
-// 6 Progress-Lit Stepping-Stone Toro Lanterns along Main Sakura Avenue curbs (zero overlap with props/NPCs!)
+// 6 Progress-Lit Stepping-Stone Toro Lanterns along Main Sakura Avenue curbs
 const TORO_LANTERN_POSITIONS: ReadonlyArray<[number, number]> = [
   [-2.15, -4.2],
   [2.15, -4.2],
@@ -104,7 +160,7 @@ const SCREEN_SAKURA_PETALS: ReadonlyArray<{
 }> = Array.from({ length: 28 }, (_, i) => {
   const colors = ['#FFB7CE', '#FFD6E4', '#F59AB7', '#FFE4EE', '#F088AA'];
   return {
-    left: `${((i * 37 + 5) % 98)}%`,
+    left: `${(i * 37 + 5) % 98}%`,
     size: 10 + (i % 5) * 2.4,
     duration: 7.4 + (i % 7) * 1.25,
     delay: -((i * 1.37) % 12),
@@ -410,7 +466,7 @@ function createTownNavigator(obstacles: readonly Obstacle[], startX: number, sta
 }
 
 // ============================================================================
-// Procedural Textures & Petal Geometry Helpers
+// Procedural Textures, Bicycle Attachment & Petal Geometry Helpers
 // ============================================================================
 function createHaloTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -431,7 +487,6 @@ function createHaloTexture(): THREE.CanvasTexture {
 }
 
 function createSakuraPetalGeometry(): THREE.BufferGeometry {
-  // Authentic notched heart-shaped sakura blossom petal
   const positions = new Float32Array([
     0.0, 0.0, 0.095,
     0.062, 0.016, 0.018,
@@ -456,13 +511,34 @@ function createSakuraPetalGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function createMamachariBikeMesh(toonKit: ReturnType<typeof createToonKit>): THREE.Group {
+  const bikeGroup = new THREE.Group();
+  const v = new VoxelBuilder();
+  // Front & rear wheels (+Z is forward for avatar!)
+  v.box(0, 0.27, 0.54, 0.07, 0.5, 0.5, '#252934');
+  v.box(0, 0.27, 0.54, 0.08, 0.3, 0.3, '#CBD4DF');
+  v.box(0, 0.27, -0.46, 0.07, 0.5, 0.5, '#252934');
+  v.box(0, 0.27, -0.46, 0.08, 0.3, 0.3, '#CBD4DF');
+  // Mint-Jade Mamachari frame + stem + handlebars + golden basket
+  v.box(0, 0.44, 0.04, 0.08, 0.09, 0.92, '#28C295');
+  v.box(0, 0.68, 0.44, 0.08, 0.56, 0.08, '#28C295');
+  v.box(0, 0.94, 0.42, 0.54, 0.07, 0.07, '#DCE3EC');
+  v.box(0, 0.72, -0.14, 0.16, 0.08, 0.24, '#6A4228'); // saddle
+  v.box(0, 0.78, 0.66, 0.34, 0.24, 0.24, '#C89848'); // front basket
+  const mesh = v.mesh(toonKit, { outline: true, px: 1.4 });
+  mesh.raycast = () => {};
+  bikeGroup.add(mesh);
+  bikeGroup.visible = false;
+  return bikeGroup;
+}
+
 function clampLit(litLanterns: number | undefined, level: number): number {
   const raw = typeof litLanterns === 'number' && Number.isFinite(litLanterns) ? litLanterns : level;
   return Math.min(6, Math.max(1, Math.round(raw)));
 }
 
 // ============================================================================
-// Main Walkable 3D Kyoto Study Town Component
+// Main Walkable 3D Kyoto Study Town + 6-Town Streamed Open World Component
 // ============================================================================
 export function KaigoWorld3D({
   activeStation,
@@ -472,8 +548,14 @@ export function KaigoWorld3D({
   recommendedBuilding = 'exam',
   dayPeriod = 'auto',
   activeNpcId = null,
+  activeOpenNpcId = null,
+  isPro = false,
+  cameraMode = 'auto',
+  speedMode = 'walk',
+  collectedScrollIds,
   effectSignal,
   walkCommand,
+  openWorldCommand,
   interactive = true,
   onEnterBuilding,
   onNearbyBuildingChange,
@@ -482,10 +564,23 @@ export function KaigoWorld3D({
   onDayPeriodResolved,
   onTalkNpc,
   onNearbyNpcChange,
+  onTownChange,
+  onEffectiveCameraChange,
+  onNearbyOpenDoorChange,
+  onNearbyOpenNpcChange,
+  onTalkOpenNpc,
+  onInteriorChange,
+  onCollectScroll,
+  onHitProBlockade,
+  onLiveEventUpdate,
+  onOpenEventChallenge,
 }: KaigoWorld3DProps) {
+  const rootWrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const joyRingRef = useRef<HTMLDivElement | null>(null);
   const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const lockedJoyBaseRef = useRef<HTMLDivElement | null>(null);
+  const lockedJoyKnobRef = useRef<HTMLDivElement | null>(null);
 
   const activeStationRef = useRef<WorldStation>(activeStation);
   const langRef = useRef<'my' | 'en'>(lang);
@@ -494,6 +589,11 @@ export function KaigoWorld3D({
   const recommendedRef = useRef<BuildingId>(recommendedBuilding);
   const dayPeriodRef = useRef<DayPeriodMode>(dayPeriod);
   const activeNpcIdRef = useRef<string | null>(activeNpcId);
+  const activeOpenNpcIdRef = useRef<string | null>(activeOpenNpcId);
+  const isProRef = useRef<boolean>(isPro);
+  const cameraModeRef = useRef<CameraViewMode>(cameraMode);
+  const speedModeRef = useRef<TravelSpeedMode>(speedMode);
+  const collectedScrollIdsRef = useRef<ReadonlySet<string>>(collectedScrollIds ?? new Set());
 
   const onEnterRef = useRef<typeof onEnterBuilding>(onEnterBuilding);
   const onNearbyRef = useRef<typeof onNearbyBuildingChange>(onNearbyBuildingChange);
@@ -502,18 +602,41 @@ export function KaigoWorld3D({
   const onPeriodResolvedRef = useRef<typeof onDayPeriodResolved>(onDayPeriodResolved);
   const onTalkNpcRef = useRef<typeof onTalkNpc>(onTalkNpc);
   const onNearbyNpcRef = useRef<typeof onNearbyNpcChange>(onNearbyNpcChange);
+  const onTownChangeRef = useRef<typeof onTownChange>(onTownChange);
+  const onEffectiveCameraRef = useRef<typeof onEffectiveCameraChange>(onEffectiveCameraChange);
+  const onNearbyOpenDoorRef = useRef<typeof onNearbyOpenDoorChange>(onNearbyOpenDoorChange);
+  const onNearbyOpenNpcRef = useRef<typeof onNearbyOpenNpcChange>(onNearbyOpenNpcChange);
+  const onTalkOpenNpcRef = useRef<typeof onTalkOpenNpc>(onTalkOpenNpc);
+  const onInteriorChangeRef = useRef<typeof onInteriorChange>(onInteriorChange);
+  const onCollectScrollRef = useRef<typeof onCollectScroll>(onCollectScroll);
+  const onHitProBlockadeRef = useRef<typeof onHitProBlockade>(onHitProBlockade);
+  const onLiveEventUpdateRef = useRef<typeof onLiveEventUpdate>(onLiveEventUpdate);
+  const onOpenEventChallengeRef = useRef<typeof onOpenEventChallenge>(onOpenEventChallenge);
 
   const lastEffectSeqRef = useRef<number>(-1);
   const lastWalkSeqRef = useRef<number>(-1);
+  const lastOwCmdSeqRef = useRef<number>(-1);
   const triggerEffectRef = useRef<((type: WorldEffectSignal['type']) => void) | null>(null);
   const triggerWalkRef = useRef<((cmd: WalkTargetCommand) => void) | null>(null);
+  const triggerOwCmdRef = useRef<((cmd: OpenWorldCommand) => void) | null>(null);
   const syncPauseRef = useRef<(() => void) | null>(null);
   const refreshSignsRef = useRef<(() => void) | null>(null);
   const syncDaytimeRef = useRef<(() => void) | null>(null);
   const syncTalkingNpcRef = useRef<((id: string | null) => void) | null>(null);
+  const syncTalkingOpenNpcRef = useRef<((id: string | null) => void) | null>(null);
+  const syncProStatusRef = useRef<((pro: boolean) => void) | null>(null);
+
+  // Locked Joystick shared stick ref (multi-touch isolated from canvas orbit!)
+  const lockedStickRef = useRef<{ x: number; y: number; pointerId: number | null }>({
+    x: 0,
+    y: 0,
+    pointerId: null,
+  });
 
   const [webglFailed, setWebglFailed] = useState(false);
   const [overlayLook, setOverlayLook] = useState<DaytimePalette>(() => getPaletteForMode(dayPeriod));
+  const [showLockedJoy, setShowLockedJoy] = useState(false);
+  const [inInteriorRender, setInInteriorRender] = useState(false);
 
   useEffect(() => {
     activeStationRef.current = activeStation;
@@ -527,6 +650,12 @@ export function KaigoWorld3D({
 
   useEffect(() => {
     interactiveRef.current = interactive;
+    if (!interactive) {
+      lockedStickRef.current.x = 0;
+      lockedStickRef.current.y = 0;
+      lockedStickRef.current.pointerId = null;
+      if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
+    }
   }, [interactive]);
 
   useEffect(() => {
@@ -546,6 +675,30 @@ export function KaigoWorld3D({
     activeNpcIdRef.current = activeNpcId;
     syncTalkingNpcRef.current?.(activeNpcId);
   }, [activeNpcId]);
+
+  useEffect(() => {
+    activeOpenNpcIdRef.current = activeOpenNpcId;
+    syncTalkingOpenNpcRef.current?.(activeOpenNpcId);
+  }, [activeOpenNpcId]);
+
+  useEffect(() => {
+    isProRef.current = isPro;
+    syncProStatusRef.current?.(isPro);
+  }, [isPro]);
+
+  useEffect(() => {
+    cameraModeRef.current = cameraMode;
+  }, [cameraMode]);
+
+  useEffect(() => {
+    speedModeRef.current = speedMode;
+  }, [speedMode]);
+
+  useEffect(() => {
+    if (collectedScrollIds) {
+      collectedScrollIdsRef.current = collectedScrollIds;
+    }
+  }, [collectedScrollIds]);
 
   useEffect(() => {
     onEnterRef.current = onEnterBuilding;
@@ -576,6 +729,46 @@ export function KaigoWorld3D({
   }, [onNearbyNpcChange]);
 
   useEffect(() => {
+    onTownChangeRef.current = onTownChange;
+  }, [onTownChange]);
+
+  useEffect(() => {
+    onEffectiveCameraRef.current = onEffectiveCameraChange;
+  }, [onEffectiveCameraChange]);
+
+  useEffect(() => {
+    onNearbyOpenDoorRef.current = onNearbyOpenDoorChange;
+  }, [onNearbyOpenDoorChange]);
+
+  useEffect(() => {
+    onNearbyOpenNpcRef.current = onNearbyOpenNpcChange;
+  }, [onNearbyOpenNpcChange]);
+
+  useEffect(() => {
+    onTalkOpenNpcRef.current = onTalkOpenNpc;
+  }, [onTalkOpenNpc]);
+
+  useEffect(() => {
+    onInteriorChangeRef.current = onInteriorChange;
+  }, [onInteriorChange]);
+
+  useEffect(() => {
+    onCollectScrollRef.current = onCollectScroll;
+  }, [onCollectScroll]);
+
+  useEffect(() => {
+    onHitProBlockadeRef.current = onHitProBlockade;
+  }, [onHitProBlockade]);
+
+  useEffect(() => {
+    onLiveEventUpdateRef.current = onLiveEventUpdate;
+  }, [onLiveEventUpdate]);
+
+  useEffect(() => {
+    onOpenEventChallengeRef.current = onOpenEventChallenge;
+  }, [onOpenEventChallenge]);
+
+  useEffect(() => {
     if (!effectSignal || effectSignal.seq === lastEffectSeqRef.current) return;
     lastEffectSeqRef.current = effectSignal.seq;
     triggerEffectRef.current?.(effectSignal.type);
@@ -588,6 +781,73 @@ export function KaigoWorld3D({
   }, [walkCommand]);
 
   useEffect(() => {
+    if (!openWorldCommand || openWorldCommand.seq === lastOwCmdSeqRef.current) return;
+    lastOwCmdSeqRef.current = openWorldCommand.seq;
+    triggerOwCmdRef.current?.(openWorldCommand);
+  }, [openWorldCommand]);
+
+  // ============================================================================
+  // Multi-Touch Safe Locked Virtual Joystick Handlers (Fixed bottom-left thumb zone!)
+  // ============================================================================
+  const LOCKED_JOY_MAX = 40;
+
+  const updateLockedJoyFromClient = (clientX: number, clientY: number) => {
+    const base = lockedJoyBaseRef.current;
+    if (!base) return;
+    const rect = base.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const len = Math.hypot(dx, dy);
+    const k = len > LOCKED_JOY_MAX ? LOCKED_JOY_MAX / len : 1;
+    const clampedX = dx * k;
+    const clampedY = dy * k;
+    if (lockedJoyKnobRef.current) {
+      lockedJoyKnobRef.current.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0)`;
+    }
+    const nx = clampedX / LOCKED_JOY_MAX;
+    const ny = -clampedY / LOCKED_JOY_MAX;
+    if (Math.hypot(nx, ny) < 0.1) {
+      lockedStickRef.current.x = 0;
+      lockedStickRef.current.y = 0;
+    } else {
+      lockedStickRef.current.x = nx;
+      lockedStickRef.current.y = ny;
+    }
+  };
+
+  const handleLockedJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!interactiveRef.current || activeStationRef.current !== 'home') return;
+    e.stopPropagation();
+    if (lockedStickRef.current.pointerId !== null) return;
+    lockedStickRef.current.pointerId = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+    updateLockedJoyFromClient(e.clientX, e.clientY);
+  };
+
+  const handleLockedJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lockedStickRef.current.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    updateLockedJoyFromClient(e.clientX, e.clientY);
+  };
+
+  const handleLockedJoyEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lockedStickRef.current.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    lockedStickRef.current.pointerId = null;
+    lockedStickRef.current.x = 0;
+    lockedStickRef.current.y = 0;
+    if (lockedJoyKnobRef.current) {
+      lockedJoyKnobRef.current.style.transform = '';
+    }
+  };
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
@@ -597,6 +857,8 @@ export function KaigoWorld3D({
     let resizeObserver: ResizeObserver | null = null;
     let propsBundle: TownPropsBundle | null = null;
     let npcsBundle: TownNpcsBundle | null = null;
+    let owManager: OpenWorldManager | null = null;
+    let interiorEngine: InteriorEngine | null = null;
     let disposed = false;
 
     const cleanupListeners: Array<() => void> = [];
@@ -660,19 +922,28 @@ export function KaigoWorld3D({
       sun.target.position.set(0, 0, 2);
       sun.castShadow = true;
       sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.left = -22;
-      sun.shadow.camera.right = 22;
-      sun.shadow.camera.top = 24;
-      sun.shadow.camera.bottom = -22;
+      sun.shadow.camera.left = -28;
+      sun.shadow.camera.right = 28;
+      sun.shadow.camera.top = 28;
+      sun.shadow.camera.bottom = -28;
       sun.shadow.camera.near = 2.0;
-      sun.shadow.camera.far = 72;
+      sun.shadow.camera.far = 96;
       sun.shadow.bias = -0.0006;
       sun.shadow.normalBias = 0.04;
       scene.add(hemi, sun, sun.target);
 
       const backdrop = createTwilightBackdrop();
+      // Expand sky dome cleanly so 6-town Open World never clips sky horizon
+      if (backdrop.group.children[0]) {
+        backdrop.group.children[0].scale.setScalar(2.1);
+      }
       scene.add(backdrop.group);
       extraTextures.push(...backdrop.textures);
+
+      // Dedicated Town 0 Root Group (toggled cleanly when stepping inside a 3D Interior!)
+      const town0Group = new THREE.Group();
+      town0Group.name = 'Town0SakuraPlaza';
+      scene.add(town0Group);
 
       // ------------------------------------------------------------------
       // 2. Textured Kyoto Meadow Ground + Zero-Z-Fighting Disjoint Stone Roads
@@ -684,19 +955,17 @@ export function KaigoWorld3D({
       if (gCtx) {
         gCtx.fillStyle = '#FFFFFF';
         gCtx.fillRect(0, 0, 256, 256);
-        // Painterly soft moss/meadow dapple tiles (tinted cleanly by daytime.groundTint!)
         for (let i = 0; i < 420; i++) {
-          const sx = ((i * 73) % 256);
-          const sy = ((i * 139) % 256);
+          const sx = (i * 73) % 256;
+          const sy = (i * 139) % 256;
           const sw = 4 + (i % 7);
           const sh = 3 + (i % 5);
           gCtx.fillStyle = i % 3 === 0 ? 'rgba(255, 255, 238, 0.14)' : 'rgba(18, 42, 32, 0.12)';
           gCtx.fillRect(sx, sy, sw, sh);
         }
-        // Subtle tiny fallen sakura petals & grass tufts on the lawn
         for (let i = 0; i < 42; i++) {
-          const px = ((i * 97 + 19) % 252);
-          const py = ((i * 163 + 41) % 252);
+          const px = (i * 97 + 19) % 252;
+          const py = (i * 163 + 41) % 252;
           gCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 206, 224, 0.32)' : 'rgba(220, 245, 210, 0.22)';
           gCtx.fillRect(px, py, 3, 2);
         }
@@ -705,7 +974,7 @@ export function KaigoWorld3D({
       grassTex.colorSpace = THREE.SRGBColorSpace;
       grassTex.wrapS = THREE.RepeatWrapping;
       grassTex.wrapT = THREE.RepeatWrapping;
-      grassTex.repeat.set(20, 20);
+      grassTex.repeat.set(20, 15);
       grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       extraTextures.push(grassTex);
 
@@ -714,18 +983,25 @@ export function KaigoWorld3D({
         map: grassTex,
         gradientMap: toonKit.gradientTex,
       });
-      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(84, 84), groundMat);
+      // Trimmed flush at z = +20.40 so ZERO overlap with Town 1 meadow starting at z = +20.42!
+      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(88, 64.4), groundMat);
       groundMesh.rotation.x = -Math.PI / 2;
-      groundMesh.position.set(0, -0.02, 2);
+      groundMesh.position.set(0, -0.02, -11.8);
       groundMesh.receiveShadow = true;
-      scene.add(groundMesh);
+      town0Group.add(groundMesh);
 
-      // Separate FLAT floor geometry (outline: false -> ZERO back-face Z-fighting on mobile GPUs!)
+      // Temporary distant southern apron ONLY visible before Town 1 lazily streams in (zero Z-fighting!)
+      const southPlaceholderMeadow = new THREE.Mesh(new THREE.PlaneGeometry(88, 36), groundMat);
+      southPlaceholderMeadow.rotation.x = -Math.PI / 2;
+      southPlaceholderMeadow.position.set(0, -0.1, 38.42);
+      southPlaceholderMeadow.receiveShadow = true;
+      southPlaceholderMeadow.raycast = () => {};
+      town0Group.add(southPlaceholderMeadow);
+
       const townFlat = new VoxelBuilder();
       const townStatic = new VoxelBuilder();
       const townGlow = new VoxelBuilder();
 
-      // Helper for non-overlapping orthogonal stone streets (flanking curbs NEVER overlap under cobbles!)
       const addOrthogonalRoad = (
         x0: number,
         z0: number,
@@ -740,15 +1016,12 @@ export function KaigoWorld3D({
         const cz = (z0 + z1) * 0.5;
         const curbW = 0.14;
         if (along === 'z') {
-          // Flanking stone curbs left & right (completely disjoint from inner cobbles!)
           townFlat.box(x0 - curbW * 0.5, 0.014, cz, curbW, 0.028, d, KYOTO.stoneLight);
           townFlat.box(x1 + curbW * 0.5, 0.014, cz, curbW, 0.028, d, KYOTO.stoneLight);
         } else {
-          // Flanking stone curbs north & south
           townFlat.box(cx, 0.014, z0 - curbW * 0.5, w, 0.028, curbW, KYOTO.stoneLight);
           townFlat.box(cx, 0.014, z1 + curbW * 0.5, w, 0.028, curbW, KYOTO.stoneLight);
         }
-        // Dark-stone mortar bedding beneath cobble courses so crisp dark joints show instead of grass slivers
         townFlat.boxMin(x0, -0.004, z0, x1, 0.012, z1, KYOTO.stoneDark);
         const len = along === 'z' ? d : w;
         const courses = Math.max(2, Math.round(len / 0.92));
@@ -764,23 +1037,20 @@ export function KaigoWorld3D({
         }
       };
 
-      // A) Disjoint Main North-South Sakura Avenue Segments (ZERO overlap with Plaza or Cross Streets!)
-      addOrthogonalRoad(-1.6, -7.55, 1.6, -0.92, 'z', 10);  // Exam Hall front straight to Sakura Plaza north edge
-      addOrthogonalRoad(-1.6, 5.92, 1.6, 10.2, 'z', 34);    // Sakura Plaza south edge to South Cross Street north edge
-      addOrthogonalRoad(-1.6, 12.8, 1.6, 20.4, 'z', 48);    // South Cross Street south edge through Gate Pillars into meadow
-      // B) Disjoint North Cross Street (split cleanly left & right of Sakura Plaza!)
+      // Disjoint Town 0 Road Network (South Road connects straight to z = 20.4 -> Town 1!)
+      addOrthogonalRoad(-1.6, -7.55, 1.6, -0.92, 'z', 10);
+      addOrthogonalRoad(-1.6, 5.92, 1.6, 10.2, 'z', 34);
+      addOrthogonalRoad(-1.6, 12.8, 1.6, 20.4, 'z', 48);
       addOrthogonalRoad(-14.2, 1.1, -3.42, 3.9, 'x', 60);
       addOrthogonalRoad(3.42, 1.1, 14.2, 3.9, 'x', 85);
-      // C) Unbroken South Cross Street (Main Ave stops cleanly at z=10.2 and resumes at z=12.8!)
       addOrthogonalRoad(-14.2, 10.2, 14.2, 12.8, 'x', 110);
 
-      // D) 4 Dedicated Side Building Entry Aprons (flush with cross street edge — ZERO overlap!)
-      addOrthogonalRoad(-11.8, -1.05, -9.4, 1.08, 'z', 165);    // Keigo Dojo apron
-      addOrthogonalRoad(9.4, -1.05, 11.8, 1.08, 'z', 180);      // Kanji Library apron
-      addOrthogonalRoad(-11.6, 8.65, -9.2, 10.18, 'z', 195);    // Career Office apron
-      addOrthogonalRoad(9.2, 8.65, 11.6, 10.18, 'z', 210);      // Tokyo Ticket Gate apron
+      addOrthogonalRoad(-11.8, -1.05, -9.4, 1.08, 'z', 165);
+      addOrthogonalRoad(9.4, -1.05, 11.8, 1.08, 'z', 180);
+      addOrthogonalRoad(-11.6, 8.65, -9.2, 10.18, 'z', 195);
+      addOrthogonalRoad(9.2, 8.65, 11.6, 10.18, 'z', 210);
 
-      // E) Central Sakura Welcome Plaza (0, 0, 2.5) — Cleanly Stepped Inlaid Mosaic (NO outlines -> ZERO Z-fighting!)
+      // Central Sakura Welcome Plaza (0, 0, 2.5)
       const plazaZ = 2.5;
       townFlat.cyl(0, 0.0, 0.036, plazaZ, 3.44, KYOTO.stoneLight, 20);
       townFlat.cyl(0, 0.036, 0.048, plazaZ, 3.06, KYOTO.stone, 20);
@@ -795,7 +1065,7 @@ export function KaigoWorld3D({
       }
       townFlat.cyl(0, 0.068, 0.088, plazaZ, 0.34, KYOTO.gold, 12);
 
-      // F) Northern & Southern Vermilion Kyoto Torii Gates framing Main Sakura Avenue!
+      // Northern Vermilion Torii Gate framing Mt. Fuji
       const addVermilionTorii = (tz: number, scale = 1.0) => {
         for (const sx of [-2.25 * scale, 2.25 * scale]) {
           townStatic.cyl(sx, 0, 0.58 * scale, tz, 0.32 * scale, KYOTO.charred, 8, 0.26 * scale);
@@ -809,9 +1079,14 @@ export function KaigoWorld3D({
         townStatic.box(0, 4.55 * scale, tz, 0.62 * scale, 0.78 * scale, 0.18 * scale, KYOTO.gold);
         townStatic.box(0, 4.55 * scale, tz, 0.46 * scale, 0.62 * scale, 0.22 * scale, KYOTO.charred);
       };
-      addVermilionTorii(-14.6, 1.04); // Northern shrine gate framing Mt. Fuji behind Exam Hall (Southern Torii lives in kaigoProps)
+      addVermilionTorii(-14.6, 1.04);
 
-      // G) 6 Progress-Lit Stepping-Stone Toro Lantern Bodies along Main Sakura Avenue
+      // Subtle Golden Ground Chevron Guides along the South Road (z = 17.4, 18.8, 20.0) inviting players south!
+      for (const gz of [17.4, 18.8, 19.95]) {
+        townGlow.box(0, 0.044, gz, 0.86, 0.008, 0.22, '#FFE08A');
+      }
+
+      // 6 Progress-Lit Stepping-Stone Toro Lantern Bodies
       for (const [lx, lz] of TORO_LANTERN_POSITIONS) {
         townStatic.cyl(lx, 0, 0.2, lz, 0.3, KYOTO.stoneDark, 6, 0.24);
         townStatic.cyl(lx, 0.2, 0.72, lz, 0.11, KYOTO.stone, 6, 0.095);
@@ -826,12 +1101,12 @@ export function KaigoWorld3D({
       const townFlatMesh = townFlat.mesh(toonKit, { outline: false });
       townFlatMesh.receiveShadow = true;
       townFlatMesh.castShadow = false;
-      scene.add(townFlatMesh);
+      town0Group.add(townFlatMesh);
 
       const townStaticMesh = townStatic.mesh(toonKit, { outline: true, px: 1.4 });
       townStaticMesh.castShadow = true;
       townStaticMesh.receiveShadow = true;
-      scene.add(townStaticMesh);
+      town0Group.add(townStaticMesh);
 
       const enableSolidShadows = (rootObj: THREE.Object3D) => {
         rootObj.traverse((child) => {
@@ -846,7 +1121,7 @@ export function KaigoWorld3D({
       };
 
       // ------------------------------------------------------------------
-      // 3. Build 5 Walk-In Buildings + 90+ Village Props + 7 Talkable NPCs
+      // 3. Build Town 0: 5 Walk-In Buildings + 180+ Props + 7 NPCs (Maya 100% Intact!)
       // ------------------------------------------------------------------
       const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       const builtBuildings: BuiltBuilding[] = buildTownBuildings(toonKit, townGlow, langRef.current);
@@ -854,25 +1129,22 @@ export function KaigoWorld3D({
       for (const b of builtBuildings) {
         b.signTexture.anisotropy = maxAniso;
         enableSolidShadows(b.group);
-        scene.add(b.group);
+        town0Group.add(b.group);
         buildingTapTargets.push(b.hitMesh, b.padDisc);
       }
 
-      // Single merged warm shoji/lantern glow mesh (modulated smoothly by daytime.windows!)
       const townGlowMesh = townGlow.mesh(toonKit, { outline: false, unlit: true });
       const townWindowMat = toonKit.glowMat;
       townWindowMat.transparent = true;
-      scene.add(townGlowMesh);
+      town0Group.add(townGlowMesh);
 
-      // 180+ Rich Japanese Village Props (Koi pond, bridge, bamboo tea garden, stalls, vending machines, southern meadow, sparrows!)
       propsBundle = buildTownProps(toonKit, playBirdChirp);
       enableSolidShadows(propsBundle.group);
-      scene.add(propsBundle.group);
+      town0Group.add(propsBundle.group);
 
-      // 7 Talkable Animated Blocky 3D NPCs (Sensei Sato, Ko Aung, Chef Takahashi, Ma Hnin, Tanaka, Obaa Yuki, Mochi Shiba!)
       npcsBundle = buildTownNpcs(toonKit);
       enableSolidShadows(npcsBundle.group);
-      scene.add(npcsBundle.group);
+      town0Group.add(npcsBundle.group);
       syncTalkingNpcRef.current = (id) => {
         npcsBundle?.setTalkingNpc(id);
       };
@@ -880,7 +1152,6 @@ export function KaigoWorld3D({
         npcsBundle.setTalkingNpc(activeNpcIdRef.current);
       }
 
-      // Refresh Burmese/English wooden signboards once WOFF2 fonts load
       const refreshSigns = () => {
         for (const b of builtBuildings) {
           drawBuildingSignCanvas(b.signCanvas, b.spec, langRef.current);
@@ -895,7 +1166,101 @@ export function KaigoWorld3D({
       }
 
       // ------------------------------------------------------------------
-      // 4. Dynamic 6 Toro Lantern Flames, Halos & Warm Ground Light Pools
+      // 4. Mount Streamed 6-Town OpenWorldManager & Multi-Floor InteriorEngine
+      // ------------------------------------------------------------------
+      let currentOpenTown: TownId = 'town0';
+      let currentNearbyOpenDoor: BuildingDoorDef | null = null;
+      let currentNearbyOpenNpc: WorldNpcDef | null = null;
+      let lastInteriorSig = '';
+
+      const emitInteriorState = (px: number, pz: number) => {
+        if (!interiorEngine || !interiorEngine.isActive()) {
+          if (lastInteriorSig !== '') {
+            lastInteriorSig = '';
+            setInInteriorRender(false);
+            onInteriorChangeRef.current?.(null);
+          }
+          return;
+        }
+        const snap = interiorEngine.getSnapshot(px, pz);
+        if (!snap.active || !snap.building) return;
+        const nearbyStair: 'up' | 'down' | null =
+          snap.nearbyAction?.kind === 'stair_up'
+            ? 'up'
+            : snap.nearbyAction?.kind === 'stair_down'
+              ? 'down'
+              : null;
+        const nearExitDoor = snap.nearbyAction?.kind === 'exit';
+        const sig = `${snap.building.id}|${snap.floor}|${snap.hasScrollRemaining ? 1 : 0}|${nearbyStair ?? ''}|${nearExitDoor ? 1 : 0}`;
+        if (sig !== lastInteriorSig) {
+          lastInteriorSig = sig;
+          setInInteriorRender(true);
+          onInteriorChangeRef.current?.({
+            building: snap.building,
+            floor: snap.floor,
+            totalFloors: snap.totalFloors,
+            hasScrollUncollected: snap.hasScrollRemaining,
+            nearbyStair,
+            nearExitDoor,
+          });
+        }
+      };
+
+      owManager = new OpenWorldManager(toonKit, {
+        maxAnisotropy: Math.min(4, maxAniso),
+        isPro: isProRef.current,
+        callbacks: {
+          onTownChange: (newTown, prevTown) => {
+            currentOpenTown = newTown;
+            onTownChangeRef.current?.(newTown, prevTown);
+          },
+          onLoadedTownsChange: (loaded) => {
+            southPlaceholderMeadow.visible = !loaded.includes('town1');
+          },
+          onNearbyDoorChange: (door) => {
+            currentNearbyOpenDoor = door;
+            onNearbyOpenDoorRef.current?.(door);
+          },
+          onNearbyNpcChange: (npc) => {
+            if (!interiorEngine?.isActive()) {
+              currentNearbyOpenNpc = npc;
+              onNearbyOpenNpcRef.current?.(npc);
+            }
+          },
+          onHitProBlockade: (blockade) => {
+            onHitProBlockadeRef.current?.(blockade);
+          },
+          onPopupEventEnter: (evt) => {
+            onOpenEventChallengeRef.current?.(evt);
+          },
+        },
+      });
+      scene.add(owManager.rootGroup);
+
+      interiorEngine = new InteriorEngine(owManager.mats, toonKit, {
+        onCollectScroll: (scroll) => {
+          onCollectScrollRef.current?.(scroll);
+          fireCelebration('correct');
+        },
+        onNearbyNpcChange: (npc) => {
+          if (interiorEngine?.isActive()) {
+            currentNearbyOpenNpc = npc;
+            onNearbyOpenNpcRef.current?.(npc);
+          }
+        },
+      });
+      scene.add(interiorEngine.group);
+
+      syncProStatusRef.current = (pro) => {
+        owManager?.setProStatus(pro);
+      };
+      syncTalkingOpenNpcRef.current = (id) => {
+        owManager?.setTalkingNpc(id);
+        interiorEngine?.setTalkingNpc(id);
+      };
+
+      // ------------------------------------------------------------------
+      // 5. Dynamic 6 Toro Lantern Flames, Halos & Warm Ground Light Pools
       // ------------------------------------------------------------------
       const haloTex = createHaloTexture();
       extraTextures.push(haloTex);
@@ -919,7 +1284,7 @@ export function KaigoWorld3D({
         const core = new THREE.Mesh(toroCoreGeo, coreMat);
         core.position.set(lx, 1.04, lz);
         core.raycast = () => {};
-        scene?.add(core);
+        town0Group.add(core);
 
         const haloMat = new THREE.SpriteMaterial({
           map: haloTex,
@@ -934,7 +1299,7 @@ export function KaigoWorld3D({
         haloSprite.position.set(lx, 1.06, lz);
         haloSprite.scale.setScalar(initLit ? 1.55 : 0.001);
         haloSprite.raycast = () => {};
-        scene?.add(haloSprite);
+        town0Group.add(haloSprite);
 
         const poolMat = new THREE.MeshBasicMaterial({
           map: haloTex,
@@ -952,13 +1317,13 @@ export function KaigoWorld3D({
         pool.rotation.x = -Math.PI / 2;
         pool.position.set(lx, 0.054, lz);
         pool.raycast = () => {};
-        scene?.add(pool);
+        town0Group.add(pool);
 
         return { coreMat, haloMat, haloSprite, poolMat, glow: initLit };
       });
 
       // ------------------------------------------------------------------
-      // 5. Bobbing Golden 3D Quest Beacon + Tap-to-Walk Target Ring
+      // 6. Bobbing Golden 3D Quest Beacon + Tap-to-Walk Target Ring
       // ------------------------------------------------------------------
       const questVox = new VoxelBuilder();
       questVox.box(0, 0.34, 0, 0.24, 0.36, 0.24, KYOTO.gold);
@@ -967,7 +1332,7 @@ export function KaigoWorld3D({
       questVox.box(0, -0.22, 0, 0.14, 0.12, 0.16, '#FFF1C2');
       const questBeacon = questVox.mesh(toonKit, { outline: true, px: 1.8 });
       questBeacon.raycast = () => {};
-      scene.add(questBeacon);
+      town0Group.add(questBeacon);
 
       const tapRingMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color('#F0B44C'),
@@ -983,18 +1348,19 @@ export function KaigoWorld3D({
       tapRing.rotation.x = -Math.PI / 2;
       tapRing.position.set(0, 0.092, 0);
       tapRing.raycast = () => {};
-      scene.add(tapRing);
+      town0Group.add(tapRing);
       let tapRingLife = 0;
 
       // ------------------------------------------------------------------
-      // 6. Playable Student Trainee Avatar + Unified Obstacle Navigation
+      // 7. Playable Student Trainee Avatar + Mamachari Bike + Unified Navigation
       // ------------------------------------------------------------------
       const avatar = createStudentAvatar(toonKit);
       enableSolidShadows(avatar.root);
+      const mamachariBike = createMamachariBikeMesh(toonKit);
+      avatar.root.add(mamachariBike);
       scene.add(avatar.root);
 
       const obstacles: Obstacle[] = [
-        // 5 building collision boxes
         ...BUILDING_SPECS.map<Obstacle>((b) => ({
           type: 'box',
           minX: b.x - b.halfW - 0.12,
@@ -1002,9 +1368,7 @@ export function KaigoWorld3D({
           minZ: b.z - b.halfD - 0.12,
           maxZ: b.z + b.halfD + 0.12,
         })),
-        // 6 Toro lantern posts along Main Avenue
         ...TORO_LANTERN_POSITIONS.map<Obstacle>(([lx, lz]) => ({ type: 'circle', x: lx, z: lz, r: 0.32 })),
-        // All 180 village prop colliders (pond, stalls, vending machines, trees, Southern Torii, bus stop, bikes!)
         ...propsBundle.colliders.map<Obstacle>((c) => ({
           type: 'box',
           minX: c.x0,
@@ -1012,15 +1376,25 @@ export function KaigoWorld3D({
           minZ: c.z0,
           maxZ: c.z1,
         })),
+        // South Perimeter Fence flanking the open South Road Gateway (leaving x: -1.95..1.95 WIDE OPEN!)
+        { type: 'box', minX: -17.5, maxX: -2.05, minZ: 15.5, maxZ: 21.3 },
+        { type: 'box', minX: 2.05, maxX: 17.5, minZ: 15.5, maxZ: 21.3 },
       ];
 
-      // Spawn right on Sakura Mosaic Plaza at (0, 3.2) — clear unobstructed walking in every direction!
       const navigator = createTownNavigator(obstacles, 0, 3.2);
-      avatar.root.position.set(navigator.pos.x, 0, navigator.pos.y);
-      avatar.root.rotation.y = navigator.heading;
+      const playerPos = new THREE.Vector3(0, 0, 3.2);
+      const playerVel = new THREE.Vector2(0, 0);
+      let playerHeading = 0;
+      let playerSpeed = 0;
+      // Optional open-world multi-waypoint auto-walk queue (used by "Explore South" & "Go to Event"!)
+      let owAutoWaypoints: Array<[number, number]> = [];
+      let owAutoOnArrive: (() => void) | null = null;
+
+      avatar.root.position.copy(playerPos);
+      avatar.root.rotation.y = playerHeading;
 
       // ------------------------------------------------------------------
-      // 7. 260 Lush Swirling 3D Pink Sakura Petals + 48 Celebration Sparkles
+      // 8. 260 Lush Swirling 3D Pink Sakura Petals + 48 Celebration Sparkles
       // ------------------------------------------------------------------
       const petalCount = 260;
       const petalGeo = createSakuraPetalGeometry();
@@ -1103,9 +1477,9 @@ export function KaigoWorld3D({
           const ang = (i / sparkCount) * Math.PI * 2 + Math.random() * 0.4;
           const spd = (isLevelUp ? 1.55 : 1.05) + Math.random() * 1.1;
           s.active = true;
-          s.x = navigator.pos.x + Math.cos(ang) * 0.2;
-          s.y = 0.95 + Math.random() * 0.4;
-          s.z = navigator.pos.y + Math.sin(ang) * 0.2;
+          s.x = playerPos.x + Math.cos(ang) * 0.2;
+          s.y = playerPos.y + 0.95 + Math.random() * 0.4;
+          s.z = playerPos.z + Math.sin(ang) * 0.2;
           s.vx = Math.cos(ang) * spd;
           s.vy = 1.9 + Math.random() * (isLevelUp ? 2.2 : 1.5);
           s.vz = Math.sin(ang) * spd;
@@ -1119,18 +1493,39 @@ export function KaigoWorld3D({
       triggerEffectRef.current = fireCelebration;
 
       // ------------------------------------------------------------------
-      // 8. Apply 4-Cycle Daytime Palette smoothly to entire 3D Scene
+      // 9. Apply 4-Cycle Daytime Palette smoothly to Outdoor & Interior Scenes
       // ------------------------------------------------------------------
-      const applyDaytimeToScene = (p: DaytimePalette, elapsed: number) => {
+      const applyDaytimeToScene = (p: DaytimePalette, elapsed: number, inInterior: boolean) => {
         if (!scene || !renderer) return;
-        renderer.toneMappingExposure = p.exposure;
+        renderer.toneMappingExposure = inInterior ? 1.06 : p.exposure;
+        if (inInterior) {
+          scene.background = new THREE.Color('#141722');
+          sceneFog.color.set('#141722');
+          sceneFog.density = 0.0018;
+          sun.intensity = 0.65;
+          hemi.intensity = 1.45;
+          hemi.color.set('#FFF5E4');
+          hemi.groundColor.set('#6E5D4E');
+          return;
+        }
+
         scene.background = new THREE.Color(p.fogColor);
         sceneFog.color.set(p.fogColor);
-        sceneFog.density = p.fogDensity;
+        sceneFog.density = p.fogDensity * (playerPos.z > 19.5 ? 0.68 : 1.0);
 
         sun.color.set(p.sunColor);
         sun.intensity = p.sunIntensity;
-        sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
+        if (playerPos.z > 16.5) {
+          sun.target.position.set(playerPos.x, playerPos.y, playerPos.z);
+          sun.position
+            .set(...p.sunDir)
+            .normalize()
+            .multiplyScalar(36)
+            .add(sun.target.position);
+        } else {
+          sun.target.position.set(0, 0, 2);
+          sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
+        }
 
         hemi.color.set(p.hemiSky);
         hemi.groundColor.set(p.hemiGround);
@@ -1161,7 +1556,6 @@ export function KaigoWorld3D({
         backdrop.moonDiscMat.opacity = p.moon;
         backdrop.moonHaloMat.opacity = p.moon * (0.82 + Math.sin(elapsed * 0.7) * 0.06);
 
-        // Position sun disc harmoniously in northern sky (east in morning, left-high in afternoon, west-low in evening)
         const sunX = (p.glareXPercent - 50) * 0.56;
         const sunY = p.period === 'afternoon' ? 14.5 : p.period === 'morning' ? 11.2 : 9.4;
         backdrop.sunGroup.position.set(sunX, sunY, -56);
@@ -1169,7 +1563,6 @@ export function KaigoWorld3D({
         backdrop.sunDiscMat.opacity = p.sunDisc;
         backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
 
-        // Warm building shoji glow intensifies naturally at sunset & night, subtle warm interior by day
         townWindowMat.opacity = 0.52 + p.windows * 0.48;
       };
 
@@ -1183,49 +1576,132 @@ export function KaigoWorld3D({
       };
       syncDaytimeRef.current = syncDaytimeTarget;
       syncDaytimeTarget();
-      applyDaytimeToScene(currentPalette, 0);
+      applyDaytimeToScene(currentPalette, 0, false);
 
       // ------------------------------------------------------------------
-      // 9. Responsive Kyoto Diorama Follow Camera (Desktop & Mobile Retina HD!)
-      //    near=1.2 gives mobile GPUs 6x higher Z-buffer precision (ZERO Z-fighting!)
+      // 10. Dual Camera Engine: Bird's-Eye Diorama <-> GTA Third-Person Over-the-Shoulder
       // ------------------------------------------------------------------
       const initPortrait = initW / initH < 1;
-      const camera = new THREE.PerspectiveCamera(initPortrait ? 43 : 47, initW / initH, 1.2, 160);
+      const camera = new THREE.PerspectiveCamera(initPortrait ? 43 : 47, initW / initH, 1.1, 250);
       const camCurPos = new THREE.Vector3();
       const camCurLook = new THREE.Vector3();
       const camDesPos = new THREE.Vector3();
       const camDesLook = new THREE.Vector3();
 
-      const computeFollowCamera = (snapInstant: boolean) => {
+      let effectiveCamera: 'birdseye' | 'gta' = 'birdseye';
+      let lastEmittedEffectiveCamera: 'birdseye' | 'gta' = 'birdseye';
+      // gtaYaw = PI means camera is behind avatar on -Z looking SOUTH (+Z) down Town 1 Grand Boulevard!
+      let gtaYaw = Math.PI;
+      let gtaPitch = 0.28; // clamped 0.14..0.72 rad -> ~2.8m height at 6.2m distance!
+
+      const resolveEffectiveCamera = (): 'birdseye' | 'gta' => {
+        if (interiorEngine?.isActive()) return 'gta';
+        const mode = cameraModeRef.current;
+        if (mode === 'gta') return 'gta';
+        if (mode === 'birdseye') return 'birdseye';
+        // Smooth hysteresis across Town 0 <-> Town 1 South Road border
+        if (effectiveCamera === 'birdseye' && playerPos.z > 19.5) return 'gta';
+        if (effectiveCamera === 'gta' && playerPos.z < 18.2) return 'birdseye';
+        return effectiveCamera;
+      };
+
+      const computeDesiredCamera = (snapInstant: boolean) => {
+        const prevCam = effectiveCamera;
+        effectiveCamera = resolveEffectiveCamera();
+        const inInt = Boolean(interiorEngine?.isActive());
+
+        if (effectiveCamera !== lastEmittedEffectiveCamera) {
+          lastEmittedEffectiveCamera = effectiveCamera;
+          setShowLockedJoy(effectiveCamera === 'gta' || inInt);
+          onEffectiveCameraRef.current?.(effectiveCamera);
+          // When entering GTA from Town 0 Bird's-Eye, align camera cleanly behind avatar facing south!
+          if (effectiveCamera === 'gta' && prevCam === 'birdseye' && !inInt && playerPos.z > 19.0) {
+            gtaYaw = Math.PI;
+            gtaPitch = 0.28;
+          }
+        }
+
         const aspect = camera.aspect;
         const portrait = aspect < 1;
-        const desiredFov = portrait ? 43 : 47;
-        if (Math.abs(camera.fov - desiredFov) > 0.1) {
-          camera.fov = desiredFov;
+
+        const targetFov =
+          effectiveCamera === 'gta' ? (inInt ? (portrait ? 56 : 50) : portrait ? 52 : 50) : portrait ? 43 : 47;
+        const targetNear = effectiveCamera === 'gta' || inInt ? 0.45 : 1.1;
+        const targetFar = inInt ? 80 : 260;
+
+        if (
+          Math.abs(camera.fov - targetFov) > 0.1 ||
+          Math.abs(camera.near - targetNear) > 0.01 ||
+          Math.abs(camera.far - targetFar) > 1
+        ) {
+          camera.fov = targetFov;
+          camera.near = targetNear;
+          camera.far = targetFar;
           camera.updateProjectionMatrix();
         }
 
-        const tiltRad = THREE.MathUtils.degToRad(portrait ? 22.5 : 18.2);
-        const targetWidth = portrait ? 10.8 : 20.6;
-        const vfov = THREE.MathUtils.degToRad(camera.fov);
-        const hfov = 2 * Math.atan(Math.tan(vfov * 0.5) * aspect);
-        const distW = (targetWidth * 0.5) / Math.tan(hfov * 0.5);
-        const distH = ((portrait ? 12.8 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
-        const dist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
+        if (effectiveCamera === 'gta') {
+          const dist = inInt ? (portrait ? 5.5 : 4.9) : portrait ? 6.6 : 6.1;
+          const horiz = Math.cos(gtaPitch) * dist;
+          const vert = Math.sin(gtaPitch) * dist;
 
-        const leadX = THREE.MathUtils.clamp(navigator.vel.x * 0.28, -1.1, 1.1);
-        const leadZ = THREE.MathUtils.clamp(navigator.vel.y * 0.26, -1.1, 1.1);
+          // Camera offset behind the avatar along gtaYaw
+          const offX = Math.sin(gtaYaw) * horiz;
+          const offZ = Math.cos(gtaYaw) * horiz;
+          // Slight over-the-shoulder right offset + forward look-ahead
+          const fwdX = -Math.sin(gtaYaw);
+          const fwdZ = -Math.cos(gtaYaw);
+          const rightX = Math.cos(gtaYaw);
+          const rightZ = -Math.sin(gtaYaw);
+          const shoulder = inInt ? 0.22 : 0.36;
+          const lookAhead = inInt ? 2.1 : 1.75;
 
-        camDesLook.set(
-          THREE.MathUtils.clamp(navigator.pos.x + leadX, -10.8, 10.8),
-          portrait ? 1.25 : 1.72,
-          THREE.MathUtils.clamp(navigator.pos.y + leadZ - (portrait ? 1.45 : 2.1), -8.6, 11.2),
-        );
-        camDesPos.set(
-          camDesLook.x,
-          camDesLook.y + Math.sin(tiltRad) * dist,
-          camDesLook.z + Math.cos(tiltRad) * dist,
-        );
+          camDesPos.set(
+            playerPos.x + offX + rightX * shoulder,
+            playerPos.y + 1.12 + vert,
+            playerPos.z + offZ + rightZ * shoulder,
+          );
+          camDesLook.set(
+            playerPos.x + fwdX * lookAhead + rightX * (shoulder * 0.45),
+            playerPos.y + (inInt ? 1.32 : 1.52),
+            playerPos.z + fwdZ * lookAhead + rightZ * (shoulder * 0.45),
+          );
+
+          // Inside a 3D building interior, keep camera cleanly below ceiling while allowing pullback past single-sided walls
+          if (inInt && interiorEngine) {
+            const rb = interiorEngine.getRoomBounds();
+            camDesPos.x = THREE.MathUtils.clamp(camDesPos.x, rb.minX - 1.8, rb.maxX + 1.8);
+            camDesPos.z = THREE.MathUtils.clamp(camDesPos.z, rb.minZ - 2.4, rb.maxZ + 2.4);
+            camDesPos.y = THREE.MathUtils.clamp(camDesPos.y, 1.05, rb.ceilingY - 0.25);
+          }
+        } else {
+          // Familiar Crisp Town 0 Bird's-Eye View (also works if toggled manually in Open World!)
+          const tiltRad = THREE.MathUtils.degToRad(portrait ? 22.5 : 18.2);
+          const targetWidth = portrait ? 10.8 : 20.6;
+          const vfov = THREE.MathUtils.degToRad(camera.fov);
+          const hfov = 2 * Math.atan(Math.tan(vfov * 0.5) * aspect);
+          const distW = (targetWidth * 0.5) / Math.tan(hfov * 0.5);
+          const distH = ((portrait ? 12.8 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
+          const dist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
+
+          const leadX = THREE.MathUtils.clamp(playerVel.x * 0.28, -1.1, 1.1);
+          const leadZ = THREE.MathUtils.clamp(playerVel.y * 0.26, -1.1, 1.1);
+
+          const inTown0 = playerPos.z <= 20.4;
+          const lookX = inTown0
+            ? THREE.MathUtils.clamp(playerPos.x + leadX, -10.8, 10.8)
+            : playerPos.x + leadX;
+          const lookZ = inTown0
+            ? THREE.MathUtils.clamp(playerPos.z + leadZ - (portrait ? 1.45 : 2.1), -8.6, 15.2)
+            : playerPos.z + leadZ - (portrait ? 1.4 : 2.0);
+
+          camDesLook.set(lookX, playerPos.y + (portrait ? 1.25 : 1.72), lookZ);
+          camDesPos.set(
+            camDesLook.x,
+            camDesLook.y + Math.sin(tiltRad) * dist,
+            camDesLook.z + Math.cos(tiltRad) * dist,
+          );
+        }
 
         if (snapInstant) {
           camCurPos.copy(camDesPos);
@@ -1234,12 +1710,174 @@ export function KaigoWorld3D({
           camera.lookAt(camCurLook);
         }
       };
-      computeFollowCamera(true);
+      computeDesiredCamera(true);
 
       // ------------------------------------------------------------------
-      // 10. Silky Mobile Floating Joystick + Tap NPC/Building/Ground + WASD
+      // 11. Multi-Floor Interior & Open-World Transition Helpers
       // ------------------------------------------------------------------
-      const touchStick = new THREE.Vector2();
+      const enterOpenWorldDoor = (door: BuildingDoorDef) => {
+        if (!interiorEngine || !owManager) return;
+        navigator.stop();
+        owAutoWaypoints = [];
+        owAutoOnArrive = null;
+        currentNearbyOpenDoor = null;
+        onNearbyOpenDoorRef.current?.(null);
+        currentNearbyOpenNpc = null;
+        onNearbyOpenNpcRef.current?.(null);
+        const { spawnPos, spawnYaw } = interiorEngine.enterBuilding(
+          door,
+          1,
+          collectedScrollIdsRef.current,
+        );
+        town0Group.visible = false;
+        owManager.setPausedForInterior(true);
+        backdrop.group.visible = false;
+        petalInst.visible = false;
+        mamachariBike.visible = false;
+
+        playerPos.set(spawnPos[0], spawnPos[1], spawnPos[2]);
+        playerVel.set(0, 0);
+        playerHeading = spawnYaw;
+        gtaYaw = 0; // behind player on +Z looking North into the cozy interior!
+        gtaPitch = 0.28;
+        avatar.root.position.copy(playerPos);
+        avatar.root.rotation.y = playerHeading;
+        setShowLockedJoy(true);
+        computeDesiredCamera(true);
+        emitInteriorState(playerPos.x, playerPos.z);
+      };
+
+      const exitOpenWorldInterior = () => {
+        if (!interiorEngine || !owManager || !interiorEngine.isActive()) return;
+        const res = interiorEngine.exitBuilding();
+        town0Group.visible = true;
+        owManager.setPausedForInterior(false);
+        backdrop.group.visible = true;
+        petalInst.visible = true;
+        currentNearbyOpenDoor = null;
+        currentNearbyOpenNpc = null;
+        onNearbyOpenDoorRef.current?.(null);
+        onNearbyOpenNpcRef.current?.(null);
+
+        if (res) {
+          const gy = owManager.getGroundY(res.exitPos[0], res.exitPos[2]);
+          playerPos.set(res.exitPos[0], gy, res.exitPos[2]);
+          playerVel.set(0, 0);
+          playerHeading = res.exitYaw;
+          // Place GTA camera smoothly behind player's facing direction
+          gtaYaw = res.exitYaw + Math.PI;
+          gtaPitch = 0.28;
+          avatar.root.position.copy(playerPos);
+          avatar.root.rotation.y = playerHeading;
+          computeDesiredCamera(true);
+        }
+        emitInteriorState(playerPos.x, playerPos.z);
+      };
+
+      const switchInteriorFloor = (targetFloor: number) => {
+        if (!interiorEngine || !interiorEngine.isActive()) return;
+        const res = interiorEngine.goToFloor(targetFloor, 'hud');
+        if (res) {
+          currentNearbyOpenNpc = null;
+          onNearbyOpenNpcRef.current?.(null);
+          playerPos.set(res.spawnPos[0], res.spawnPos[1], res.spawnPos[2]);
+          playerVel.set(0, 0);
+          playerHeading = res.spawnYaw;
+          gtaYaw = 0;
+          avatar.root.position.copy(playerPos);
+          avatar.root.rotation.y = playerHeading;
+          computeDesiredCamera(true);
+          emitInteriorState(playerPos.x, playerPos.z);
+        }
+      };
+
+      triggerOwCmdRef.current = (cmd) => {
+        if (!owManager || !interiorEngine) return;
+        if (cmd.type === 'enter_door' && cmd.door) {
+          enterOpenWorldDoor(cmd.door);
+        } else if (cmd.type === 'exit_interior') {
+          exitOpenWorldInterior();
+        } else if (cmd.type === 'switch_floor' && typeof cmd.floor === 'number') {
+          switchInteriorFloor(cmd.floor);
+        } else if (cmd.type === 'fast_travel' && cmd.townId) {
+          const targetTownId = cmd.townId;
+          if (interiorEngine.isActive()) exitOpenWorldInterior();
+          navigator.stop();
+          owAutoWaypoints = [];
+          owAutoOnArrive = null;
+          void owManager.teleportToTown(targetTownId).then((res) => {
+            if (disposed || res.blockedBy) return;
+            playerPos.set(res.pos[0], res.pos[1], res.pos[2]);
+            playerVel.set(0, 0);
+            playerHeading = res.yaw;
+            if (targetTownId === 'town0') {
+              navigator.pos.set(res.pos[0], res.pos[2]);
+              navigator.heading = res.yaw;
+            } else {
+              // Frame each town's signature hero landmark straight ahead on arrival!
+              const arrivalYawMap: Record<Exclude<TownId, 'town0'>, number> = {
+                town1: 0.42,
+                town2: -Math.PI * 0.5,
+                town3: Math.PI * 0.62,
+                town4: Math.PI + 0.14,
+                town5: -Math.PI * 0.5,
+              };
+              gtaYaw = arrivalYawMap[targetTownId];
+              playerHeading = gtaYaw + Math.PI;
+              gtaPitch = 0.28;
+            }
+            avatar.root.position.copy(playerPos);
+            avatar.root.rotation.y = playerHeading;
+            computeDesiredCamera(true);
+          });
+        } else if (cmd.type === 'walk_south_to_openworld') {
+          if (interiorEngine.isActive()) exitOpenWorldInterior();
+          void owManager.preloadTown('town1');
+          owAutoWaypoints = [];
+          owAutoOnArrive = null;
+          if (playerPos.z < 19.5) {
+            navigator.goTo(0, 20.3, (arrived) => {
+              if (arrived) {
+                owAutoWaypoints = [[0, 25.5]];
+              }
+            });
+          } else {
+            owAutoWaypoints = [[0, 25.5]];
+          }
+        } else if (cmd.type === 'guide_to_event') {
+          const ev = owManager.getActivePopupEvent();
+          if (!ev) return;
+          const [rx, , rz] = ev.event.rallyPos;
+          const pts: Array<[number, number]> = [];
+          // If approaching or crossing the Kamo River Canal in Town 1, route cleanly onto Central Bridge (0, 62)!
+          if (
+            currentOpenTown === 'town1' &&
+            ((playerPos.z < 55 && rz >= 55) || (playerPos.z > 69 && rz <= 69))
+          ) {
+            pts.push([0, playerPos.z < 55 ? 52 : 72]);
+            if ((playerPos.z < 55 && rz > 69) || (playerPos.z > 69 && rz < 55)) {
+              pts.push([0, 62], [0, rz < 55 ? 52 : 72]);
+            } else if (Math.hypot(rx, rz - 62) > 0.5) {
+              pts.push([0, 62]);
+            }
+          }
+          pts.push([rx, rz]);
+          owAutoWaypoints = pts;
+          owAutoOnArrive = () => {
+            onOpenEventChallengeRef.current?.(ev.event);
+          };
+        } else if (cmd.type === 'complete_event') {
+          owManager.completePopupEvent(Boolean(cmd.passed));
+          if (cmd.passed) fireCelebration('levelup');
+        } else if (cmd.type === 'trigger_event_now') {
+          owManager.triggerPopupEventNow(cmd.eventId);
+        }
+      };
+
+      // ------------------------------------------------------------------
+      // 12. Controls: Bird's-Eye Floating Drag/Tap + GTA Swipe-Anywhere Orbit + WASD
+      // ------------------------------------------------------------------
+      const birdTouchStick = new THREE.Vector2();
       const keyStick = new THREE.Vector2();
       const combinedStick = new THREE.Vector2();
       const heldKeys = new Set<string>();
@@ -1247,11 +1885,14 @@ export function KaigoWorld3D({
       const ndc = new THREE.Vector2();
       const npcPosVec = new THREE.Vector3();
 
-      let activePointerId: number | null = null;
+      let canvasPointerId: number | null = null;
       let startX = 0;
       let startY = 0;
+      let lastOrbitX = 0;
+      let lastOrbitY = 0;
       let startTime = 0;
       let isDragging = false;
+      let dragMode: 'none' | 'bird_joy' | 'gta_orbit' = 'none';
       const JOY_RADIUS = 56;
 
       let currentNearbyBuilding: BuildingId | null = null;
@@ -1267,13 +1908,22 @@ export function KaigoWorld3D({
       };
 
       const walkToBuilding = (id: BuildingId, autoEnter: boolean) => {
+        if (interiorEngine?.isActive()) exitOpenWorldInterior();
+        owAutoWaypoints = [];
         const spec = BUILDING_SPECS.find((b) => b.id === id);
         if (!spec) return;
+        // If player is deep in Open World, smoothly return them to Town 0 South Gate first
+        if (playerPos.z > 20.4) {
+          playerPos.set(0, 0, 14.0);
+          navigator.pos.set(0, 14.0);
+          avatar.root.position.copy(playerPos);
+        }
         tapRing.position.set(spec.padX, 0.045, spec.padZ);
         tapRingLife = 1.0;
         navigator.goTo(spec.padX, spec.padZ, (arrived) => {
           if (arrived) {
-            navigator.heading = Math.PI; // face north into building doorway
+            navigator.heading = Math.PI;
+            playerHeading = Math.PI;
             if (autoEnter && activeStationRef.current === 'home') {
               enterBuilding(id);
             }
@@ -1289,7 +1939,6 @@ export function KaigoWorld3D({
         const profile = npcsBundle.getProfile(npcId);
         if (!profile || !npcsBundle.getNpcPosition(npcId, npcPosVec)) return;
 
-        // Stand politely 1.65m in front of the NPC along the vector toward the player
         const dx = navigator.pos.x - npcPosVec.x;
         const dz = navigator.pos.y - npcPosVec.z;
         const dist = Math.hypot(dx, dz);
@@ -1298,6 +1947,7 @@ export function KaigoWorld3D({
         if (dist <= 2.15) {
           navigator.stop();
           navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+          playerHeading = navigator.heading;
           npcsBundle.setTalkingNpc(npcId);
           onTalkNpcRef.current?.(profile);
           return;
@@ -1315,6 +1965,7 @@ export function KaigoWorld3D({
           if (arrived && activeStationRef.current === 'home' && npcsBundle) {
             if (npcsBundle.getNpcPosition(npcId, npcPosVec)) {
               navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+              playerHeading = navigator.heading;
             }
             npcsBundle.setTalkingNpc(npcId);
             onTalkNpcRef.current?.(profile);
@@ -1322,10 +1973,11 @@ export function KaigoWorld3D({
         });
       };
 
-      const hideJoystick = () => {
-        activePointerId = null;
+      const resetCanvasDrag = () => {
+        canvasPointerId = null;
         isDragging = false;
-        touchStick.set(0, 0);
+        dragMode = 'none';
+        birdTouchStick.set(0, 0);
         if (joyKnobRef.current) joyKnobRef.current.style.transform = '';
         joyRingRef.current?.classList.remove('on');
       };
@@ -1341,69 +1993,133 @@ export function KaigoWorld3D({
         );
         raycaster.setFromCamera(ndc, camera);
 
-        // 1) Check NPC tap hits first!
-        if (npcsBundle && npcsBundle.hitMeshes.length > 0) {
-          const npcHits = raycaster.intersectObjects(npcsBundle.hitMeshes, true);
-          for (const hit of npcHits) {
+        // Inside 3D Building Interior: tap indoor NPCs to talk!
+        if (interiorEngine?.isActive()) {
+          const hits = raycaster.intersectObjects(interiorEngine.getHitMeshes(), true);
+          for (const hit of hits) {
             let obj: THREE.Object3D | null = hit.object;
             while (obj) {
-              const npcId = obj.userData?.npcId as string | undefined;
-              if (npcId) {
-                walkToNpc(npcId);
-                return;
+              const id = obj.userData?.npcId as string | undefined;
+              if (id) {
+                const snap = interiorEngine.getSnapshot(playerPos.x, playerPos.z);
+                const found = snap.npcsOnFloor.find((n) => n.id === id);
+                if (found) {
+                  interiorEngine.setTalkingNpc(found.id);
+                  onTalkOpenNpcRef.current?.(found);
+                  return;
+                }
+              }
+              obj = obj.parent;
+            }
+          }
+          return;
+        }
+
+        // Open-World Outdoor NPC Tap Hits
+        if (owManager && playerPos.z > 16.0) {
+          const owHits = raycaster.intersectObjects(owManager.getHitMeshes(), true);
+          for (const hit of owHits) {
+            let obj: THREE.Object3D | null = hit.object;
+            while (obj) {
+              const id = obj.userData?.npcId as string | undefined;
+              if (id) {
+                const found = owManager.getLoadedOutdoorNpcs().find((n) => n.id === id);
+                if (found) {
+                  owManager.setTalkingNpc(found.id);
+                  onTalkOpenNpcRef.current?.(found);
+                  return;
+                }
               }
               obj = obj.parent;
             }
           }
         }
 
-        // 2) Check Building / Doorway Pad tap hits second!
-        const bHits = raycaster.intersectObjects(buildingTapTargets, false);
-        for (const hit of bHits) {
-          const bId = hit.object.userData?.buildingId as BuildingId | undefined;
-          if (bId) {
-            walkToBuilding(bId, true);
-            return;
+        // Town 0 Tap Hits (NPCs -> Buildings -> Ground A* Walk)
+        if (playerPos.z <= 20.4) {
+          if (npcsBundle && npcsBundle.hitMeshes.length > 0) {
+            const npcHits = raycaster.intersectObjects(npcsBundle.hitMeshes, true);
+            for (const hit of npcHits) {
+              let obj: THREE.Object3D | null = hit.object;
+              while (obj) {
+                const npcId = obj.userData?.npcId as string | undefined;
+                if (npcId) {
+                  walkToNpc(npcId);
+                  return;
+                }
+                obj = obj.parent;
+              }
+            }
           }
-        }
 
-        // 3) Ground tap -> place golden target ring and walk there smoothly via A*
-        const groundHits = raycaster.intersectObject(groundMesh, false);
-        if (groundHits.length > 0) {
-          const pt = groundHits[0].point;
-          const tx = THREE.MathUtils.clamp(pt.x, TOWN_BOUNDS.minX + 0.4, TOWN_BOUNDS.maxX - 0.4);
-          const tz = THREE.MathUtils.clamp(pt.z, TOWN_BOUNDS.minZ + 0.4, TOWN_BOUNDS.maxZ - 0.4);
-          tapRing.position.set(tx, 0.045, tz);
-          tapRingLife = 1.0;
-          navigator.goTo(tx, tz);
+          const bHits = raycaster.intersectObjects(buildingTapTargets, false);
+          for (const hit of bHits) {
+            const bId = hit.object.userData?.buildingId as BuildingId | undefined;
+            if (bId) {
+              walkToBuilding(bId, true);
+              return;
+            }
+          }
+
+          if (effectiveCamera === 'birdseye') {
+            const groundHits = raycaster.intersectObject(groundMesh, false);
+            if (groundHits.length > 0) {
+              const pt = groundHits[0].point;
+              const tx = THREE.MathUtils.clamp(pt.x, TOWN_BOUNDS.minX + 0.4, TOWN_BOUNDS.maxX - 0.4);
+              const tz = THREE.MathUtils.clamp(pt.z, TOWN_BOUNDS.minZ + 0.4, TOWN_BOUNDS.maxZ - 0.4);
+              tapRing.position.set(tx, 0.045, tz);
+              tapRingLife = 1.0;
+              navigator.goTo(tx, tz);
+            }
+          }
         }
       };
 
       const onPointerDown = (e: PointerEvent) => {
         if (!interactiveRef.current || activeStationRef.current !== 'home') return;
-        if (activePointerId !== null) return;
-        activePointerId = e.pointerId;
+        if (e.pointerId === lockedStickRef.current.pointerId) return;
+        if (canvasPointerId !== null) return;
+        canvasPointerId = e.pointerId;
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore synthetic event rejection
+          // ignore
         }
         startX = e.clientX;
         startY = e.clientY;
+        lastOrbitX = e.clientX;
+        lastOrbitY = e.clientY;
         startTime = e.timeStamp;
         isDragging = false;
+        dragMode = effectiveCamera === 'gta' || interiorEngine?.isActive() ? 'gta_orbit' : 'bird_joy';
       };
 
       const onPointerMove = (e: PointerEvent) => {
-        if (e.pointerId !== activePointerId) return;
+        if (e.pointerId !== canvasPointerId) return;
         if (activeStationRef.current !== 'home') {
-          hideJoystick();
+          resetCanvasDrag();
           return;
         }
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
         const len = Math.hypot(dx, dy);
 
+        if (dragMode === 'gta_orbit') {
+          if (!isDragging && len > 4) {
+            isDragging = true;
+          }
+          if (isDragging) {
+            const stepX = e.clientX - lastOrbitX;
+            const stepY = e.clientY - lastOrbitY;
+            gtaYaw -= stepX * 0.0068;
+            gtaPitch = THREE.MathUtils.clamp(gtaPitch + stepY * 0.0048, 0.14, 0.72);
+          }
+          lastOrbitX = e.clientX;
+          lastOrbitY = e.clientY;
+          return;
+        }
+
+        // Town 0 Bird's-Eye floating drag joystick
         if (!isDragging && len > 10) {
           isDragging = true;
           if (joyRingRef.current) {
@@ -1418,18 +2134,18 @@ export function KaigoWorld3D({
           if (joyKnobRef.current) {
             joyKnobRef.current.style.transform = `translate3d(${(dx * k).toFixed(1)}px, ${(dy * k).toFixed(1)}px, 0)`;
           }
-          touchStick.set(dx / JOY_RADIUS, -dy / JOY_RADIUS);
-          if (touchStick.length() > 1) touchStick.normalize();
-          if (touchStick.length() < 0.12) touchStick.set(0, 0);
+          birdTouchStick.set(dx / JOY_RADIUS, -dy / JOY_RADIUS);
+          if (birdTouchStick.length() > 1) birdTouchStick.normalize();
+          if (birdTouchStick.length() < 0.12) birdTouchStick.set(0, 0);
         }
       };
 
       const onPointerEnd = (e: PointerEvent) => {
-        if (e.pointerId !== activePointerId) return;
+        if (e.pointerId !== canvasPointerId) return;
         const wasTap = !isDragging && e.timeStamp - startTime < 320;
         const tapX = e.clientX;
         const tapY = e.clientY;
-        hideJoystick();
+        resetCanvasDrag();
         if (wasTap) handleTap(tapX, tapY);
       };
 
@@ -1471,15 +2187,37 @@ export function KaigoWorld3D({
         const targetEl = e.target as HTMLElement | null;
         if (targetEl?.closest?.('input, textarea, select')) return;
 
-        if (MOVE_KEYS[e.code]) {
+        if (MOVE_KEYS[e.code] || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
           heldKeys.add(e.code);
-          e.preventDefault();
+          if (MOVE_KEYS[e.code]) e.preventDefault();
           return;
         }
         if (e.repeat) return;
         if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyE') {
           if (targetEl?.closest?.('button, a')) return;
-          if (currentNearbyBuilding) {
+          if (interiorEngine?.isActive()) {
+            const act = interiorEngine.getNearbyAction(playerPos.x, playerPos.z);
+            if (act?.kind === 'npc') {
+              e.preventDefault();
+              interiorEngine.setTalkingNpc(act.npc.id);
+              onTalkOpenNpcRef.current?.(act.npc);
+            } else if (act?.kind === 'stair_up' || act?.kind === 'stair_down') {
+              e.preventDefault();
+              switchInteriorFloor(act.targetFloor);
+            } else if (act?.kind === 'exit') {
+              e.preventDefault();
+              exitOpenWorldInterior();
+            }
+            return;
+          }
+          if (currentNearbyOpenDoor) {
+            e.preventDefault();
+            enterOpenWorldDoor(currentNearbyOpenDoor);
+          } else if (currentNearbyOpenNpc) {
+            e.preventDefault();
+            owManager?.setTalkingNpc(currentNearbyOpenNpc.id);
+            onTalkOpenNpcRef.current?.(currentNearbyOpenNpc);
+          } else if (currentNearbyBuilding) {
             e.preventDefault();
             enterBuilding(currentNearbyBuilding);
           } else if (currentNearbyNpcProfile) {
@@ -1492,7 +2230,11 @@ export function KaigoWorld3D({
       const onKeyUp = (e: KeyboardEvent) => heldKeys.delete(e.code);
       const onBlur = () => {
         heldKeys.clear();
-        hideJoystick();
+        resetCanvasDrag();
+        lockedStickRef.current.pointerId = null;
+        lockedStickRef.current.x = 0;
+        lockedStickRef.current.y = 0;
+        if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
       };
 
       window.addEventListener('keydown', onKeyDown);
@@ -1505,7 +2247,7 @@ export function KaigoWorld3D({
       });
 
       // ------------------------------------------------------------------
-      // 11. ResizeObserver (syncs camera aspect + screen-space outline px)
+      // 13. ResizeObserver
       // ------------------------------------------------------------------
       const handleResize = () => {
         if (!renderer || !container) return;
@@ -1525,7 +2267,7 @@ export function KaigoWorld3D({
       cleanupListeners.push(() => window.removeEventListener('resize', handleResize));
 
       // ------------------------------------------------------------------
-      // 12. Battery-Safe Animation Loop (THREE.Timer, pauses inside buildings)
+      // 14. Main Battery-Safe Animation Loop
       // ------------------------------------------------------------------
       timer = new THREE.Timer();
       timer.connect(document);
@@ -1534,16 +2276,20 @@ export function KaigoWorld3D({
       let lastReportedZ = Number.NaN;
       let lastReportedHeading = Number.NaN;
       let moveEmitCooldown = 0;
+      let eventEmitCooldown = 0;
+      let debugAttrCooldown = 0;
       let stepDistAccum = 0;
       let stepFoot: 'L' | 'R' = 'L';
+      let lastEventLiveFlag = false;
 
       const tickFrame = (timestamp: number) => {
         if (!timer || !renderer || !scene) return;
         timer.update(timestamp);
         const dt = Math.min(Math.max(timer.getDelta(), 0.001), 0.05);
         const elapsed = timer.getElapsed();
+        const inInterior = Boolean(interiorEngine?.isActive());
 
-        // 1) Smooth 4-Cycle Daytime Interpolation & Clock Auto-Refresh
+        // 1) Smooth 4-Cycle Daytime Interpolation
         clockRecheckTimer -= dt;
         if (clockRecheckTimer <= 0) {
           clockRecheckTimer = 30;
@@ -1553,9 +2299,9 @@ export function KaigoWorld3D({
         }
         const dayBlend = 1 - Math.exp(-dt * 2.4);
         currentPalette = blendPalettes(currentPalette, targetPalette, dayBlend, targetPalette.period);
-        applyDaytimeToScene(currentPalette, elapsed);
+        applyDaytimeToScene(currentPalette, elapsed, inInterior);
 
-        // 2) Combine keyboard + floating touch joystick input
+        // 2) Combine Keyboard + Locked Virtual Joystick + Bird's-Eye Drag Joystick
         keyStick.set(0, 0);
         heldKeys.forEach((code) => {
           const v = MOVE_KEYS[code];
@@ -1564,20 +2310,188 @@ export function KaigoWorld3D({
             keyStick.y += v[1];
           }
         });
+        const ls = lockedStickRef.current;
         if (keyStick.lengthSq() > 0) {
           combinedStick.copy(keyStick).normalize();
+        } else if (ls.x * ls.x + ls.y * ls.y > 0.001) {
+          combinedStick.set(ls.x, ls.y);
+          if (combinedStick.length() > 1) combinedStick.normalize();
         } else {
-          combinedStick.copy(touchStick);
+          combinedStick.copy(birdTouchStick);
         }
 
-        // 3) Update student trainee movement & walk animation + rhythmic cobblestone footsteps
-        const spd = navigator.update(dt, combinedStick.lengthSq() > 0.001 ? combinedStick : null);
-        avatar.root.position.set(navigator.pos.x, 0, navigator.pos.y);
-        avatar.root.rotation.y = navigator.heading;
-        avatar.update(dt, spd, elapsed);
-        if (spd > 0.28) {
-          stepDistAccum += spd * dt;
-          if (stepDistAccum >= 0.88) {
+        const hasManualInput = combinedStick.lengthSq() > 0.002 && interactiveRef.current;
+        if (hasManualInput) {
+          owAutoWaypoints = [];
+          owAutoOnArrive = null;
+        }
+
+        // 3) Unified Movement Solver (Interior / Town 0 A* / Open World Camera-Aligned GTA)
+        const shiftHeld = heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight');
+        const activeTravelSpeed = inInterior
+          ? INTERIOR_WALK_SPEED
+          : speedModeRef.current === 'bike'
+            ? BIKE_SPEED
+            : speedModeRef.current === 'sprint' || shiftHeld
+              ? SPRINT_SPEED
+              : WALK_SPEED;
+
+        mamachariBike.visible = !inInterior && speedModeRef.current === 'bike' && playerPos.z > 19.0;
+
+        if (inInterior && interiorEngine) {
+          let desX = 0;
+          let desZ = 0;
+          if (hasManualInput) {
+            const fwdX = -Math.sin(gtaYaw);
+            const fwdZ = -Math.cos(gtaYaw);
+            const rightX = Math.cos(gtaYaw);
+            const rightZ = -Math.sin(gtaYaw);
+            desX = (fwdX * combinedStick.y + rightX * combinedStick.x) * activeTravelSpeed;
+            desZ = (fwdZ * combinedStick.y + rightZ * combinedStick.x) * activeTravelSpeed;
+          }
+          const k = 1 - Math.exp(-dt * 13);
+          playerVel.x += (desX - playerVel.x) * k;
+          playerVel.y += (desZ - playerVel.y) * k;
+
+          const res = interiorEngine.resolveMovement(
+            playerPos.x,
+            playerPos.z,
+            playerPos.x + playerVel.x * dt,
+            playerPos.z + playerVel.y * dt,
+            PLAYER_RADIUS,
+          );
+          playerPos.set(res.x, res.y, res.z);
+          playerSpeed = playerVel.length();
+          if (playerSpeed > 0.15) {
+            const th = Math.atan2(playerVel.x, playerVel.y);
+            let diff = th - playerHeading;
+            diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+            playerHeading += diff * (1 - Math.exp(-dt * 14));
+          }
+
+          const intRes = interiorEngine.update(dt, elapsed, playerPos.x, playerPos.z, {
+            skyHorizon: currentPalette.skyHorizon,
+            skyMid: currentPalette.skyMid,
+            lamps: currentPalette.lamps,
+          });
+          if (intRes.autoTransition) {
+            if (intRes.autoTransition.kind === 'exit') {
+              exitOpenWorldInterior();
+            } else if (intRes.autoTransition.spawnPos) {
+              currentNearbyOpenNpc = null;
+              onNearbyOpenNpcRef.current?.(null);
+              playerPos.set(...intRes.autoTransition.spawnPos);
+              playerVel.set(0, 0);
+              playerHeading = intRes.autoTransition.spawnYaw ?? Math.PI;
+              computeDesiredCamera(true);
+            }
+          }
+          emitInteriorState(playerPos.x, playerPos.z);
+        } else if (playerPos.z <= 20.4 && navigator.isAutoWalking && !hasManualInput) {
+          // Town 0 A* Auto-Walk (e.g. tapping a building, NPC, or bottom dock)
+          playerSpeed = navigator.update(dt, null);
+          playerPos.set(navigator.pos.x, 0, navigator.pos.y);
+          playerVel.copy(navigator.vel);
+          playerHeading = navigator.heading;
+        } else {
+          navigator.stop();
+          let desX = 0;
+          let desZ = 0;
+
+          if (hasManualInput) {
+            if (effectiveCamera === 'gta') {
+              const fwdX = -Math.sin(gtaYaw);
+              const fwdZ = -Math.cos(gtaYaw);
+              const rightX = Math.cos(gtaYaw);
+              const rightZ = -Math.sin(gtaYaw);
+              desX = (fwdX * combinedStick.y + rightX * combinedStick.x) * activeTravelSpeed;
+              desZ = (fwdZ * combinedStick.y + rightZ * combinedStick.x) * activeTravelSpeed;
+            } else {
+              desX = combinedStick.x * activeTravelSpeed;
+              desZ = -combinedStick.y * activeTravelSpeed;
+            }
+          } else if (owAutoWaypoints.length > 0) {
+            const [wx, wz] = owAutoWaypoints[0];
+            const dx = wx - playerPos.x;
+            const dz = wz - playerPos.z;
+            const d = Math.hypot(dx, dz);
+            if (d < 0.85) {
+              owAutoWaypoints.shift();
+              if (owAutoWaypoints.length === 0 && owAutoOnArrive) {
+                const cb = owAutoOnArrive;
+                owAutoOnArrive = null;
+                cb();
+              }
+            } else {
+              const autoSpd = Math.max(activeTravelSpeed, 6.2);
+              desX = (dx / d) * autoSpd;
+              desZ = (dz / d) * autoSpd;
+            }
+          }
+
+          const k = 1 - Math.exp(-dt * 12);
+          playerVel.x += (desX - playerVel.x) * k;
+          playerVel.y += (desZ - playerVel.y) * k;
+
+          const curX = playerPos.x;
+          const curZ = playerPos.z;
+          const candX = curX + playerVel.x * dt;
+          const candZ = curZ + playerVel.y * dt;
+
+          if (curZ <= 20.4 && candZ <= 20.4) {
+            // Inside Town 0 with open South Road corridor (|x| <= 1.85)
+            let nx = THREE.MathUtils.clamp(candX, TOWN_BOUNDS.minX, TOWN_BOUNDS.maxX);
+            let nz = THREE.MathUtils.clamp(candZ, TOWN_BOUNDS.minZ, 20.4);
+            if (hitsObstacle(obstacles, nx, curZ, PLAYER_RADIUS)) {
+              nx = curX;
+              playerVel.x *= 0.2;
+            }
+            if (hitsObstacle(obstacles, nx, nz, PLAYER_RADIUS)) {
+              nz = curZ;
+              playerVel.y *= 0.2;
+            }
+            playerPos.set(nx, 0, nz);
+            navigator.pos.set(nx, nz);
+          } else if (owManager) {
+            // Seamless crossing into/across 6-Town Open World (and cleanly back into Town 0!)
+            let safeCandZ = candZ;
+            if (curZ > 20.4 && candZ <= 20.4 && Math.abs(candX) > 2.05) {
+              // Keep Town 0 return aligned to the Grand Stone South Gateway!
+              safeCandZ = 20.6;
+            }
+            const res = owManager.resolveOutdoorMovement(curX, curZ, candX, safeCandZ, PLAYER_RADIUS);
+            if (res.hitBlockade) {
+              owAutoWaypoints = [];
+              owAutoOnArrive = null;
+            }
+            playerPos.set(res.x, res.y, res.z);
+            if (res.z <= 20.4) {
+              navigator.pos.set(res.x, res.z);
+            }
+          }
+
+          playerSpeed = playerVel.length();
+          if (playerSpeed > 0.15) {
+            const th = Math.atan2(playerVel.x, playerVel.y);
+            let diff = th - playerHeading;
+            diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+            playerHeading += diff * (1 - Math.exp(-dt * 14));
+            navigator.heading = playerHeading;
+          }
+        }
+
+        // Update Student Avatar transform & walk animation
+        avatar.root.position.set(
+          playerPos.x,
+          playerPos.y + (mamachariBike.visible ? 0.16 : 0),
+          playerPos.z,
+        );
+        avatar.root.rotation.y = playerHeading;
+        avatar.update(dt, mamachariBike.visible ? playerSpeed * 0.45 : playerSpeed, elapsed);
+
+        if (playerSpeed > 0.28) {
+          stepDistAccum += playerSpeed * dt;
+          if (stepDistAccum >= (mamachariBike.visible ? 1.55 : 0.88)) {
             stepDistAccum = 0;
             stepFoot = stepFoot === 'L' ? 'R' : 'L';
             playStep(stepFoot);
@@ -1586,138 +2500,217 @@ export function KaigoWorld3D({
           stepDistAccum = 0.45;
         }
 
-        // 4) Update 90+ Village Props (swimming Koi, steam, bamboo sway, butterflies, road sparrows, lamps)
-        propsBundle?.update(dt, elapsed, navigator.pos.x, navigator.pos.y, currentPalette.lamps);
-
-        // 5) Update 7 Talkable 3D NPCs & detect nearby NPC within 2.3m
-        npcsBundle?.update(dt, elapsed, navigator.pos.x, navigator.pos.y);
-        const nearNpc = npcsBundle?.findNearbyNpc(navigator.pos.x, navigator.pos.y, 2.35) ?? null;
-        const nearNpcId = nearNpc?.id ?? null;
-        if (nearNpcId !== currentNearbyNpcId) {
-          currentNearbyNpcId = nearNpcId;
-          currentNearbyNpcProfile = nearNpc;
-          onNearbyNpcRef.current?.(nearNpc);
-        }
-
-        // 6) Check proximity to all 5 building doorway pads
-        let nearestBuilding: BuildingId | null = null;
-        let nearestDist = 2.15;
-        for (let i = 0; i < BUILDING_SPECS.length; i++) {
-          const b = BUILDING_SPECS[i];
-          const d = Math.hypot(navigator.pos.x - b.padX, navigator.pos.y - b.padZ);
-          if (d < nearestDist) {
-            nearestDist = d;
-            nearestBuilding = b.id;
+        // 4) Update Outdoor Town 0 Props/NPCs + Streamed 6-Town OpenWorldManager
+        if (!inInterior) {
+          if (playerPos.z < 46) {
+            propsBundle?.update(dt, elapsed, playerPos.x, playerPos.z, currentPalette.lamps);
+            npcsBundle?.update(dt, elapsed, playerPos.x, playerPos.z);
           }
-        }
-        if (nearestBuilding !== currentNearbyBuilding) {
-          currentNearbyBuilding = nearestBuilding;
-          onNearbyRef.current?.(nearestBuilding);
+
+          const owState = owManager?.update(dt, elapsed, playerPos.x, playerPos.z, currentPalette.lamps);
+
+          // Live Pop-Up Event HUD banner & compass updates (~6Hz to avoid React render thrash)
+          eventEmitCooldown -= dt;
+          const activeEvt = owState?.activeEvent ?? null;
+          if (activeEvt) {
+            if (eventEmitCooldown <= 0 || !lastEventLiveFlag) {
+              eventEmitCooldown = 0.16;
+              lastEventLiveFlag = true;
+              const [rx, , rz] = activeEvt.event.rallyPos;
+              const worldAng = Math.atan2(rx - playerPos.x, -(rz - playerPos.z));
+              const camForwardAng = effectiveCamera === 'gta' ? -gtaYaw : 0;
+              onLiveEventUpdateRef.current?.({
+                event: activeEvt.event,
+                remainingSec: activeEvt.remainingSec,
+                distanceMeters: activeEvt.distanceToPlayer,
+                bearingRad: worldAng - camForwardAng,
+                inRallyZone: activeEvt.playerInCircle,
+              });
+            }
+          } else if (lastEventLiveFlag) {
+            lastEventLiveFlag = false;
+            onLiveEventUpdateRef.current?.(null);
+          }
+
+          // Town 0 Nearby NPC & Doorway detection (only when inside Town 0!)
+          const nearTown0Npc =
+            playerPos.z <= 20.4 ? (npcsBundle?.findNearbyNpc(playerPos.x, playerPos.z, 2.35) ?? null) : null;
+          const nearTown0NpcId = nearTown0Npc?.id ?? null;
+          if (nearTown0NpcId !== currentNearbyNpcId) {
+            currentNearbyNpcId = nearTown0NpcId;
+            currentNearbyNpcProfile = nearTown0Npc;
+            onNearbyNpcRef.current?.(nearTown0Npc);
+          }
+
+          let nearestBuilding: BuildingId | null = null;
+          if (playerPos.z <= 19.0) {
+            let nearestDist = 2.15;
+            for (let i = 0; i < BUILDING_SPECS.length; i++) {
+              const b = BUILDING_SPECS[i];
+              const d = Math.hypot(playerPos.x - b.padX, playerPos.z - b.padZ);
+              if (d < nearestDist) {
+                nearestDist = d;
+                nearestBuilding = b.id;
+              }
+            }
+          }
+          if (nearestBuilding !== currentNearbyBuilding) {
+            currentNearbyBuilding = nearestBuilding;
+            onNearbyRef.current?.(nearestBuilding);
+          }
+
+          // Move Backdrop Dome smoothly when deep in Open World (100% locked at 0,0,0 in Town 0!)
+          if (playerPos.z > 18.0) {
+            backdrop.group.position.set(playerPos.x, 0, playerPos.z - 18.0);
+          } else {
+            backdrop.group.position.set(0, 0, 0);
+          }
+        } else {
+          if (currentNearbyBuilding !== null) {
+            currentNearbyBuilding = null;
+            onNearbyRef.current?.(null);
+          }
+          if (currentNearbyNpcId !== null) {
+            currentNearbyNpcId = null;
+            currentNearbyNpcProfile = null;
+            onNearbyNpcRef.current?.(null);
+          }
         }
 
         // Throttled Minimap snapshot
         moveEmitCooldown -= dt;
         const moved =
-          Math.abs(navigator.pos.x - lastReportedX) > 0.04 ||
-          Math.abs(navigator.pos.y - lastReportedZ) > 0.04 ||
-          Math.abs(navigator.heading - lastReportedHeading) > 0.06;
+          Math.abs(playerPos.x - lastReportedX) > 0.04 ||
+          Math.abs(playerPos.z - lastReportedZ) > 0.04 ||
+          Math.abs(playerHeading - lastReportedHeading) > 0.06;
         if (moveEmitCooldown <= 0 && (moved || Number.isNaN(lastReportedX))) {
           moveEmitCooldown = 0.06;
-          lastReportedX = navigator.pos.x;
-          lastReportedZ = navigator.pos.y;
-          lastReportedHeading = navigator.heading;
+          lastReportedX = playerPos.x;
+          lastReportedZ = playerPos.z;
+          lastReportedHeading = playerHeading;
           onMoveRef.current?.({
-            x: navigator.pos.x,
-            z: navigator.pos.y,
-            heading: navigator.heading,
+            x: playerPos.x,
+            z: playerPos.z,
+            heading: playerHeading,
             nearbyBuilding: currentNearbyBuilding,
+            currentTown: currentOpenTown,
+            inInterior,
           });
         }
 
-        // 7) Smooth Diorama Follow Camera
-        computeFollowCamera(false);
-        const camK = 1 - Math.exp(-dt * 6.0);
-        camCurPos.lerp(camDesPos, camK);
-        camCurLook.lerp(camDesLook, camK);
+        // 5) Smooth Camera Glide (MathUtils.damp ~0.65s between Bird's-Eye and GTA!)
+        computeDesiredCamera(false);
+        const camLambda = effectiveCamera === 'gta' ? 6.2 : 5.4;
+        camCurPos.x = THREE.MathUtils.damp(camCurPos.x, camDesPos.x, camLambda, dt);
+        camCurPos.y = THREE.MathUtils.damp(camCurPos.y, camDesPos.y, camLambda, dt);
+        camCurPos.z = THREE.MathUtils.damp(camCurPos.z, camDesPos.z, camLambda, dt);
+        camCurLook.x = THREE.MathUtils.damp(camCurLook.x, camDesLook.x, camLambda + 1.2, dt);
+        camCurLook.y = THREE.MathUtils.damp(camCurLook.y, camDesLook.y, camLambda + 1.2, dt);
+        camCurLook.z = THREE.MathUtils.damp(camCurLook.z, camDesLook.z, camLambda + 1.2, dt);
         camera.position.copy(camCurPos);
         camera.lookAt(camCurLook);
 
-        // 8) Animate Sky Drift, Twinkling Night Stars, Doorway Pads & Quest Beacon
-        backdrop.skyMat.uniforms.uTime.value = elapsed;
-        if (backdrop.starsMesh.visible) {
-          backdrop.starsMesh.rotation.y = elapsed * 0.004;
-          for (let i = 0; i < backdrop.starPhases.length; i++) {
-            const tw = 0.65 + 0.35 * Math.sin(elapsed * 1.7 + backdrop.starPhases[i]);
-            backdrop.starColors[i * 3] = backdrop.starBaseColors[i * 3] * tw;
-            backdrop.starColors[i * 3 + 1] = backdrop.starBaseColors[i * 3 + 1] * tw;
-            backdrop.starColors[i * 3 + 2] = backdrop.starBaseColors[i * 3 + 2] * tw;
+        // Reflect lightweight live telemetry attributes on wrapper for QA & accessibility (~8Hz)
+        debugAttrCooldown -= dt;
+        if (debugAttrCooldown <= 0 && rootWrapRef.current) {
+          debugAttrCooldown = 0.12;
+          const el = rootWrapRef.current;
+          el.dataset.cameraMode = effectiveCamera;
+          el.dataset.cameraYaw = gtaYaw.toFixed(3);
+          el.dataset.cameraPitch = gtaPitch.toFixed(3);
+          el.dataset.playerX = playerPos.x.toFixed(2);
+          el.dataset.playerZ = playerPos.z.toFixed(2);
+          el.dataset.currentTown = currentOpenTown;
+          el.dataset.interiorActive = inInterior ? '1' : '0';
+          el.dataset.interiorFloor = inInterior ? String(interiorEngine?.getCurrentFloor() ?? 1) : '0';
+          el.dataset.loadedTowns = (owManager?.getLoadedTowns() ?? []).join(',');
+        }
+
+        // 6) Animate Sky Drift, Stars, Town 0 Door Pads, Toro Lanterns & Petals (when outdoors)
+        if (!inInterior) {
+          backdrop.skyMat.uniforms.uTime.value = elapsed;
+          if (backdrop.starsMesh.visible) {
+            backdrop.starsMesh.rotation.y = elapsed * 0.004;
+            for (let i = 0; i < backdrop.starPhases.length; i++) {
+              const tw = 0.65 + 0.35 * Math.sin(elapsed * 1.7 + backdrop.starPhases[i]);
+              backdrop.starColors[i * 3] = backdrop.starBaseColors[i * 3] * tw;
+              backdrop.starColors[i * 3 + 1] = backdrop.starBaseColors[i * 3 + 1] * tw;
+              backdrop.starColors[i * 3 + 2] = backdrop.starBaseColors[i * 3 + 2] * tw;
+            }
+            backdrop.starColorAttr.needsUpdate = true;
           }
-          backdrop.starColorAttr.needsUpdate = true;
-        }
 
-        const recId = recommendedRef.current;
-        for (const b of builtBuildings) {
-          const isNear = currentNearbyBuilding === b.spec.id;
-          const isRec = recId === b.spec.id;
-          const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
-          b.padRingMat.opacity = isNear ? 0.98 : isRec ? 0.65 + pulse * 0.32 : 0.45 + pulse * 0.16;
-          b.padDiscMat.opacity = isNear ? 0.38 : isRec ? 0.24 + pulse * 0.14 : 0.14;
-          if (isRec) {
-            questBeacon.position.set(b.spec.padX, 2.1 + Math.sin(elapsed * 3.2) * 0.2, b.spec.padZ);
-            questBeacon.rotation.y = elapsed * 1.6;
+          if (playerPos.z < 42) {
+            const recId = recommendedRef.current;
+            for (const b of builtBuildings) {
+              const isNear = currentNearbyBuilding === b.spec.id;
+              const isRec = recId === b.spec.id;
+              const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.4);
+              b.padRingMat.opacity = isNear ? 0.98 : isRec ? 0.65 + pulse * 0.32 : 0.45 + pulse * 0.16;
+              b.padDiscMat.opacity = isNear ? 0.38 : isRec ? 0.24 + pulse * 0.14 : 0.14;
+              if (isRec) {
+                questBeacon.position.set(b.spec.padX, 2.1 + Math.sin(elapsed * 3.2) * 0.2, b.spec.padZ);
+                questBeacon.rotation.y = elapsed * 1.6;
+              }
+            }
+
+            if (tapRingLife > 0) {
+              if (!navigator.isAutoWalking) {
+                tapRingLife = Math.max(0, tapRingLife - dt * 3.2);
+              }
+              const pulseScale = 0.88 + Math.sin(elapsed * 8) * 0.14;
+              tapRing.scale.setScalar(pulseScale);
+              tapRingMat.opacity = tapRingLife * 0.85;
+            } else if (tapRingMat.opacity !== 0) {
+              tapRingMat.opacity = 0;
+            }
+
+            const litCount = litLanternsRef.current;
+            const lampBoost = 0.42 + currentPalette.lamps * 0.58;
+            for (let i = 0; i < toroItems.length; i++) {
+              const item = toroItems[i];
+              const target = i < litCount ? 1 : 0;
+              item.glow = THREE.MathUtils.damp(item.glow, target, 4.2, dt);
+              const flick = 0.92 + Math.sin(elapsed * 4.2 + i * 1.5) * 0.08;
+              item.haloMat.opacity = item.glow * 0.78 * lampBoost * flick;
+              item.haloSprite.scale.setScalar(item.glow > 0.02 ? 1.52 * item.glow * flick : 0.001);
+              item.poolMat.opacity = item.glow * 0.42 * currentPalette.lamps * flick;
+              item.coreMat.color.set(item.glow > 0.25 ? '#FFD47D' : '#3C4256');
+            }
           }
-        }
 
-        if (tapRingLife > 0) {
-          if (!navigator.isAutoWalking) {
-            tapRingLife = Math.max(0, tapRingLife - dt * 3.2);
+          // 260 Swirling 3D Pink Sakura Petals anchored softly around player's current district
+          const gust = Math.sin(elapsed * 0.55) * 0.25;
+          const petalCenterX = playerPos.z > 20 ? playerPos.x : 0;
+          const petalCenterZ = playerPos.z > 20 ? playerPos.z : 2;
+          for (let i = 0; i < petalCount; i++) {
+            const p = petals[i];
+            p.x += (p.vx + gust + Math.sin(elapsed * 1.3 + p.phase) * 0.22) * dt;
+            p.y += (p.vy + Math.cos(elapsed * 1.8 + p.phase) * 0.08) * dt;
+            p.z += (p.vz + Math.cos(elapsed * 0.95 + p.phase) * 0.16) * dt;
+            p.rx += dt * p.spinX;
+            p.ry += dt * p.spinY;
+            p.rz += dt * p.spinZ;
+
+            if (
+              p.y < playerPos.y + 0.06 ||
+              Math.abs(p.x - petalCenterX) > 24 ||
+              Math.abs(p.z - petalCenterZ) > 24
+            ) {
+              p.x = petalCenterX - 18 + Math.random() * 34;
+              p.y = playerPos.y + 6.5 + Math.random() * 5.0;
+              p.z = petalCenterZ - 16 + Math.random() * 32;
+            }
+            dummy.position.set(p.x, p.y, p.z);
+            dummy.rotation.set(p.rx, p.ry, p.rz);
+            dummy.scale.setScalar(p.scale);
+            dummy.updateMatrix();
+            petalInst.setMatrixAt(i, dummy.matrix);
           }
-          const pulseScale = 0.88 + Math.sin(elapsed * 8) * 0.14;
-          tapRing.scale.setScalar(pulseScale);
-          tapRingMat.opacity = tapRingLife * 0.85;
-        } else if (tapRingMat.opacity !== 0) {
-          tapRingMat.opacity = 0;
+          petalInst.instanceMatrix.needsUpdate = true;
         }
 
-        // 9) Progress-Lit 6 Toro Stepping-Stone Lanterns (brightest in evening & night!)
-        const litCount = litLanternsRef.current;
-        const lampBoost = 0.42 + currentPalette.lamps * 0.58;
-        for (let i = 0; i < toroItems.length; i++) {
-          const item = toroItems[i];
-          const target = i < litCount ? 1 : 0;
-          item.glow = THREE.MathUtils.damp(item.glow, target, 4.2, dt);
-          const flick = 0.92 + Math.sin(elapsed * 4.2 + i * 1.5) * 0.08;
-          item.haloMat.opacity = item.glow * 0.78 * lampBoost * flick;
-          item.haloSprite.scale.setScalar(item.glow > 0.02 ? 1.52 * item.glow * flick : 0.001);
-          item.poolMat.opacity = item.glow * 0.42 * currentPalette.lamps * flick;
-          item.coreMat.color.set(item.glow > 0.25 ? '#FFD47D' : '#3C4256');
-        }
-
-        // 10) 260 Lush Swirling 3D Pink Sakura Petals across the whole village
-        const gust = Math.sin(elapsed * 0.55) * 0.25;
-        for (let i = 0; i < petalCount; i++) {
-          const p = petals[i];
-          p.x += (p.vx + gust + Math.sin(elapsed * 1.3 + p.phase) * 0.22) * dt;
-          p.y += (p.vy + Math.cos(elapsed * 1.8 + p.phase) * 0.08) * dt;
-          p.z += (p.vz + Math.cos(elapsed * 0.95 + p.phase) * 0.16) * dt;
-          p.rx += dt * p.spinX;
-          p.ry += dt * p.spinY;
-          p.rz += dt * p.spinZ;
-
-          if (p.y < 0.06 || p.x > 19) {
-            p.x = -19 + Math.random() * 28;
-            p.y = 6.5 + Math.random() * 5.0;
-            p.z = -14 + Math.random() * 30;
-          }
-          dummy.position.set(p.x, p.y, p.z);
-          dummy.rotation.set(p.rx, p.ry, p.rz);
-          dummy.scale.setScalar(p.scale);
-          dummy.updateMatrix();
-          petalInst.setMatrixAt(i, dummy.matrix);
-        }
-        petalInst.instanceMatrix.needsUpdate = true;
-
-        // 11) 48 Celebration Sparkles around Student Avatar
+        // 7) 48 Celebration Sparkles around Student Avatar
         let sparkDirty = false;
         for (let i = 0; i < sparkCount; i++) {
           const s = sparks[i];
@@ -1756,8 +2749,9 @@ export function KaigoWorld3D({
           renderer.setAnimationLoop(tickFrame);
         } else {
           heldKeys.clear();
-          hideJoystick();
+          resetCanvasDrag();
           navigator.stop();
+          owAutoWaypoints = [];
           renderer.setAnimationLoop(null);
         }
       };
@@ -1771,10 +2765,13 @@ export function KaigoWorld3D({
       disposed = true;
       triggerEffectRef.current = null;
       triggerWalkRef.current = null;
+      triggerOwCmdRef.current = null;
       syncPauseRef.current = null;
       refreshSignsRef.current = null;
       syncDaytimeRef.current = null;
       syncTalkingNpcRef.current = null;
+      syncTalkingOpenNpcRef.current = null;
+      syncProStatusRef.current = null;
 
       cleanupListeners.forEach((fn) => fn());
       resizeObserver?.disconnect();
@@ -1785,6 +2782,8 @@ export function KaigoWorld3D({
         timer.dispose();
       }
 
+      interiorEngine?.dispose();
+      owManager?.dispose();
       propsBundle?.dispose();
       npcsBundle?.dispose();
       toonKit.dispose();
@@ -1830,22 +2829,25 @@ export function KaigoWorld3D({
 
   const ariaLabel =
     lang === 'my'
-      ? 'ကျိုတိုလေ့လာရေးမြို့ ၃D မြေပုံ — လမ်းလျှောက်၍ အဆောက်အဦများနှင့် ဇာတ်ကောင်များထံ သွားရောက်ပါ'
-      : 'Kyoto Study Town 3D Walkable Map — walk around, talk with characters, and enter buildings';
+      ? 'ကျိုတိုလေ့လာရေးမြို့နှင့် ၆ မြို့ Open World ၃D မြေပုံ — လမ်းလျှောက်၍ အဆောက်အဦများနှင့် ဇာတ်ကောင်များထံ သွားရောက်ပါ'
+      : 'Kyoto Study Town & 6-Town Open World 3D Map — walk around, enter multi-floor buildings, and talk with characters';
 
   const isTownVisible = activeStation === 'home';
-  const showSunGlare = isTownVisible && overlayLook.glareOpacity > 0.04;
+  const showSunGlare = isTownVisible && !inInteriorRender && overlayLook.glareOpacity > 0.04;
   const beamAngle = overlayLook.glareXPercent > 50 ? -28 : 26;
 
   return (
     <div
+      ref={rootWrapRef}
+      data-testid="kaigo-world-3d"
+      data-camera-mode="birdseye"
+      data-current-town="town0"
       className="relative w-full h-full overflow-hidden select-none"
       style={{
         background: `linear-gradient(180deg, ${overlayLook.skyZenith} 0%, ${overlayLook.skyMid} 44%, ${overlayLook.skyHorizon} 74%, #1A1E29 100%)`,
       }}
     >
       {webglFailed ? (
-        /* Graceful no-GPU interactive Kyoto Town fallback (zero emojis!) */
         <div className="absolute inset-0 flex flex-col items-center justify-center p-6 gap-4">
           <div className="text-center max-w-sm">
             <h2 className="font-my-display text-xl font-bold text-[#F5F2EC]">
@@ -1886,14 +2888,13 @@ export function KaigoWorld3D({
             aria-label={ariaLabel}
           />
 
-          {/* True Diagonal Optical Sun Glare: Soft Volumetric Golden Sunbeams + Lower-Opposite Quadrant Lens Bokeh (ZERO second sun!) */}
+          {/* Volumetric Diagonal Sun Glare (outdoors only) */}
           {showSunGlare && (
             <div
               className="absolute inset-0 pointer-events-none overflow-hidden transition-opacity duration-700"
               style={{ opacity: overlayLook.glareOpacity }}
               aria-hidden="true"
             >
-              {/* Volumetric diagonal golden sunbeams radiating cleanly from the single 3D sky sun */}
               <div
                 className="absolute w-[18vmax] h-[96vmax] origin-top sun-glare-breathe"
                 style={{
@@ -1916,7 +2917,6 @@ export function KaigoWorld3D({
                   mixBlendMode: 'screen',
                 }}
               />
-              {/* True cinema lens-axis optical flare ghosts (in center & lower-opposite quadrant, far from sun disc!) */}
               {[1.06, 1.36, 1.62].map((s, idx) => {
                 const lx = overlayLook.glareXPercent + (50 - overlayLook.glareXPercent) * s;
                 const ly = overlayLook.glareYPercent + (50 - overlayLook.glareYPercent) * s;
@@ -1954,8 +2954,8 @@ export function KaigoWorld3D({
             />
           )}
 
-          {/* Lush Foreground Falling Pink Sakura Petals drifting gently across the whole screen */}
-          {isTownVisible && (
+          {/* Foreground Falling Pink Sakura Petals (outdoors only) */}
+          {isTownVisible && !inInteriorRender && (
             <div className="absolute inset-0 pointer-events-none overflow-hidden z-[15]" aria-hidden="true">
               {SCREEN_SAKURA_PETALS.map((petal, idx) => (
                 <svg
@@ -1983,10 +2983,48 @@ export function KaigoWorld3D({
             </div>
           )}
 
-          {/* Floating Thumb Joystick (appears wherever user drags on canvas) */}
+          {/* Bird's-Eye Town 0 Floating Thumb Joystick */}
           <div ref={joyRingRef} className="joy-ring" aria-hidden="true">
             <div ref={joyKnobRef} className="joy-knob" />
           </div>
+
+          {/* LOCKED Virtual Joystick in 1 Fixed Bottom-Left Thumb Zone (left: 18px, bottom: 96px) */}
+          {isTownVisible && showLockedJoy && interactive && (
+            <div
+              ref={lockedJoyBaseRef}
+              data-testid="locked-joystick"
+              onPointerDown={handleLockedJoyDown}
+              onPointerMove={handleLockedJoyMove}
+              onPointerUp={handleLockedJoyEnd}
+              onPointerCancel={handleLockedJoyEnd}
+              aria-label={lang === 'my' ? 'လမ်းလျှောက်ရန် ဂျွိုင်းစတစ်' : 'Locked Movement Joystick'}
+              style={{
+                position: 'fixed',
+                left: '18px',
+                bottom: '96px',
+                width: '116px',
+                height: '116px',
+                touchAction: 'none',
+              }}
+              className="z-30 rounded-full border-2 border-[#F0B44C]/65 bg-[#12141A]/62 backdrop-blur-md shadow-2xl flex items-center justify-center cursor-grab active:cursor-grabbing no-print"
+            >
+              {/* Subtle directional compass notches */}
+              <span className="absolute top-2.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#F0B44C]/55 pointer-events-none" />
+              <span className="absolute bottom-2.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#F5F2EC]/30 pointer-events-none" />
+              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#F5F2EC]/30 pointer-events-none" />
+              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#F5F2EC]/30 pointer-events-none" />
+              {/* Glowing Thumb Knob */}
+              <div
+                ref={lockedJoyKnobRef}
+                className="w-12 h-12 rounded-full border-2 border-[#FFF8E8]/85 shadow-lg pointer-events-none will-change-transform"
+                style={{
+                  background:
+                    'radial-gradient(circle at 35% 30%, #FFE09E 0%, #F0B44C 68%, #B87B1F 100%)',
+                  boxShadow: '0 4px 16px rgba(240, 180, 76, 0.45)',
+                }}
+              />
+            </div>
+          )}
         </>
       )}
     </div>

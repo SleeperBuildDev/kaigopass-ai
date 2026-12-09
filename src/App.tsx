@@ -84,11 +84,33 @@ import {
   type WorldStation,
   type WorldEffectSignal,
   type WalkTargetCommand,
+  type OpenWorldCommand,
   type PlayerMapSnapshot,
   type DayPeriodMode,
   type ResolvedDayPeriod,
 } from './components/KaigoWorld3D';
 import type { NpcProfile } from './components/kaigoNpcs';
+import {
+  OpenWorldHud,
+  loadOpenWorldProgress,
+  saveOpenWorldProgress,
+  type ActiveInteriorState,
+  type CameraViewMode,
+  type LivePopupEventState,
+  type OpenWorldProgress,
+  type TravelSpeedMode,
+} from './components/OpenWorldHud';
+import {
+  TOWN_MAP,
+  type BuildingDoorDef,
+  type PopupEventDef,
+  type ProBlockadeDef,
+  type SituationQuestDef,
+  type TownId,
+  type WorldNpcDef,
+} from './openworld/worldTypes';
+import type { InteriorScrollDef } from './openworld/interiorEngine';
+import { playOpenWorldVoice, stopOpenWorldVoice } from './openworld/openWorldAudio';
 import { InstallSheet } from './components/InstallSheet';
 import { AuthModal } from './components/AuthModal';
 import { ExamSimulator, EXAM_SECTORS } from './components/ExamSimulator';
@@ -282,6 +304,24 @@ export default function App() {
   const irisOpenTimerRef = useRef<number | null>(null);
   const earnedInsideRef = useRef<'correct' | 'levelup' | null>(null);
 
+  // 20x Streamed Open-World RPG, GTA Camera, Multi-Floor Interiors, Events & Pro Blockades
+  const [owProgress, setOwProgress] = useState<OpenWorldProgress>(() => loadOpenWorldProgress());
+  const [currentTown, setCurrentTown] = useState<TownId>('town0');
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>('auto');
+  const [effectiveCamera, setEffectiveCamera] = useState<'birdseye' | 'gta'>('birdseye');
+  const [speedMode, setSpeedMode] = useState<TravelSpeedMode>('walk');
+  const [nearbyOpenDoor, setNearbyOpenDoor] = useState<BuildingDoorDef | null>(null);
+  const [nearbyOpenNpc, setNearbyOpenNpc] = useState<WorldNpcDef | null>(null);
+  const [activeOpenNpc, setActiveOpenNpc] = useState<WorldNpcDef | null>(null);
+  const [activeInterior, setActiveInterior] = useState<ActiveInteriorState | null>(null);
+  const [liveEvent, setLiveEvent] = useState<LivePopupEventState | null>(null);
+  const [activeEventChallenge, setActiveEventChallenge] = useState<PopupEventDef | null>(null);
+  const [activeBlockade, setActiveBlockade] = useState<ProBlockadeDef | null>(null);
+  const [busMapOpen, setBusMapOpen] = useState(false);
+  const [townArrivalBanner, setTownArrivalBanner] = useState<TownId | null>(null);
+  const townBannerTimerRef = useRef<number | null>(null);
+  const [openWorldCommand, setOpenWorldCommand] = useState<OpenWorldCommand | null>(null);
+
   // Modals & Drawers
   const [installOpen, setInstallOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -309,6 +349,20 @@ export default function App() {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
 
   const isMy = lang === 'my';
+  const isPro = Boolean(student?.is_pro);
+  const inOpenWorld = currentTown !== 'town0' || playerSnap.z > 19.5;
+
+  const collectedScrollIds = useMemo<ReadonlySet<string>>(() => {
+    const s = new Set<string>();
+    for (const [k, v] of Object.entries(owProgress.collectedScrolls)) {
+      if (v) s.add(k);
+    }
+    return s;
+  }, [owProgress.collectedScrolls]);
+
+  const sendOpenWorldCmd = useCallback((cmd: Omit<OpenWorldCommand, 'seq'>) => {
+    setOpenWorldCommand((prev) => ({ ...cmd, seq: (prev?.seq || 0) + 1 }));
+  }, []);
 
   const allQuestions = useMemo<SSWQuestion[]>(() => {
     if (customQs.length === 0) return baseQuestions;
@@ -401,7 +455,9 @@ export default function App() {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
       if (irisOpenTimerRef.current !== null) window.clearTimeout(irisOpenTimerRef.current);
+      if (townBannerTimerRef.current !== null) window.clearTimeout(townBannerTimerRef.current);
       stopVoice();
+      stopOpenWorldVoice();
       kyotoBgm.dispose();
     };
   }, []);
@@ -470,6 +526,11 @@ export default function App() {
   const handleEnterBuilding = useCallback(
     (building: BuildingId) => {
       unlockAudio();
+      stopOpenWorldVoice();
+      setActiveOpenNpc(null);
+      setActiveEventChallenge(null);
+      setActiveBlockade(null);
+      setBusMapOpen(false);
       playDoorOpen();
       earnedInsideRef.current = null;
       runIrisTransition(building, () => {
@@ -529,6 +590,63 @@ export default function App() {
     if (clip) {
       playVoice(clip, { delayMs: npc.id === 'mochi_shiba' ? 320 : 120 });
     }
+  }, []);
+
+  const handleTownChange = useCallback((newTown: TownId) => {
+    setCurrentTown(newTown);
+    setHasMoved(true);
+    setOwProgress((prev) => {
+      if (prev.discoveredTowns[newTown]) return prev;
+      const next: OpenWorldProgress = {
+        ...prev,
+        discoveredTowns: { ...prev.discoveredTowns, [newTown]: true },
+      };
+      saveOpenWorldProgress(next);
+      return next;
+    });
+
+    if (newTown !== 'town0') {
+      if (townBannerTimerRef.current !== null) {
+        window.clearTimeout(townBannerTimerRef.current);
+      }
+      setTownArrivalBanner(newTown);
+      townBannerTimerRef.current = window.setTimeout(() => {
+        setTownArrivalBanner(null);
+        townBannerTimerRef.current = null;
+      }, 3200);
+
+      const meta = TOWN_MAP[newTown];
+      playOpenWorldVoice(meta.arrivalClipId, {
+        townId: newTown,
+        fallbackJa: meta.arrivalJa,
+      });
+    } else {
+      setTownArrivalBanner(null);
+    }
+  }, []);
+
+  const handleTalkOpenNpc = useCallback((npc: WorldNpcDef) => {
+    unlockAudio();
+    if (npc.appearance.kind === 'shiba') {
+      playBark();
+    } else {
+      playNpcPop();
+    }
+    setHasMoved(true);
+    setActiveOpenNpc(npc);
+  }, []);
+
+  const handleToggleCameraMode = useCallback(() => {
+    setCameraMode((prev) => {
+      if (prev === 'auto') {
+        return effectiveCamera === 'gta' ? 'birdseye' : 'gta';
+      }
+      return prev === 'gta' ? 'birdseye' : 'gta';
+    });
+  }, [effectiveCamera]);
+
+  const handleCycleSpeedMode = useCallback(() => {
+    setSpeedMode((prev) => (prev === 'walk' ? 'sprint' : prev === 'sprint' ? 'bike' : 'walk'));
   }, []);
 
   const handleUnitCompleted = useCallback((sectorId: string, scorePct: number) => {
@@ -616,6 +734,75 @@ export default function App() {
       });
     },
     [showToastNotice, station, triggerWorldEffect],
+  );
+
+  const handleCompleteSituationQuest = useCallback(
+    (quest: SituationQuestDef) => {
+      let firstClear = false;
+      setOwProgress((prev) => {
+        if (prev.completedQuests[quest.id]) return prev;
+        firstClear = true;
+        const next: OpenWorldProgress = {
+          ...prev,
+          completedQuests: { ...prev.completedQuests, [quest.id]: true },
+          yen: prev.yen + quest.yenReward,
+        };
+        saveOpenWorldProgress(next);
+        return next;
+      });
+      if (firstClear) {
+        handleGameEvent('correct', quest.xpReward);
+      }
+    },
+    [handleGameEvent],
+  );
+
+  const handleCompletePopupEvent = useCallback(
+    (evt: PopupEventDef) => {
+      setOwProgress((prev) => {
+        const next: OpenWorldProgress = {
+          ...prev,
+          completedEvents: { ...prev.completedEvents, [evt.id]: true },
+          yen: prev.yen + evt.yenReward,
+        };
+        saveOpenWorldProgress(next);
+        return next;
+      });
+      handleGameEvent('levelup', evt.xpReward);
+      sendOpenWorldCmd({ type: 'complete_event', passed: true });
+    },
+    [handleGameEvent, sendOpenWorldCmd],
+  );
+
+  const handleCollectScroll = useCallback(
+    (scroll: InteriorScrollDef) => {
+      let newlyCollected = false;
+      setOwProgress((prev) => {
+        if (prev.collectedScrolls[scroll.id]) return prev;
+        newlyCollected = true;
+        const next: OpenWorldProgress = {
+          ...prev,
+          collectedScrolls: { ...prev.collectedScrolls, [scroll.id]: true },
+        };
+        saveOpenWorldProgress(next);
+        return next;
+      });
+      if (newlyCollected) {
+        handleGameEvent('correct', scroll.xpReward);
+        showToastNotice(
+          {
+            kind: 'levelup',
+            xp: scroll.xpReward,
+            level: rankInfo.level,
+            titleJp: scroll.kanji,
+            titleMy: scroll.meaningMy,
+            titleEn: scroll.meaningEn,
+          },
+          2800,
+        );
+      }
+    },
+    [handleGameEvent, rankInfo.level, showToastNotice],
   );
 
   // Auto-award NPC tip XP once the player reaches the final dialogue line
@@ -795,15 +982,25 @@ export default function App() {
           recommendedBuilding={recommendedBuilding}
           dayPeriod={dayPeriod}
           activeNpcId={activeNpc?.id ?? null}
+          activeOpenNpcId={activeOpenNpc?.id ?? null}
+          isPro={isPro}
+          cameraMode={cameraMode}
+          speedMode={speedMode}
+          collectedScrollIds={collectedScrollIds}
           effectSignal={effectSignal}
           walkCommand={walkCommand}
+          openWorldCommand={openWorldCommand}
           interactive={
             station === 'home' &&
             hasJoinedTown &&
             !installOpen &&
             !authOpen &&
             !profileOpen &&
-            !activeNpc
+            !activeNpc &&
+            !activeOpenNpc &&
+            !activeEventChallenge &&
+            !activeBlockade &&
+            !busMapOpen
           }
           onEnterBuilding={handleEnterBuilding}
           onNearbyBuildingChange={setNearbyBuilding}
@@ -811,6 +1008,16 @@ export default function App() {
           onDayPeriodResolved={setResolvedPeriod}
           onTalkNpc={handleTalkNpc}
           onNearbyNpcChange={setNearbyNpc}
+          onTownChange={handleTownChange}
+          onEffectiveCameraChange={setEffectiveCamera}
+          onNearbyOpenDoorChange={setNearbyOpenDoor}
+          onNearbyOpenNpcChange={setNearbyOpenNpc}
+          onTalkOpenNpc={handleTalkOpenNpc}
+          onInteriorChange={setActiveInterior}
+          onCollectScroll={handleCollectScroll}
+          onHitProBlockade={setActiveBlockade}
+          onLiveEventUpdate={setLiveEvent}
+          onOpenEventChallenge={setActiveEventChallenge}
           onSelectStation={(st) => {
             if (st !== 'home') handleEnterBuilding(st);
           }}
@@ -1016,40 +1223,82 @@ export default function App() {
             </div>
           </header>
 
-          {/* 2. Tiny Corner Town Radar Minimap (72x72px, aligned to orthogonal town grid) */}
-          <div
-            aria-hidden="true"
-            className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/82 backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
-          >
-            <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
-              {/* Orthogonal Kyoto Village Roads */}
-              <line x1="36" y1="14" x2="36" y2="62" stroke="#2E3342" strokeWidth="2.2" />
-              <line x1="12" y1="40" x2="60" y2="40" stroke="#2E3342" strokeWidth="2.2" />
-              <line x1="12" y1="54" x2="60" y2="54" stroke="#2E3342" strokeWidth="2" />
-              <circle cx="36" cy="40" r="4.8" fill="#1B1E27" stroke="#2E3342" strokeWidth="1.5" />
+          {/* 2. Tiny Corner Town / 6-Town Open-World Radar Minimap (hidden inside 3D interiors) */}
+          {!activeInterior && !inOpenWorld && (
+            <div
+              aria-hidden="true"
+              className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/82 backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
+            >
+              <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+                {/* Orthogonal Kyoto Village Roads */}
+                <line x1="36" y1="14" x2="36" y2="66" stroke="#2E3342" strokeWidth="2.2" />
+                <line x1="12" y1="40" x2="60" y2="40" stroke="#2E3342" strokeWidth="2.2" />
+                <line x1="12" y1="54" x2="60" y2="54" stroke="#2E3342" strokeWidth="2" />
+                <circle cx="36" cy="40" r="4.8" fill="#1B1E27" stroke="#2E3342" strokeWidth="1.5" />
+                {/* South Open-World Gateway Arrow Indicator */}
+                <polygon points="36,70 32,64 40,64" fill="#28C295" />
 
-              {/* 5 Colored Building Dots */}
-              {TOWN_BUILDINGS.map((b) => {
-                const cx = toMiniX(b.mapX);
-                const cy = toMiniY(b.mapZ);
-                const isRec = b.id === recommendedBuilding;
-                return (
-                  <g key={b.id}>
-                    {isRec && (
-                      <circle cx={cx} cy={cy} r="5.5" fill={b.accent} fillOpacity="0.28" />
-                    )}
-                    <circle cx={cx} cy={cy} r="3.4" fill={b.accent} />
-                  </g>
-                );
-              })}
+                {/* 5 Colored Building Dots */}
+                {TOWN_BUILDINGS.map((b) => {
+                  const cx = toMiniX(b.mapX);
+                  const cy = toMiniY(b.mapZ);
+                  const isRec = b.id === recommendedBuilding;
+                  return (
+                    <g key={b.id}>
+                      {isRec && (
+                        <circle cx={cx} cy={cy} r="5.5" fill={b.accent} fillOpacity="0.28" />
+                      )}
+                      <circle cx={cx} cy={cy} r="3.4" fill={b.accent} />
+                    </g>
+                  );
+                })}
 
-              {/* Live Player Dot & Heading Pointer */}
-              <g transform={`translate(${playerMiniX}, ${playerMiniY}) rotate(${playerDeg})`}>
-                <polygon points="0,6 -3,-2 3,-2" fill="#F5F2EC" fillOpacity="0.88" />
-                <circle cx="0" cy="0" r="2.8" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.2" />
-              </g>
-            </svg>
-          </div>
+                {/* Live Player Dot & Heading Pointer */}
+                <g transform={`translate(${playerMiniX}, ${playerMiniY}) rotate(${playerDeg})`}>
+                  <polygon points="0,6 -3,-2 3,-2" fill="#F5F2EC" fillOpacity="0.88" />
+                  <circle cx="0" cy="0" r="2.8" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.2" />
+                </g>
+              </svg>
+            </div>
+          )}
+
+          {!activeInterior && inOpenWorld && (
+            <button
+              type="button"
+              onClick={() => {
+                playClick();
+                setBusMapOpen(true);
+              }}
+              aria-label="Open 6-Town Kyoto Radar Map"
+              className="fixed top-16 right-3 z-25 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/86 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/12 shadow-lg cursor-pointer no-print overflow-hidden transition"
+            >
+              <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+                {/* 6-Town Open-World District Blocks */}
+                <rect x="29" y="4" width="14" height="9" rx="2" fill="#F0B44C" fillOpacity="0.32" stroke="#F0B44C" strokeWidth="0.9" />
+                <rect x="6" y="16" width="19" height="22" rx="3" fill="#4FA8D8" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#4FA8D8" strokeWidth="0.9" />
+                <rect x="27" y="16" width="18" height="22" rx="3" fill="#28C295" fillOpacity="0.34" stroke="#28C295" strokeWidth="1.1" />
+                <rect x="47" y="16" width="19" height="22" rx="3" fill="#FF7058" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#FF7058" strokeWidth="0.9" />
+                <rect x="27" y="41" width="18" height="23" rx="3" fill="#6C8CE8" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#6C8CE8" strokeWidth="0.9" />
+                <rect x="47" y="41" width="19" height="23" rx="3" fill="#E06060" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#E06060" strokeWidth="0.9" />
+                {/* Live Event Ping */}
+                {liveEvent && (() => {
+                  const ex = Math.max(6, Math.min(66, 36 + (liveEvent.event.rallyPos[0] / 176) * 30));
+                  const ey = Math.max(6, Math.min(66, 12 + (liveEvent.event.rallyPos[2] / 258) * 52));
+                  return <circle cx={ex} cy={ey} r="3.4" fill="#E5534B" stroke="#FFF8F7" strokeWidth="1" />;
+                })()}
+                {/* Live Player Dot across all 6 Towns */}
+                {(() => {
+                  const px = Math.max(6, Math.min(66, 36 + (playerSnap.x / 176) * 30));
+                  const py = Math.max(6, Math.min(66, 12 + (playerSnap.z / 258) * 52));
+                  return (
+                    <g transform={`translate(${px.toFixed(1)}, ${py.toFixed(1)})`}>
+                      <circle cx="0" cy="0" r="3.2" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.3" />
+                    </g>
+                  );
+                })()}
+              </svg>
+            </button>
+          )}
 
           {/* 3A. Doorway Entry Prompt Card (when standing near a building door and not in NPC dialogue) */}
           {nearbyMeta && !activeNpc && (
@@ -1411,8 +1660,8 @@ export default function App() {
             </div>
           )}
 
-          {/* 4. Bottom Town Walk Dock + Quiet One-Line Hint (hidden while welcome card or NPC Dialogue Sheet is open) */}
-          {hasJoinedTown && !activeNpc && (
+          {/* 4. Bottom Town 0 Walk Dock (hidden in Open World, 3D Interiors, GTA mode, or when dialogs are open) */}
+          {hasJoinedTown && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
@@ -1467,6 +1716,49 @@ export default function App() {
                 </nav>
               </div>
             </div>
+          )}
+
+          {/* 5. Streamed 6-Town Open World HUD, Multi-Floor Switcher, Live Events, Situations & Pro Blockades */}
+          {hasJoinedTown && !activeNpc && (
+            <OpenWorldHud
+              lang={lang}
+              isPro={isPro}
+              currentTown={currentTown}
+              inOpenWorld={inOpenWorld}
+              cameraMode={cameraMode}
+              effectiveCamera={effectiveCamera}
+              speedMode={speedMode}
+              progress={owProgress}
+              nearbyOpenDoor={nearbyOpenDoor}
+              nearbyOpenNpc={nearbyOpenNpc}
+              activeInterior={activeInterior}
+              liveEvent={liveEvent}
+              townArrivalBanner={townArrivalBanner}
+              activeOpenNpc={activeOpenNpc}
+              activeEventChallenge={activeEventChallenge}
+              activeBlockade={activeBlockade}
+              busMapOpen={busMapOpen}
+              onCycleSpeedMode={handleCycleSpeedMode}
+              onToggleCameraMode={handleToggleCameraMode}
+              onEnterOpenDoor={(door) => sendOpenWorldCmd({ type: 'enter_door', door })}
+              onExitInterior={() => sendOpenWorldCmd({ type: 'exit_interior' })}
+              onSwitchInteriorFloor={(floor) => sendOpenWorldCmd({ type: 'switch_floor', floor })}
+              onTalkOpenNpc={handleTalkOpenNpc}
+              onCloseOpenNpc={() => setActiveOpenNpc(null)}
+              onGuideToEvent={() => sendOpenWorldCmd({ type: 'guide_to_event' })}
+              onOpenEventChallenge={() => {
+                if (liveEvent) setActiveEventChallenge(liveEvent.event);
+              }}
+              onCloseEventChallenge={() => setActiveEventChallenge(null)}
+              onCompleteSituationQuest={handleCompleteSituationQuest}
+              onCompletePopupEvent={handleCompletePopupEvent}
+              onCloseBlockade={() => setActiveBlockade(null)}
+              onOpenProUpgrade={() => handleEnterBuilding('pro')}
+              onToggleBusMap={setBusMapOpen}
+              onFastTravelTown={(townId) => sendOpenWorldCmd({ type: 'fast_travel', townId })}
+              onSelectLockedTown={(blk) => setActiveBlockade(blk)}
+              onWalkSouthToOpenWorld={() => sendOpenWorldCmd({ type: 'walk_south_to_openworld' })}
+            />
           )}
         </>
       )}
