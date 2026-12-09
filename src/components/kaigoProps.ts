@@ -1279,9 +1279,66 @@ export function buildTownProps(kit: ToonKit, onBirdStartle?: () => void): TownPr
   addFenceRun(16.2, -12.9, 16.2, 0.6);
   addFenceRun(16.2, 4.4, 16.2, 9.6);
   addFenceRun(16.2, 13.3, 16.2, 15.6);
-  // South boundary flanking the Southern Welcome Torii Gate
+  // South boundary flanking the Southern Ceremonial Gate Pillars
   addFenceRun(-16.2, 15.6, -3.9, 15.6);
   addFenceRun(3.9, 15.6, 16.2, 15.6);
+
+  // 7g-bis. Lush Southern Meadow Garden (z = 16.6 .. 22.8) so mobile portrait bottom third is rich & scenic!
+  const southShrubs: ReadonlyArray<[number, number, string, number]> = [
+    [-4.6, 17.4, '#8A9BF0', 1.05],
+    [-6.2, 18.1, '#E67A98', 1.15],
+    [-2.9, 18.8, '#80B6EE', 0.95],
+    [4.6, 17.4, '#E67A98', 1.05],
+    [6.2, 18.1, '#B488E8', 1.15],
+    [2.9, 18.8, '#7DB8E8', 0.95],
+    [-4.2, 20.6, '#EC89A5', 1.2],
+    [4.2, 20.6, '#8A9BF0', 1.2],
+    [-8.4, 17.6, '#9B8AE8', 1.1],
+    [8.4, 17.6, '#E67A98', 1.1],
+  ];
+  for (let i = 0; i < southShrubs.length; i++) {
+    const [bx, bz, bloom, sc] = southShrubs[i];
+    propCount += 1;
+    staticVox.box(bx, 0.24 * sc, bz, 0.82 * sc, 0.48 * sc, 0.78 * sc, jitter('#356648', 0.08, 900 + i));
+    staticVox.box(bx + 0.14 * sc, 0.48 * sc, bz + 0.08 * sc, 0.24 * sc, 0.2 * sc, 0.24 * sc, bloom);
+    staticVox.box(bx - 0.18 * sc, 0.44 * sc, bz - 0.1 * sc, 0.22 * sc, 0.18 * sc, 0.22 * sc, bloom);
+    shadowSpecs.push({ x: bx, z: bz, rx: 0.55 * sc, rz: 0.52 * sc });
+  }
+  // Flanking Southern Sakura & Autumn Maple Trees + Stone Approach Lanterns
+  const southTrees: ReadonlyArray<[number, number, string, string, number]> = [
+    [-5.8, 19.6, '#F5ACC1', '#FAD0DC', 1.05],
+    [5.8, 19.6, '#F5ACC1', '#FAD0DC', 1.05],
+    [-9.2, 20.2, '#D95338', '#EE7B4A', 0.98],
+    [9.2, 20.2, '#D95338', '#EE7B4A', 0.98],
+    [-3.6, 22.0, '#F5ACC1', '#FFE0EC', 1.12],
+    [3.6, 22.0, '#F5ACC1', '#FFE0EC', 1.12],
+  ];
+  for (let i = 0; i < southTrees.length; i++) {
+    const [tx, tz, cMain, cHi, sc] = southTrees[i];
+    propCount += 1;
+    staticVox.cyl(tx, 0, 2.0 * sc, tz, 0.2 * sc, KYOTO.woodDark, 6, 0.14 * sc);
+    staticVox.box(tx, 2.35 * sc, tz, 2.15 * sc, 1.05 * sc, 1.95 * sc, cMain);
+    staticVox.box(tx - 0.28 * sc, 2.85 * sc, tz + 0.15 * sc, 1.42 * sc, 0.72 * sc, 1.38 * sc, cHi);
+    staticVox.box(tx + 0.34 * sc, 2.55 * sc, tz - 0.22 * sc, 1.22 * sc, 0.65 * sc, 1.18 * sc, cMain);
+    shadowSpecs.push({ x: tx, z: tz, rx: 1.25 * sc, rz: 1.15 * sc });
+  }
+  // Pair of warm southern approach stone toro lanterns + mossy boulders
+  for (const sx of [-2.45, 2.45]) {
+    propCount += 1;
+    const lz = 18.9;
+    staticVox.cyl(sx, 0, 0.24, lz, 0.32, KYOTO.stoneDark, 6, 0.24);
+    staticVox.cyl(sx, 0.24, 0.84, lz, 0.12, KYOTO.stone, 6, 0.1);
+    staticVox.cyl(sx, 0.84, 0.98, lz, 0.28, KYOTO.stoneLight, 6, 0.2);
+    glowVox.box(sx, 1.12, lz, 0.2, 0.24, 0.2, '#FFE090');
+    staticVox.cyl(sx, 1.24, 1.5, lz, 0.44, KYOTO.roof, 6, 0.1);
+    poolSpecs.push({ x: sx, z: lz, r: 1.8 });
+    shadowSpecs.push({ x: sx, z: lz, rx: 0.45, rz: 0.45 });
+  }
+  for (const [rx, rz, sc] of [[-3.3, 17.2, 0.52], [3.3, 17.2, 0.48], [-5.2, 21.4, 0.6], [5.2, 21.4, 0.55]]) {
+    propCount += 1;
+    staticVox.box(rx, 0.18 * sc, rz, 0.85 * sc, 0.42 * sc, 0.72 * sc, KYOTO.stone);
+    staticVox.box(rx + 0.1 * sc, 0.36 * sc, rz, 0.48 * sc, 0.2 * sc, 0.46 * sc, '#4D7D58');
+  }
 
   // ==========================================================================
   // Finalize Merged Static Props Mesh (1 Mesh + 1 Outline = 2 draw calls!)
@@ -1321,6 +1378,9 @@ export function buildTownProps(kit: ToonKit, onBirdStartle?: () => void): TownPr
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   ownedMats.push(poolMat);
   const lanternPoolInst = new THREE.InstancedMesh(poolGeo, poolMat, poolSpecs.length);
@@ -1333,7 +1393,7 @@ export function buildTownProps(kit: ToonKit, onBirdStartle?: () => void): TownPr
   const _s = new THREE.Vector3();
   for (let i = 0; i < poolSpecs.length; i++) {
     const ps = poolSpecs[i];
-    _m.makeScale(ps.r * 2, 1, ps.r * 2).setPosition(ps.x, 0.024, ps.z);
+    _m.makeScale(ps.r * 2, 1, ps.r * 2).setPosition(ps.x, 0.054, ps.z);
     lanternPoolInst.setMatrixAt(i, _m);
   }
   lanternPoolInst.instanceMatrix.needsUpdate = true;
@@ -1440,7 +1500,7 @@ export function buildTownProps(kit: ToonKit, onBirdStartle?: () => void): TownPr
   propShadowInst.raycast = () => {};
   for (let i = 0; i < shadowSpecs.length; i++) {
     const ss = shadowSpecs[i];
-    _m.makeScale(ss.rx * 2, 1, ss.rz * 2).setPosition(ss.x, 0.013, ss.z);
+    _m.makeScale(ss.rx * 2, 1, ss.rz * 2).setPosition(ss.x, 0.014, ss.z);
     propShadowInst.setMatrixAt(i, _m);
   }
   propShadowInst.instanceMatrix.needsUpdate = true;

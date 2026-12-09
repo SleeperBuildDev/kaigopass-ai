@@ -1,5 +1,7 @@
-// Procedural 4-Cycle Kyoto Background Music Engine (inspired by WriterMaya's music.js)
-// Zero external music files, silky Web Audio synthesis with soft room reverb & automatic voice ducking!
+// Hybrid Kyoto 4-Cycle Background Music Engine:
+// 1) Automatically plays custom seamless-looping Gemini MP3 songs placed in public/audio/bgm/
+//    and listed in public/audio/bgm/tracks.json (with smooth crossfade & automatic voice ducking!)
+// 2) Gracefully uses subtle procedural Kyoto lo-fi synthesis whenever a custom MP3 slot is empty.
 
 import {
   getAudioContextAndBus,
@@ -11,8 +13,9 @@ import {
 } from './gameAudio';
 import type { ResolvedDayPeriod } from '../components/kaigoDaytime';
 
+type TrackManifest = Partial<Record<ResolvedDayPeriod, string | null>>;
+
 interface SongSpec {
-  name: string;
   bpm: number;
   swing: number;
   seed: number;
@@ -23,109 +26,56 @@ interface SongSpec {
   leadVol: number;
   padVol: number;
   bassVol: number;
-  softPerc: boolean;
 }
 
-const SONGS: Record<ResolvedDayPeriod, SongSpec> = {
+const FALLBACK_SONGS: Record<ResolvedDayPeriod, SongSpec> = {
   morning: {
-    name: 'Sakura Dawn',
-    bpm: 84,
+    bpm: 80,
     swing: 0,
     seed: 19,
-    // Dmaj9 -> Bm7 -> Gmaj7 -> A6 (Japanese pastoral dawn feel)
-    chords: [
-      [62, 66, 69, 73],
-      [59, 62, 66, 69],
-      [55, 59, 62, 66],
-      [57, 61, 64, 69],
-    ],
+    chords: [[62, 66, 69, 73], [59, 62, 66, 69], [55, 59, 62, 66], [57, 61, 64, 69]],
     scale: [62, 64, 66, 69, 71, 74, 76, 78, 81],
-    rhythm: [
-      [0, 6, 8, 12],
-      [0, 4, 10],
-      [2, 8, 12, 14],
-      [0, 8],
-    ],
+    rhythm: [[0, 6, 8, 12], [0, 4, 10], [2, 8, 12], [0, 8]],
     lead: 'koto',
-    leadVol: 0.09,
-    padVol: 0.032,
-    bassVol: 0.11,
-    softPerc: false,
+    leadVol: 0.065,
+    padVol: 0.024,
+    bassVol: 0.085,
   },
   afternoon: {
-    name: 'Kyoto Stroll',
-    bpm: 100,
-    swing: 0.06,
+    bpm: 94,
+    swing: 0.05,
     seed: 41,
-    // G -> C -> Em -> D (bright sunny spring village stroll)
-    chords: [
-      [55, 59, 62, 67],
-      [60, 64, 67, 71],
-      [52, 55, 59, 62],
-      [50, 54, 57, 62],
-    ],
+    chords: [[55, 59, 62, 67], [60, 64, 67, 71], [52, 55, 59, 62], [50, 54, 57, 62]],
     scale: [67, 69, 71, 74, 76, 79, 81, 83],
-    rhythm: [
-      [0, 4, 6, 10, 12],
-      [0, 2, 6, 10, 14],
-      [0, 4, 8, 12],
-      [2, 6, 10, 14],
-    ],
+    rhythm: [[0, 4, 8, 12], [0, 6, 10], [2, 6, 12], [0, 8]],
     lead: 'marimba',
-    leadVol: 0.09,
-    padVol: 0.022,
-    bassVol: 0.13,
-    softPerc: true,
+    leadVol: 0.062,
+    padVol: 0.018,
+    bassVol: 0.09,
   },
   evening: {
-    name: 'Golden Lanterns',
-    bpm: 82,
-    swing: 0.14,
+    bpm: 78,
+    swing: 0.12,
     seed: 67,
-    // Fmaj7 -> Em7 -> Dm7 -> Cmaj7 (warm golden sunset lo-fi)
-    chords: [
-      [53, 57, 60, 64],
-      [52, 55, 59, 62],
-      [50, 53, 57, 60],
-      [48, 52, 55, 59],
-    ],
+    chords: [[53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59]],
     scale: [65, 67, 69, 72, 74, 77, 79, 81],
-    rhythm: [
-      [0, 6, 10],
-      [2, 8, 12],
-      [0, 4, 8, 14],
-      [4, 10],
-    ],
+    rhythm: [[0, 6, 10], [2, 8, 12], [0, 4, 8], [4, 10]],
     lead: 'ep',
-    leadVol: 0.075,
-    padVol: 0.028,
-    bassVol: 0.14,
-    softPerc: true,
+    leadVol: 0.06,
+    padVol: 0.022,
+    bassVol: 0.1,
   },
   night: {
-    name: 'Midnight Festival',
-    bpm: 64,
-    swing: 0.08,
+    bpm: 62,
+    swing: 0.06,
     seed: 89,
-    // Ebmaj7 -> Fm7 -> Gm7 -> Cm7 (cozy lantern-lit Kyoto lullaby)
-    chords: [
-      [51, 55, 58, 62],
-      [53, 56, 60, 63],
-      [55, 58, 62, 65],
-      [48, 51, 55, 58],
-    ],
+    chords: [[51, 55, 58, 62], [53, 56, 60, 63], [55, 58, 62, 65], [48, 51, 55, 58]],
     scale: [63, 65, 67, 70, 72, 74, 75, 77, 79],
-    rhythm: [
-      [0, 6],
-      [4, 10],
-      [0, 8, 12],
-      [6, 12],
-    ],
+    rhythm: [[0, 6], [4, 10], [0, 8], [6, 12]],
     lead: 'vibes',
-    leadVol: 0.075,
-    padVol: 0.032,
-    bassVol: 0.14,
-    softPerc: false,
+    leadVol: 0.06,
+    padVol: 0.024,
+    bassVol: 0.1,
   },
 };
 
@@ -157,9 +107,18 @@ function generate16Bars(spec: SongSpec): Array<Array<[number, number]>> {
   return [...bars, ...bars.slice(0, 4), ...bars.slice(4)];
 }
 
-const BASE_BGM_VOL = 0.26;
-const DUCKED_VOL = 0.055; // gently whispers beneath Burmese/Japanese voiceovers!
-const QUIET_ROOM_VOL = 0.12; // softer inside timed exams / rooms
+const BASE_MP3_VOL = 0.34;
+const QUIET_MP3_VOL = 0.15;
+const DUCKED_MP3_VOL = 0.07;
+
+const BASE_SYNTH_VOL = 0.2;
+const QUIET_SYNTH_VOL = 0.09;
+const DUCKED_SYNTH_VOL = 0.04;
+
+function getAssetPrefix(): string {
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+  return base.endsWith('/') ? base : `${base}/`;
+}
 
 class KyotoBgmController {
   private ctx: AudioContext | null = null;
@@ -167,17 +126,49 @@ class KyotoBgmController {
   private period: ResolvedDayPeriod = 'evening';
   private started = false;
   private inQuietMode = false;
+
+  // Custom MP3 loop layer (populated via public/audio/bgm/tracks.json!)
+  private manifest: TrackManifest = {};
+  private manifestLoaded = false;
+  private activeMp3: HTMLAudioElement | null = null;
+  private activeMp3Url = '';
+  private mp3FadeTimer: number | null = null;
+
+  // Procedural fallback layer (active only when no MP3 exists for current period)
   private timerId: number | null = null;
   private barIndex = 0;
   private stepIndex = 0;
   private nextStepTime = 0;
-  private bars: Array<Array<[number, number]>> = generate16Bars(SONGS.evening);
+  private bars: Array<Array<[number, number]>> = generate16Bars(FALLBACK_SONGS.evening);
   private unsubVoice: (() => void) | null = null;
   private unsubMute: (() => void) | null = null;
 
+  private async ensureManifest(): Promise<void> {
+    if (this.manifestLoaded || typeof window === 'undefined') return;
+    this.manifestLoaded = true;
+    try {
+      const res = await fetch(`${getAssetPrefix()}audio/bgm/tracks.json`, { cache: 'no-cache' });
+      if (res.ok) {
+        const data = (await res.json()) as TrackManifest;
+        this.manifest = data || {};
+        if (this.started) {
+          this.activateCurrentTrack();
+        }
+      }
+    } catch {
+      // keep synth fallback silently
+    }
+  }
+
+  private getTrackUrlFor(period: ResolvedDayPeriod): string | null {
+    const file = this.manifest[period] || this.manifest.afternoon || this.manifest.morning || null;
+    if (!file) return null;
+    return `${getAssetPrefix()}audio/bgm/${file}`;
+  }
+
   public start(initialPeriod: ResolvedDayPeriod): void {
     this.period = initialPeriod;
-    this.bars = generate16Bars(SONGS[initialPeriod]);
+    this.bars = generate16Bars(FALLBACK_SONGS[initialPeriod]);
     const bus = getAudioContextAndBus();
     if (!bus) return;
 
@@ -195,23 +186,98 @@ class KyotoBgmController {
       this.started = true;
       this.barIndex = 0;
       this.stepIndex = 0;
-      this.nextStepTime = this.ctx.currentTime + 0.12;
-      this.timerId = window.setInterval(() => this.tick(), 110);
+      this.nextStepTime = this.ctx.currentTime + 0.14;
+      this.timerId = window.setInterval(() => this.tickSynth(), 120);
+      this.mp3FadeTimer = window.setInterval(() => this.tickMp3Volume(), 60);
+    }
+
+    void this.ensureManifest();
+    this.activateCurrentTrack();
+    this.syncGain();
+  }
+
+  private activateCurrentTrack(): void {
+    const nextUrl = this.getTrackUrlFor(this.period);
+    if (!nextUrl) {
+      this.stopMp3();
+      this.syncGain();
+      return;
+    }
+    if (this.activeMp3 && this.activeMp3Url === nextUrl) {
+      if (this.activeMp3.paused && !isSfxMuted() && !isBgmMuted()) {
+        void this.activeMp3.play().catch(() => {});
+      }
+      this.syncGain();
+      return;
+    }
+
+    this.stopMp3();
+    try {
+      const el = new Audio(nextUrl);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0.01;
+      this.activeMp3 = el;
+      this.activeMp3Url = nextUrl;
+      if (!isSfxMuted() && !isBgmMuted()) {
+        void el.play().catch(() => {});
+      }
+    } catch {
+      this.stopMp3();
     }
     this.syncGain();
+  }
+
+  private stopMp3(): void {
+    if (this.activeMp3) {
+      try {
+        this.activeMp3.pause();
+        this.activeMp3.src = '';
+      } catch {
+        // ignore
+      }
+      this.activeMp3 = null;
+      this.activeMp3Url = '';
+    }
+  }
+
+  private getTargetMp3Volume(): number {
+    if (!this.started || isSfxMuted() || isBgmMuted()) return 0;
+    if (isVoiceSpeaking()) return DUCKED_MP3_VOL;
+    return this.inQuietMode ? QUIET_MP3_VOL : BASE_MP3_VOL;
+  }
+
+  private tickMp3Volume(): void {
+    if (!this.activeMp3) return;
+    const target = this.getTargetMp3Volume();
+    if (target <= 0.001) {
+      const next = Math.max(0, this.activeMp3.volume - 0.045);
+      this.activeMp3.volume = next;
+      if (next <= 0.002 && !this.activeMp3.paused) {
+        this.activeMp3.pause();
+      }
+      return;
+    }
+    if (this.activeMp3.paused) {
+      void this.activeMp3.play().catch(() => {});
+    }
+    const diff = target - this.activeMp3.volume;
+    this.activeMp3.volume = Math.max(0, Math.min(1, this.activeMp3.volume + diff * 0.22));
   }
 
   public setPeriod(nextPeriod: ResolvedDayPeriod): void {
     if (this.period === nextPeriod) return;
     this.period = nextPeriod;
-    this.bars = generate16Bars(SONGS[nextPeriod]);
+    this.bars = generate16Bars(FALLBACK_SONGS[nextPeriod]);
     this.barIndex = 0;
     this.stepIndex = 0;
-    // Gentle dip crossfade into the new time-of-day melody
-    if (this.ctx && this.outGain) {
+    if (this.started) {
+      this.activateCurrentTrack();
+    }
+    if (this.ctx && this.outGain && !this.activeMp3) {
       const now = this.ctx.currentTime;
       this.outGain.gain.cancelScheduledValues(now);
-      this.outGain.gain.setTargetAtTime(0.02, now, 0.18);
+      this.outGain.gain.setTargetAtTime(0.015, now, 0.18);
       window.setTimeout(() => this.syncGain(), 320);
     }
   }
@@ -222,20 +288,29 @@ class KyotoBgmController {
   }
 
   public syncGain(): void {
+    if (this.activeMp3 && !isSfxMuted() && !isBgmMuted() && this.started && this.activeMp3.paused) {
+      void this.activeMp3.play().catch(() => {});
+    }
     if (!this.ctx || !this.outGain) return;
-    const silent = isSfxMuted() || isBgmMuted() || !this.started;
-    let target = silent ? 0.0001 : this.inQuietMode ? QUIET_ROOM_VOL : BASE_BGM_VOL;
+    // Mute synth completely whenever a custom Gemini MP3 song is active!
+    const silent = isSfxMuted() || isBgmMuted() || !this.started || Boolean(this.activeMp3);
+    let target = silent ? 0.0001 : this.inQuietMode ? QUIET_SYNTH_VOL : BASE_SYNTH_VOL;
     if (!silent && isVoiceSpeaking()) {
-      target = DUCKED_VOL;
+      target = DUCKED_SYNTH_VOL;
     }
     this.outGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
   }
 
   public stop(): void {
     this.started = false;
+    this.stopMp3();
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
+    }
+    if (this.mp3FadeTimer !== null) {
+      window.clearInterval(this.mp3FadeTimer);
+      this.mp3FadeTimer = null;
     }
     this.syncGain();
   }
@@ -248,14 +323,14 @@ class KyotoBgmController {
     this.unsubMute = null;
   }
 
-  private tick(): void {
-    if (!this.ctx || !this.outGain || !this.started) return;
+  private tickSynth(): void {
+    if (!this.ctx || !this.outGain || !this.started || this.activeMp3) return;
     if (this.ctx.state !== 'running' || isSfxMuted() || isBgmMuted()) {
       this.nextStepTime = this.ctx.currentTime + 0.15;
       return;
     }
 
-    const spec = SONGS[this.period];
+    const spec = FALLBACK_SONGS[this.period];
     const sixteenth = 60 / spec.bpm / 4;
     const ahead = this.ctx.currentTime + 0.34;
 
@@ -264,20 +339,13 @@ class KyotoBgmController {
       const t = this.nextStepTime + swingShift;
       const chord = spec.chords[this.barIndex % spec.chords.length];
 
-      // Warm chord pad & gentle bass on bar downbeat
       if (this.stepIndex === 0) {
         this.playPadChord(chord, t, sixteenth * 15, spec.padVol);
         this.playBassNote(chord[0] - 12, t, sixteenth * 7.5, spec.bassVol);
       } else if (this.stepIndex === 8) {
-        this.playBassNote(chord[0] - 12 + (this.barIndex % 2 === 0 ? 7 : 0), t, sixteenth * 7, spec.bassVol * 0.8);
+        this.playBassNote(chord[0] - 12 + (this.barIndex % 2 === 0 ? 7 : 0), t, sixteenth * 7, spec.bassVol * 0.78);
       }
 
-      // Soft wooden percussive tick for afternoon/evening groove
-      if (spec.softPerc && (this.stepIndex === 4 || this.stepIndex === 12)) {
-        this.playWoodTick(t, 0.032);
-      }
-
-      // Seeded melodic phrase
       const barNotes = this.bars[this.barIndex % this.bars.length];
       for (const [s, midi] of barNotes) {
         if (s === this.stepIndex) {
@@ -296,37 +364,17 @@ class KyotoBgmController {
 
   private playLead(kind: SongSpec['lead'], midi: number, t: number, vol: number): void {
     if (!this.ctx || !this.outGain) return;
-    const freq = mtof(midi);
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-
-    if (kind === 'koto') {
-      osc.type = 'triangle';
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-    } else if (kind === 'marimba') {
-      osc.type = 'sine';
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
-    } else if (kind === 'ep') {
-      osc.type = 'triangle';
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.014);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.72);
-    } else {
-      osc.type = 'sine';
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
-    }
-
-    osc.frequency.setValueAtTime(freq, t);
+    osc.type = kind === 'koto' || kind === 'ep' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(mtof(midi), t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'marimba' ? 0.28 : 0.68));
     osc.connect(g);
     g.connect(this.outGain);
     osc.start(t);
-    osc.stop(t + 1.05);
+    osc.stop(t + 0.78);
   }
 
   private playPadChord(notes: number[], t: number, dur: number, vol: number): void {
@@ -338,7 +386,7 @@ class KyotoBgmController {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(mtof(midi), t);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(perNote, t + 0.22);
+      g.gain.linearRampToValueAtTime(perNote, t + 0.24);
       g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(g);
       g.connect(this.outGain);
@@ -360,22 +408,6 @@ class KyotoBgmController {
     g.connect(this.outGain);
     osc.start(t);
     osc.stop(t + dur + 0.04);
-  }
-
-  private playWoodTick(t: number, vol: number): void {
-    if (!this.ctx || !this.outGain) return;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(840, t);
-    osc.frequency.exponentialRampToValueAtTime(420, t + 0.04);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.003);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
-    osc.connect(g);
-    g.connect(this.outGain);
-    osc.start(t);
-    osc.stop(t + 0.065);
   }
 }
 

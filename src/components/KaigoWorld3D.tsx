@@ -606,7 +606,7 @@ export function KaigoWorld3D({
     try {
       const initW = Math.max(container.clientWidth, 320);
       const initH = Math.max(container.clientHeight, 320);
-      const initDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const initDpr = Math.min(window.devicePixelRatio || 1, 2.25);
 
       renderer = new THREE.WebGLRenderer({
         antialias: true,
@@ -616,8 +616,9 @@ export function KaigoWorld3D({
       renderer.setPixelRatio(initDpr);
       renderer.setSize(initW, initH, false);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.04;
-      renderer.shadowMap.enabled = false;
+      renderer.toneMappingExposure = 1.05;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
       toonKit.setOutlineResolution(initW * initDpr, initH * initDpr);
 
@@ -655,7 +656,18 @@ export function KaigoWorld3D({
         new THREE.Color(currentPalette.sunColor),
         currentPalette.sunIntensity,
       );
-      sun.position.set(...currentPalette.sunDir);
+      sun.position.set(...currentPalette.sunDir).normalize().multiplyScalar(28);
+      sun.target.position.set(0, 0, 2);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.camera.left = -22;
+      sun.shadow.camera.right = 22;
+      sun.shadow.camera.top = 24;
+      sun.shadow.camera.bottom = -22;
+      sun.shadow.camera.near = 2.0;
+      sun.shadow.camera.far = 72;
+      sun.shadow.bias = -0.0006;
+      sun.shadow.normalBias = 0.04;
       scene.add(hemi, sun, sun.target);
 
       const backdrop = createTwilightBackdrop();
@@ -663,18 +675,57 @@ export function KaigoWorld3D({
       extraTextures.push(...backdrop.textures);
 
       // ------------------------------------------------------------------
-      // 2. Ground Plane + Clean Orthogonal Cobblestone Road Grid (ZERO roads under houses!)
+      // 2. Textured Kyoto Meadow Ground + Zero-Z-Fighting Disjoint Stone Roads
       // ------------------------------------------------------------------
-      const groundMat = toonKit.toonMat(currentPalette.groundTint);
-      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(80, 74), groundMat);
+      const grassCanvas = document.createElement('canvas');
+      grassCanvas.width = 256;
+      grassCanvas.height = 256;
+      const gCtx = grassCanvas.getContext('2d');
+      if (gCtx) {
+        gCtx.fillStyle = '#FFFFFF';
+        gCtx.fillRect(0, 0, 256, 256);
+        // Painterly soft moss/meadow dapple tiles (tinted cleanly by daytime.groundTint!)
+        for (let i = 0; i < 420; i++) {
+          const sx = ((i * 73) % 256);
+          const sy = ((i * 139) % 256);
+          const sw = 4 + (i % 7);
+          const sh = 3 + (i % 5);
+          gCtx.fillStyle = i % 3 === 0 ? 'rgba(255, 255, 238, 0.14)' : 'rgba(18, 42, 32, 0.12)';
+          gCtx.fillRect(sx, sy, sw, sh);
+        }
+        // Subtle tiny fallen sakura petals & grass tufts on the lawn
+        for (let i = 0; i < 42; i++) {
+          const px = ((i * 97 + 19) % 252);
+          const py = ((i * 163 + 41) % 252);
+          gCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 206, 224, 0.32)' : 'rgba(220, 245, 210, 0.22)';
+          gCtx.fillRect(px, py, 3, 2);
+        }
+      }
+      const grassTex = new THREE.CanvasTexture(grassCanvas);
+      grassTex.colorSpace = THREE.SRGBColorSpace;
+      grassTex.wrapS = THREE.RepeatWrapping;
+      grassTex.wrapT = THREE.RepeatWrapping;
+      grassTex.repeat.set(20, 20);
+      grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      extraTextures.push(grassTex);
+
+      const groundMat = new THREE.MeshToonMaterial({
+        color: new THREE.Color(currentPalette.groundTint),
+        map: grassTex,
+        gradientMap: toonKit.gradientTex,
+      });
+      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(84, 84), groundMat);
       groundMesh.rotation.x = -Math.PI / 2;
-      groundMesh.position.set(0, 0, 0);
+      groundMesh.position.set(0, -0.02, 2);
+      groundMesh.receiveShadow = true;
       scene.add(groundMesh);
 
+      // Separate FLAT floor geometry (outline: false -> ZERO back-face Z-fighting on mobile GPUs!)
+      const townFlat = new VoxelBuilder();
       const townStatic = new VoxelBuilder();
       const townGlow = new VoxelBuilder();
 
-      // Helper for clean axis-aligned orthogonal stone streets with crisp cream curbs
+      // Helper for non-overlapping orthogonal stone streets (flanking curbs NEVER overlap under cobbles!)
       const addOrthogonalRoad = (
         x0: number,
         z0: number,
@@ -687,9 +738,18 @@ export function KaigoWorld3D({
         const d = Math.abs(z1 - z0);
         const cx = (x0 + x1) * 0.5;
         const cz = (z0 + z1) * 0.5;
-        // Stone border curb base
-        townStatic.box(cx, 0.012, cz, w + 0.24, 0.024, d + 0.24, KYOTO.stoneLight);
-        // Individual subtle cobblestone paving courses
+        const curbW = 0.14;
+        if (along === 'z') {
+          // Flanking stone curbs left & right (completely disjoint from inner cobbles!)
+          townFlat.box(x0 - curbW * 0.5, 0.014, cz, curbW, 0.028, d, KYOTO.stoneLight);
+          townFlat.box(x1 + curbW * 0.5, 0.014, cz, curbW, 0.028, d, KYOTO.stoneLight);
+        } else {
+          // Flanking stone curbs north & south
+          townFlat.box(cx, 0.014, z0 - curbW * 0.5, w, 0.028, curbW, KYOTO.stoneLight);
+          townFlat.box(cx, 0.014, z1 + curbW * 0.5, w, 0.028, curbW, KYOTO.stoneLight);
+        }
+        // Dark-stone mortar bedding beneath cobble courses so crisp dark joints show instead of grass slivers
+        townFlat.boxMin(x0, -0.004, z0, x1, 0.012, z1, KYOTO.stoneDark);
         const len = along === 'z' ? d : w;
         const courses = Math.max(2, Math.round(len / 0.92));
         for (let i = 0; i < courses; i++) {
@@ -697,41 +757,43 @@ export function KaigoWorld3D({
           const t1 = (i + 1) / courses;
           const col = jitter(KYOTO.stone, 0.075, seedBase + i * 7);
           if (along === 'z') {
-            townStatic.boxMin(x0 + 0.05, 0.014, z0 + d * t0 + 0.03, x1 - 0.05, 0.034, z0 + d * t1 - 0.03, col);
+            townFlat.boxMin(x0 + 0.02, 0.012, z0 + d * t0 + 0.025, x1 - 0.02, 0.038, z0 + d * t1 - 0.025, col);
           } else {
-            townStatic.boxMin(x0 + w * t0 + 0.03, 0.014, z0 + 0.05, x0 + w * t1 - 0.03, 0.034, z1 - 0.05, col);
+            townFlat.boxMin(x0 + w * t0 + 0.025, 0.012, z0 + 0.02, x0 + w * t1 - 0.025, 0.038, z1 - 0.02, col);
           }
         }
       };
 
-      // A) Main North-South Sakura Avenue: x[-1.6..1.6], z[-7.4..16.5] (passing cleanly between Twin Ceremonial Gate Pillars at z=15.8)
-      addOrthogonalRoad(-1.6, -7.4, 1.6, 16.5, 'z', 10);
-      // B) North Cross Street: z[1.1..3.9], x[-14.2..14.2]
-      addOrthogonalRoad(-14.2, 1.1, 14.2, 3.9, 'x', 60);
-      // C) South Cross Street: z[10.2..12.8], x[-14.2..14.2]
+      // A) Disjoint Main North-South Sakura Avenue Segments (ZERO overlap with Plaza or Cross Streets!)
+      addOrthogonalRoad(-1.6, -7.55, 1.6, -0.92, 'z', 10);  // Exam Hall front straight to Sakura Plaza north edge
+      addOrthogonalRoad(-1.6, 5.92, 1.6, 10.2, 'z', 34);    // Sakura Plaza south edge to South Cross Street north edge
+      addOrthogonalRoad(-1.6, 12.8, 1.6, 20.4, 'z', 48);    // South Cross Street south edge through Gate Pillars into meadow
+      // B) Disjoint North Cross Street (split cleanly left & right of Sakura Plaza!)
+      addOrthogonalRoad(-14.2, 1.1, -3.42, 3.9, 'x', 60);
+      addOrthogonalRoad(3.42, 1.1, 14.2, 3.9, 'x', 85);
+      // C) Unbroken South Cross Street (Main Ave stops cleanly at z=10.2 and resumes at z=12.8!)
       addOrthogonalRoad(-14.2, 10.2, 14.2, 12.8, 'x', 110);
 
-      // D) 5 Crisp Dedicated Entry Aprons joining each front door straight to its street (ZERO house overlap!)
-      addOrthogonalRoad(-1.5, -7.55, 1.5, -5.5, 'z', 150);      // Exam Hall apron
-      addOrthogonalRoad(-11.8, -1.05, -9.4, 1.15, 'z', 165);    // Keigo Dojo apron
-      addOrthogonalRoad(9.4, -1.05, 11.8, 1.15, 'z', 180);      // Kanji Library apron
-      addOrthogonalRoad(-11.6, 8.65, -9.2, 10.25, 'z', 195);    // Career Office apron
-      addOrthogonalRoad(9.2, 8.65, 11.6, 10.25, 'z', 210);      // Tokyo Ticket Gate apron
+      // D) 4 Dedicated Side Building Entry Aprons (flush with cross street edge — ZERO overlap!)
+      addOrthogonalRoad(-11.8, -1.05, -9.4, 1.08, 'z', 165);    // Keigo Dojo apron
+      addOrthogonalRoad(9.4, -1.05, 11.8, 1.08, 'z', 180);      // Kanji Library apron
+      addOrthogonalRoad(-11.6, 8.65, -9.2, 10.18, 'z', 195);    // Career Office apron
+      addOrthogonalRoad(9.2, 8.65, 11.6, 10.18, 'z', 210);      // Tokyo Ticket Gate apron
 
-      // E) Central Sakura Welcome Plaza (0, 0, 2.5) — Flush Walk-Over 5-Petal Inlaid Sakura Stone Mosaic!
+      // E) Central Sakura Welcome Plaza (0, 0, 2.5) — Cleanly Stepped Inlaid Mosaic (NO outlines -> ZERO Z-fighting!)
       const plazaZ = 2.5;
-      townStatic.cyl(0, 0, 0.034, plazaZ, 3.4, KYOTO.stoneLight, 16);
-      townStatic.cyl(0, 0.034, 0.052, plazaZ, 3.06, KYOTO.stone, 16);
-      townStatic.cyl(0, 0.052, 0.064, plazaZ, 2.18, KYOTO.stoneDark, 16);
-      townStatic.cyl(0, 0.06, 0.072, plazaZ, 1.52, KYOTO.plasterShade, 16);
+      townFlat.cyl(0, 0.0, 0.036, plazaZ, 3.44, KYOTO.stoneLight, 20);
+      townFlat.cyl(0, 0.036, 0.048, plazaZ, 3.06, KYOTO.stone, 20);
+      townFlat.cyl(0, 0.048, 0.058, plazaZ, 2.2, KYOTO.stoneDark, 20);
+      townFlat.cyl(0, 0.058, 0.068, plazaZ, 1.54, KYOTO.plasterWarm, 20);
       for (let p = 0; p < 5; p++) {
         const ang = (p / 5) * Math.PI * 2 - Math.PI / 2;
         const px = Math.cos(ang) * 0.72;
         const pz = plazaZ + Math.sin(ang) * 0.72;
-        townStatic.box(px, 0.074, pz, 0.58, 0.016, 0.58, KYOTO.sakuraDeep, -ang);
-        townStatic.box(px * 0.9, 0.078, plazaZ + Math.sin(ang) * 0.65, 0.36, 0.012, 0.36, KYOTO.sakura, -ang);
+        townFlat.box(px, 0.073, pz, 0.56, 0.01, 0.56, KYOTO.sakuraDeep, -ang);
+        townFlat.box(px * 0.88, 0.081, plazaZ + Math.sin(ang) * 0.63, 0.34, 0.008, 0.34, KYOTO.sakura, -ang);
       }
-      townStatic.cyl(0, 0.07, 0.084, plazaZ, 0.34, KYOTO.gold, 10);
+      townFlat.cyl(0, 0.068, 0.088, plazaZ, 0.34, KYOTO.gold, 12);
 
       // F) Northern & Southern Vermilion Kyoto Torii Gates framing Main Sakura Avenue!
       const addVermilionTorii = (tz: number, scale = 1.0) => {
@@ -761,15 +823,37 @@ export function KaigoWorld3D({
         townStatic.box(lx, 1.49, lz, 0.11, 0.11, 0.11, KYOTO.gold);
       }
 
-      const townStaticMesh = townStatic.mesh(toonKit, { outline: true, px: 1.5 });
+      const townFlatMesh = townFlat.mesh(toonKit, { outline: false });
+      townFlatMesh.receiveShadow = true;
+      townFlatMesh.castShadow = false;
+      scene.add(townFlatMesh);
+
+      const townStaticMesh = townStatic.mesh(toonKit, { outline: true, px: 1.4 });
+      townStaticMesh.castShadow = true;
+      townStaticMesh.receiveShadow = true;
       scene.add(townStaticMesh);
+
+      const enableSolidShadows = (rootObj: THREE.Object3D) => {
+        rootObj.traverse((child) => {
+          if (child instanceof THREE.Mesh && !child.userData?.isOutline) {
+            const mat = child.material as THREE.Material | undefined;
+            if (mat && mat.visible !== false && !mat.transparent && mat instanceof THREE.MeshToonMaterial) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+            }
+          }
+        });
+      };
 
       // ------------------------------------------------------------------
       // 3. Build 5 Walk-In Buildings + 90+ Village Props + 7 Talkable NPCs
       // ------------------------------------------------------------------
+      const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       const builtBuildings: BuiltBuilding[] = buildTownBuildings(toonKit, townGlow, langRef.current);
       const buildingTapTargets: THREE.Object3D[] = [];
       for (const b of builtBuildings) {
+        b.signTexture.anisotropy = maxAniso;
+        enableSolidShadows(b.group);
         scene.add(b.group);
         buildingTapTargets.push(b.hitMesh, b.padDisc);
       }
@@ -780,12 +864,14 @@ export function KaigoWorld3D({
       townWindowMat.transparent = true;
       scene.add(townGlowMesh);
 
-      // 90+ Rich Japanese Village Props (Koi pond, bridge, bamboo tea garden, Ramen/Matcha stalls, vending machines, trees, sparrows!)
+      // 180+ Rich Japanese Village Props (Koi pond, bridge, bamboo tea garden, stalls, vending machines, southern meadow, sparrows!)
       propsBundle = buildTownProps(toonKit, playBirdChirp);
+      enableSolidShadows(propsBundle.group);
       scene.add(propsBundle.group);
 
       // 7 Talkable Animated Blocky 3D NPCs (Sensei Sato, Ko Aung, Chef Takahashi, Ma Hnin, Tanaka, Obaa Yuki, Mochi Shiba!)
       npcsBundle = buildTownNpcs(toonKit);
+      enableSolidShadows(npcsBundle.group);
       scene.add(npcsBundle.group);
       syncTalkingNpcRef.current = (id) => {
         npcsBundle?.setTalkingNpc(id);
@@ -858,10 +944,13 @@ export function KaigoWorld3D({
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         });
         const pool = new THREE.Mesh(toroPoolGeo, poolMat);
         pool.rotation.x = -Math.PI / 2;
-        pool.position.set(lx, 0.042, lz);
+        pool.position.set(lx, 0.054, lz);
         pool.raycast = () => {};
         scene?.add(pool);
 
@@ -886,10 +975,13 @@ export function KaigoWorld3D({
         opacity: 0,
         depthWrite: false,
         toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       const tapRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.48, 28), tapRingMat);
       tapRing.rotation.x = -Math.PI / 2;
-      tapRing.position.set(0, 0.045, 0);
+      tapRing.position.set(0, 0.092, 0);
       tapRing.raycast = () => {};
       scene.add(tapRing);
       let tapRingLife = 0;
@@ -898,6 +990,7 @@ export function KaigoWorld3D({
       // 6. Playable Student Trainee Avatar + Unified Obstacle Navigation
       // ------------------------------------------------------------------
       const avatar = createStudentAvatar(toonKit);
+      enableSolidShadows(avatar.root);
       scene.add(avatar.root);
 
       const obstacles: Obstacle[] = [
@@ -1037,7 +1130,7 @@ export function KaigoWorld3D({
 
         sun.color.set(p.sunColor);
         sun.intensity = p.sunIntensity;
-        sun.position.set(...p.sunDir);
+        sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
 
         hemi.color.set(p.hemiSky);
         hemi.groundColor.set(p.hemiGround);
@@ -1093,10 +1186,11 @@ export function KaigoWorld3D({
       applyDaytimeToScene(currentPalette, 0);
 
       // ------------------------------------------------------------------
-      // 9. Responsive Kyoto Diorama Follow Camera (Desktop & Mobile 10/10!)
+      // 9. Responsive Kyoto Diorama Follow Camera (Desktop & Mobile Retina HD!)
+      //    near=1.2 gives mobile GPUs 6x higher Z-buffer precision (ZERO Z-fighting!)
       // ------------------------------------------------------------------
       const initPortrait = initW / initH < 1;
-      const camera = new THREE.PerspectiveCamera(initPortrait ? 44 : 47, initW / initH, 0.2, 175);
+      const camera = new THREE.PerspectiveCamera(initPortrait ? 43 : 47, initW / initH, 1.2, 160);
       const camCurPos = new THREE.Vector3();
       const camCurLook = new THREE.Vector3();
       const camDesPos = new THREE.Vector3();
@@ -1105,18 +1199,18 @@ export function KaigoWorld3D({
       const computeFollowCamera = (snapInstant: boolean) => {
         const aspect = camera.aspect;
         const portrait = aspect < 1;
-        const desiredFov = portrait ? 44 : 47;
+        const desiredFov = portrait ? 43 : 47;
         if (Math.abs(camera.fov - desiredFov) > 0.1) {
           camera.fov = desiredFov;
           camera.updateProjectionMatrix();
         }
 
-        const tiltRad = THREE.MathUtils.degToRad(portrait ? 21.5 : 18.2);
-        const targetWidth = portrait ? 13.0 : 20.6;
+        const tiltRad = THREE.MathUtils.degToRad(portrait ? 22.5 : 18.2);
+        const targetWidth = portrait ? 10.8 : 20.6;
         const vfov = THREE.MathUtils.degToRad(camera.fov);
         const hfov = 2 * Math.atan(Math.tan(vfov * 0.5) * aspect);
         const distW = (targetWidth * 0.5) / Math.tan(hfov * 0.5);
-        const distH = ((portrait ? 15.6 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
+        const distH = ((portrait ? 12.8 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
         const dist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
 
         const leadX = THREE.MathUtils.clamp(navigator.vel.x * 0.28, -1.1, 1.1);
@@ -1124,8 +1218,8 @@ export function KaigoWorld3D({
 
         camDesLook.set(
           THREE.MathUtils.clamp(navigator.pos.x + leadX, -10.8, 10.8),
-          portrait ? 1.35 : 1.72,
-          THREE.MathUtils.clamp(navigator.pos.y + leadZ - (portrait ? 1.2 : 2.1), -8.6, 11.2),
+          portrait ? 1.25 : 1.72,
+          THREE.MathUtils.clamp(navigator.pos.y + leadZ - (portrait ? 1.45 : 2.1), -8.6, 11.2),
         );
         camDesPos.set(
           camDesLook.x,
@@ -1417,7 +1511,7 @@ export function KaigoWorld3D({
         if (!renderer || !container) return;
         const nextW = Math.max(container.clientWidth, 240);
         const nextH = Math.max(container.clientHeight, 180);
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.25);
         camera.aspect = nextW / nextH;
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(dpr);

@@ -984,7 +984,7 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
     root.position.set(bp.startX, 0, bp.startZ);
     root.rotation.y = bp.homeYaw;
 
-    const shadow = kit.blobShadow(0.36 * app.scale, 0.33 * app.scale, 0.019);
+    const shadow = kit.blobShadow(0.36 * app.scale, 0.33 * app.scale, 0.094);
     root.add(shadow);
 
     const bodyPivot = new THREE.Group();
@@ -1230,7 +1230,7 @@ export function buildTownNpcs(kit: ToonKit): TownNpcsBundle {
     root.position.set(bp.startX, 0, bp.startZ);
     root.rotation.y = bp.homeYaw;
 
-    const shadow = kit.blobShadow(0.34, 0.36, 0.018);
+    const shadow = kit.blobShadow(0.34, 0.36, 0.094);
     root.add(shadow);
 
     const bodyPivot = new THREE.Group();

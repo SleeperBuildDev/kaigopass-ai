@@ -867,14 +867,14 @@ export default function App() {
         <>
           {/* 1. Top Floating Game Bar (56px, mobile-first zero overflow) */}
           <header className="fixed top-0 inset-x-0 z-30 h-14 px-2.5 sm:px-3 flex items-center justify-between gap-1.5 pointer-events-none no-print">
-            {/* Left Pill: Brand + LV + XP + Streak */}
+            {/* Left Pill: Brand + LV + XP + Streak (never clips on 360px phones) */}
             <button
               type="button"
               onClick={() => {
                 playClick();
                 setProfileOpen(true);
               }}
-              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition min-w-0"
+              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/90 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition shrink-0"
             >
               <img
                 src="./icons/icon-192.png"
@@ -911,14 +911,14 @@ export default function App() {
                       ? 'အချိန်ပြောင်းရန် နှိပ်ပါ'
                       : 'Tap to change time of day'
                 }
-                className="h-8 px-2 rounded-xl hover:bg-[#242836] flex items-center gap-1 cursor-pointer transition shrink-0"
+                className="h-8 px-1.5 sm:px-2 rounded-xl hover:bg-[#242836] flex items-center gap-1 cursor-pointer transition shrink-0"
               >
                 <PeriodIcon
                   className="w-3.5 h-3.5 shrink-0"
                   strokeWidth={2.2}
                 />
                 <span
-                  className={`text-[11px] font-bold leading-none ${
+                  className={`hidden sm:inline text-[11px] font-bold leading-none ${
                     isMy ? 'font-my-heading' : 'font-latin'
                   }`}
                   style={{ color: periodMeta.color }}
@@ -974,7 +974,7 @@ export default function App() {
                   setInstallOpen(true);
                 }}
                 aria-label="Install PWA App"
-                className="w-7 h-8 sm:w-8 rounded-xl hover:bg-[#242836] text-[#28C295] flex items-center justify-center cursor-pointer transition shrink-0"
+                className="hidden sm:flex w-8 h-8 rounded-xl hover:bg-[#242836] text-[#28C295] items-center justify-center cursor-pointer transition shrink-0"
               >
                 <Download className="w-3.5 h-3.5" strokeWidth={2.2} />
               </button>

@@ -234,6 +234,9 @@ export function createToonKit(): ToonKit {
     transparent: true,
     depthWrite: false,
     toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const blobGeo = new THREE.PlaneGeometry(1, 1);
 
@@ -519,12 +522,18 @@ export function drawBuildingSignCanvas(
   spec: BuildingSpec,
   lang: 'my' | 'en',
 ): void {
-  const width = canvas.width;
-  const height = canvas.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  ctx.clearRect(0, 0, width, height);
+  const width = 512;
+  const height = 192;
+  const scaleX = canvas.width / width;
+  const scaleY = canvas.height / height;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scaleX, scaleY);
 
   // Warm Kyoto dark-lacquer wooden signboard with crisp gold/accent rim
   drawRoundRect(ctx, 6, 6, width - 12, height - 12, 26);
@@ -575,6 +584,7 @@ export function drawBuildingSignCanvas(
   ctx.font = `700 ${subSize}px "Noto Sans JP", "Plus Jakarta Sans", sans-serif`;
   ctx.fillStyle = '#F0C674';
   ctx.fillText(subText, width / 2, height * 0.76, width - 76);
+  ctx.restore();
 }
 
 // ============================================================================
@@ -982,14 +992,16 @@ export function buildTownBuildings(
     hitMesh.userData.buildingId = spec.id;
     group.add(hitMesh);
 
-    // Burmese-Safe Wooden Signboard suspended proud of eaves, angled slightly skyward toward camera
+    // Burmese-Safe High-DPI Wooden Signboard (768x288 retina sharp on mobile!)
     const signCanvas = document.createElement('canvas');
-    signCanvas.width = 512;
-    signCanvas.height = 192;
+    signCanvas.width = 768;
+    signCanvas.height = 288;
     drawBuildingSignCanvas(signCanvas, spec, lang);
     const signTexture = new THREE.CanvasTexture(signCanvas);
     signTexture.colorSpace = THREE.SRGBColorSpace;
-    signTexture.anisotropy = 4;
+    signTexture.anisotropy = 8;
+    signTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    signTexture.magFilter = THREE.LinearFilter;
 
     const signMat = new THREE.MeshBasicMaterial({
       map: signTexture,
@@ -1015,26 +1027,32 @@ export function buildTownBuildings(
     const padDiscMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(spec.accentHex),
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.22,
       depthWrite: false,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const padDisc = new THREE.Mesh(new THREE.CircleGeometry(1.18, 28), padDiscMat);
     padDisc.rotation.x = -Math.PI / 2;
-    padDisc.position.set(padLocalX, 0.026, padLocalZ);
+    padDisc.position.set(padLocalX, 0.056, padLocalZ);
     padDisc.userData.buildingId = spec.id;
     group.add(padDisc);
 
     const padRingMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#F0B44C'),
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.82,
       depthWrite: false,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
     const padRing = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.24, 32), padRingMat);
     padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(padLocalX, 0.032, padLocalZ);
+    padRing.position.set(padLocalX, 0.062, padLocalZ);
     padRing.userData.buildingId = spec.id;
     group.add(padRing);
 
@@ -1148,8 +1166,8 @@ function drawStudentFace(
 export function createStudentAvatar(kit: ToonKit): StudentAvatar {
   const root = new THREE.Group();
 
-  // Ground blob shadow directly beneath feet
-  const shadow = kit.blobShadow(0.38, 0.34, 0.018);
+  // Ground blob shadow cleanly above roads & Sakura Mosaic (zero Z-fighting!)
+  const shadow = kit.blobShadow(0.38, 0.34, 0.094);
   root.add(shadow);
 
   const bodyPivot = new THREE.Group();
