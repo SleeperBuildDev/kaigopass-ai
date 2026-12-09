@@ -8,6 +8,7 @@ import {
   User,
   Volume2,
   VolumeX,
+  Music,
   CheckCircle2,
   Award,
   LogOut,
@@ -48,12 +49,26 @@ import { speakJapanese } from './lib/speech';
 import {
   isSfxMuted,
   setSfxMuted,
+  isBgmMuted,
+  setBgmMuted,
+  unlockAudio,
   playClick,
-  playPortal,
+  playDoorOpen,
+  playDoorClose,
+  playNpcPop,
+  playBark,
+  playWindChime,
+  playWelcomeChime,
+  playXpSparkle,
   playCorrect,
   playWrong,
   playLevelUp,
+  playVoice,
+  stopVoice,
+  NPC_VOICE_MAP,
+  type VoiceClipId,
 } from './lib/gameAudio';
+import { kyotoBgm } from './lib/gameMusic';
 import {
   loadGameState,
   awardXp,
@@ -229,6 +244,13 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>(() => loadGameState());
   const [unitScores, setUnitScores] = useState<Record<string, number>>(() => loadUnitScores());
   const [sfxMuted, setSfxMutedState] = useState<boolean>(() => isSfxMuted());
+  const [bgmMuted, setBgmMutedState] = useState<boolean>(() => isBgmMuted());
+  const [hasJoinedTown, setHasJoinedTown] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.has('nointro');
+  });
+  const lastFeedbackVoiceRef = useRef<number>(0);
   const [effectSignal, setEffectSignal] = useState<WorldEffectSignal | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -378,8 +400,20 @@ export default function App() {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
       if (irisOpenTimerRef.current !== null) window.clearTimeout(irisOpenTimerRef.current);
+      stopVoice();
+      kyotoBgm.dispose();
     };
   }, []);
+
+  // Keep procedural Kyoto BGM synced to Morning / Afternoon / Evening / Night
+  useEffect(() => {
+    kyotoBgm.setPeriod(resolvedPeriod);
+  }, [resolvedPeriod]);
+
+  // Keep BGM softer while inside study rooms or active timed exams
+  useEffect(() => {
+    kyotoBgm.setQuietMode(station !== 'home' || examQuizActive);
+  }, [station, examQuizActive]);
 
   const showToastNotice = useCallback((nextToast: Omit<ToastNotice, 'id'>, durationMs = 2400) => {
     if (toastTimerRef.current !== null) {
@@ -395,6 +429,26 @@ export default function App() {
   const triggerWorldEffect = useCallback((type: WorldEffectSignal['type']) => {
     setEffectSignal((prev) => ({ type, seq: (prev?.seq || 0) + 1 }));
   }, []);
+
+  const handleJoinTown = useCallback(
+    (withSound: boolean) => {
+      setHasJoinedTown(true);
+      if (!withSound) {
+        setSfxMuted(true);
+        setSfxMutedState(true);
+        return;
+      }
+      unlockAudio();
+      setSfxMuted(false);
+      setSfxMutedState(false);
+      playWelcomeChime();
+      kyotoBgm.start(resolvedPeriod);
+      triggerWorldEffect('levelup');
+      const greetId = `greet_${resolvedPeriod}` as VoiceClipId;
+      playVoice(greetId, { delayMs: 280 });
+    },
+    [resolvedPeriod, triggerWorldEffect],
+  );
 
   const runIrisTransition = useCallback((nextStation: WorldStation, afterSwitch?: () => void) => {
     if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
@@ -414,15 +468,20 @@ export default function App() {
 
   const handleEnterBuilding = useCallback(
     (building: BuildingId) => {
-      playPortal();
+      unlockAudio();
+      playDoorOpen();
       earnedInsideRef.current = null;
-      runIrisTransition(building);
+      runIrisTransition(building, () => {
+        const enterVoice = `enter_${building}` as VoiceClipId;
+        playVoice(enterVoice, { delayMs: 140 });
+      });
     },
     [runIrisTransition],
   );
 
   const handleExitToTown = useCallback(() => {
-    playClick();
+    stopVoice();
+    playDoorClose();
     setExamQuizActive(false);
     const pendingCelebration = earnedInsideRef.current;
     earnedInsideRef.current = null;
@@ -455,14 +514,25 @@ export default function App() {
   }, []);
 
   const handleTalkNpc = useCallback((npc: NpcProfile) => {
-    playClick();
+    unlockAudio();
+    if (npc.id === 'mochi_shiba') {
+      playBark();
+    } else {
+      playNpcPop();
+    }
     setHasMoved(true);
     setActiveNpc(npc);
     setNpcLineIdx(0);
     setNpcJustRewarded(false);
+    const clip = NPC_VOICE_MAP[npc.id];
+    if (clip) {
+      playVoice(clip, { delayMs: npc.id === 'mochi_shiba' ? 320 : 120 });
+    }
   }, []);
 
   const handleUnitCompleted = useCallback((sectorId: string, scorePct: number) => {
+    playLevelUp();
+    playVoice('fb_batch_done', { delayMs: 360 });
     setUnitScores((prev) => {
       const nextBest = Math.max(prev[sectorId] ?? 0, scorePct);
       const updated = { ...prev, [sectorId]: nextBest };
@@ -477,8 +547,13 @@ export default function App() {
 
   const handleGameEvent = useCallback(
     (type: 'correct' | 'wrong' | 'levelup', xp: number, questEvent?: QuestEvent) => {
+      const nowMs = Date.now();
       if (type === 'wrong') {
         playWrong();
+        if (nowMs - lastFeedbackVoiceRef.current > 14000) {
+          lastFeedbackVoiceRef.current = nowMs;
+          playVoice('fb_wrong', { delayMs: 260 });
+        }
         triggerWorldEffect('wrong');
         if (questEvent) {
           setGameState((prev) => {
@@ -495,6 +570,8 @@ export default function App() {
         const res = awardXp(prev, xp, questEvent);
         if (res.leveledUp) {
           playLevelUp();
+          lastFeedbackVoiceRef.current = nowMs;
+          playVoice('fb_level_up', { delayMs: 420 });
           earnedInsideRef.current = 'levelup';
           triggerWorldEffect('levelup');
           showToastNotice(
@@ -516,7 +593,16 @@ export default function App() {
             showToastNotice({ kind: 'xp', xp: res.xpAwarded }, 2200);
           }
         } else {
-          playCorrect(Math.max(1, res.state.combo));
+          const comboNow = Math.max(1, res.state.combo);
+          playCorrect(comboNow);
+          if (
+            station !== 'home' &&
+            nowMs - lastFeedbackVoiceRef.current > 8500 &&
+            (comboNow === 1 || comboNow % 2 === 0)
+          ) {
+            lastFeedbackVoiceRef.current = nowMs;
+            playVoice(comboNow >= 3 ? 'fb_correct_2' : 'fb_correct_1', { delayMs: 240 });
+          }
           if (earnedInsideRef.current !== 'levelup') {
             earnedInsideRef.current = 'correct';
           }
@@ -528,7 +614,7 @@ export default function App() {
         return res.state;
       });
     },
-    [showToastNotice, triggerWorldEffect],
+    [showToastNotice, station, triggerWorldEffect],
   );
 
   // Auto-award NPC tip XP once the player reaches the final dialogue line
@@ -547,6 +633,7 @@ export default function App() {
     }
 
     if (activeNpc.tipXpReward > 0) {
+      playXpSparkle();
       handleGameEvent('correct', activeNpc.tipXpReward);
     }
   }, [activeNpc, npcLineIdx, station, claimedNpcTips, handleGameEvent]);
@@ -592,7 +679,8 @@ export default function App() {
   );
 
   function cycleDayPeriod() {
-    playClick();
+    unlockAudio();
+    playWindChime();
     setDayPeriod((prev) => {
       const idx = DAY_PERIOD_CYCLE.indexOf(prev);
       return DAY_PERIOD_CYCLE[(idx + 1) % DAY_PERIOD_CYCLE.length];
@@ -603,7 +691,27 @@ export default function App() {
     const nextMuted = !sfxMuted;
     setSfxMuted(nextMuted);
     setSfxMutedState(nextMuted);
-    if (!nextMuted) playClick();
+    if (!nextMuted) {
+      unlockAudio();
+      playClick();
+      if (hasJoinedTown && !bgmMuted) {
+        kyotoBgm.start(resolvedPeriod);
+      }
+    }
+  }
+
+  function toggleBgm() {
+    unlockAudio();
+    const nextMuted = !bgmMuted;
+    setBgmMuted(nextMuted);
+    setBgmMutedState(nextMuted);
+    if (!nextMuted && !sfxMuted) {
+      kyotoBgm.start(resolvedPeriod);
+      playClick();
+    } else {
+      kyotoBgm.syncGain();
+      playClick();
+    }
   }
 
   async function syncStudentProfile(phone: string, token: string) {
@@ -688,7 +796,14 @@ export default function App() {
           activeNpcId={activeNpc?.id ?? null}
           effectSignal={effectSignal}
           walkCommand={walkCommand}
-          interactive={station === 'home' && !installOpen && !authOpen && !profileOpen && !activeNpc}
+          interactive={
+            station === 'home' &&
+            hasJoinedTown &&
+            !installOpen &&
+            !authOpen &&
+            !profileOpen &&
+            !activeNpc
+          }
           onEnterBuilding={handleEnterBuilding}
           onNearbyBuildingChange={setNearbyBuilding}
           onPlayerMove={handlePlayerMove}
@@ -814,8 +929,24 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={toggleBgm}
+                aria-label={bgmMuted ? 'Enable background music' : 'Mute background music'}
+                title={isMy ? 'နောက်ခံတေးဂီတ အဖွင့်/အပိတ်' : 'Toggle Kyoto BGM'}
+                className="w-7 h-8 sm:w-8 rounded-xl hover:bg-[#242836] flex items-center justify-center cursor-pointer transition shrink-0"
+              >
+                <Music
+                  className={`w-3.5 h-3.5 ${
+                    bgmMuted || sfxMuted ? 'text-[#6E7485]' : 'text-[#28C295]'
+                  }`}
+                  strokeWidth={2.2}
+                />
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleMute}
                 aria-label={sfxMuted ? 'Unmute audio' : 'Mute audio'}
+                title={isMy ? 'အသံနှင့် စကားပြော အဖွင့်/အပိတ်' : 'Toggle Voices & SFX'}
                 className="w-7 h-8 sm:w-8 rounded-xl hover:bg-[#242836] flex items-center justify-center cursor-pointer transition shrink-0"
               >
                 {sfxMuted ? (
@@ -1053,6 +1184,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
+                            stopVoice();
                             playClick();
                             setActiveNpc(null);
                           }}
@@ -1074,8 +1206,17 @@ export default function App() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => speakJapanese(activeNpcLine.ja, 0.92)}
-                      aria-label="Play Japanese line"
+                      onClick={() => {
+                        unlockAudio();
+                        const clip = NPC_VOICE_MAP[activeNpc.id];
+                        if (npcLineIdx === 0 && clip) {
+                          playVoice(clip);
+                        } else {
+                          stopVoice();
+                          speakJapanese(activeNpcLine.ja, 0.92);
+                        }
+                      }}
+                      aria-label="Play character voice"
                       className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
                     >
                       <Volume2 className="w-4 h-4" strokeWidth={2.2} />
@@ -1108,8 +1249,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
+                      stopVoice();
                       playClick();
-                      setNpcLineIdx((i) => Math.min(activeNpc.lines.length - 1, i + 1));
+                      const nextIdx = Math.min(activeNpc.lines.length - 1, npcLineIdx + 1);
+                      setNpcLineIdx(nextIdx);
+                      const nextLine = activeNpc.lines[nextIdx];
+                      if (nextLine?.ja && !sfxMuted) {
+                        window.setTimeout(() => speakJapanese(nextLine.ja, 0.92), 160);
+                      }
                     }}
                     className="btn-tactile btn-jade w-full min-h-[50px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -1143,6 +1290,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        stopVoice();
                         playClick();
                         setActiveNpc(null);
                       }}
@@ -1160,8 +1308,64 @@ export default function App() {
             </div>
           )}
 
-          {/* 4. Bottom Town Walk Dock + Quiet One-Line Hint (hidden while NPC Dialogue Sheet is open) */}
-          {!activeNpc && (
+          {/* 3D. First-Entry Welcome Sound Curtain (unlocks audio + plays Burmese greeting voice) */}
+          {!hasJoinedTown && (
+            <div className="fixed inset-x-0 bottom-5 z-40 px-4 safe-bottom no-print flex justify-center pointer-events-none">
+              <div className="pointer-events-auto feedback-drawer-enter w-full max-w-[380px] rounded-[26px] bg-[#161922]/92 backdrop-blur-md border border-[#F0B44C]/30 p-5 shadow-2xl text-center space-y-3.5">
+                <div className="flex items-center justify-center gap-3">
+                  <img
+                    src="./icons/icon-192.png"
+                    alt="KaigoPass AI"
+                    className="w-11 h-11 rounded-2xl shrink-0 shadow-md"
+                  />
+                  <div className="text-left min-w-0">
+                    <h2
+                      className={`text-base font-bold text-[#F5F2EC] leading-snug ${
+                        isMy ? 'font-my-heading' : ''
+                      }`}
+                    >
+                      {isMy
+                        ? 'KaigoPass ဂျပန်မြို့လေးမှ ကြိုဆိုပါတယ်'
+                        : 'Welcome to KaigoPass Town'}
+                    </h2>
+                    <p
+                      className={`text-xs text-[#A1A6B4] mt-0.5 ${
+                        isMy ? 'font-my-body' : ''
+                      }`}
+                    >
+                      {isMy
+                        ? 'အသံထွက်၊ NPC စကားပြောနှင့် တေးဂီတဖြင့် ဝင်ရောက်ပါ'
+                        : 'Enter with Burmese & Japanese voices, SFX & Kyoto BGM'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleJoinTown(true)}
+                  className="btn-tactile btn-jade w-full min-h-[50px] rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Volume2 className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'အသံဖြင့် စတင်ဝင်ရောက်မည်' : 'Enter Town with Sound'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleJoinTown(false)}
+                  className="text-xs text-[#A1A6B4] hover:text-[#F5F2EC] transition cursor-pointer py-0.5"
+                >
+                  <span className={isMy ? 'font-my-body' : ''}>
+                    {isMy ? 'အသံပိတ်၍ ဝင်မည်' : 'Enter without sound'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 4. Bottom Town Walk Dock + Quiet One-Line Hint (hidden while welcome card or NPC Dialogue Sheet is open) */}
+          {hasJoinedTown && !activeNpc && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (

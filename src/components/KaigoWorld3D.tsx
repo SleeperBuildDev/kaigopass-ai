@@ -21,6 +21,7 @@ import {
   type ResolvedDayPeriod,
 } from './kaigoDaytime';
 import { buildTownProps, type TownPropsBundle } from './kaigoProps';
+import { playBirdChirp, playStep } from '../lib/gameAudio';
 import {
   buildTownNpcs,
   type NpcDialogueLine,
@@ -780,7 +781,7 @@ export function KaigoWorld3D({
       scene.add(townGlowMesh);
 
       // 90+ Rich Japanese Village Props (Koi pond, bridge, bamboo tea garden, Ramen/Matcha stalls, vending machines, trees, sparrows!)
-      propsBundle = buildTownProps(toonKit);
+      propsBundle = buildTownProps(toonKit, playBirdChirp);
       scene.add(propsBundle.group);
 
       // 7 Talkable Animated Blocky 3D NPCs (Sensei Sato, Ko Aung, Chef Takahashi, Ma Hnin, Tanaka, Obaa Yuki, Mochi Shiba!)
@@ -1439,6 +1440,8 @@ export function KaigoWorld3D({
       let lastReportedZ = Number.NaN;
       let lastReportedHeading = Number.NaN;
       let moveEmitCooldown = 0;
+      let stepDistAccum = 0;
+      let stepFoot: 'L' | 'R' = 'L';
 
       const tickFrame = (timestamp: number) => {
         if (!timer || !renderer || !scene) return;
@@ -1473,11 +1476,21 @@ export function KaigoWorld3D({
           combinedStick.copy(touchStick);
         }
 
-        // 3) Update student trainee movement & walk animation
+        // 3) Update student trainee movement & walk animation + rhythmic cobblestone footsteps
         const spd = navigator.update(dt, combinedStick.lengthSq() > 0.001 ? combinedStick : null);
         avatar.root.position.set(navigator.pos.x, 0, navigator.pos.y);
         avatar.root.rotation.y = navigator.heading;
         avatar.update(dt, spd, elapsed);
+        if (spd > 0.28) {
+          stepDistAccum += spd * dt;
+          if (stepDistAccum >= 0.88) {
+            stepDistAccum = 0;
+            stepFoot = stepFoot === 'L' ? 'R' : 'L';
+            playStep(stepFoot);
+          }
+        } else {
+          stepDistAccum = 0.45;
+        }
 
         // 4) Update 90+ Village Props (swimming Koi, steam, bamboo sway, butterflies, road sparrows, lamps)
         propsBundle?.update(dt, elapsed, navigator.pos.x, navigator.pos.y, currentPalette.lamps);

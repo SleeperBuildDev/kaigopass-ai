@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { VocabCard } from '../data/vocabDeck';
 import { speakJapanese } from '../lib/speech';
-import { playClick } from '../lib/gameAudio';
+import { playCardFlip, playClick } from '../lib/gameAudio';
 import type { StudentProfile } from '../lib/api';
 
 interface VocabAndResumeProps {
@@ -328,13 +328,13 @@ export const VocabAndResume: React.FC<VocabAndResumeProps> = ({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
-                  playClick();
+                  playCardFlip();
                   setCardFlipped((f) => !f);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === ' ' || e.key === 'Enter') {
                     e.preventDefault();
-                    playClick();
+                    playCardFlip();
                     setCardFlipped((f) => !f);
                   }
                 }}

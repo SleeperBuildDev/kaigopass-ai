@@ -104,7 +104,8 @@ function isSparrowLandingSafe(x: number, z: number): boolean {
 // ============================================================================
 // Build All 100+ Cel-Shaded Kyoto Village Props (<= 16 Draw Calls!)
 // ============================================================================
-export function buildTownProps(kit: ToonKit): TownPropsBundle {
+export function buildTownProps(kit: ToonKit, onBirdStartle?: () => void): TownPropsBundle {
+  let lastChirpTime = -10;
   const group = new THREE.Group();
   const colliders: PropBoxCollider[] = [];
   const lanternGlowMeshes: THREE.Mesh[] = [];
@@ -1616,6 +1617,10 @@ export function buildTownProps(kit: ToonKit): TownPropsBundle {
         b.flyDuration = 1.15 + (i % 3) * 0.14;
         b.flyPeakH = 1.55 + (i % 3) * 0.25;
         b.yaw = Math.atan2(pickedX - b.x, pickedZ - b.z);
+        if (onBirdStartle && t - lastChirpTime > 0.55) {
+          lastChirpTime = t;
+          onBirdStartle();
+        }
       }
 
       let pitch = 0;
