@@ -320,7 +320,20 @@ function getOrCreateGuestPlayerId(): string {
     localStorage.setItem('kp_guest_player_id_v1', generated);
     return generated;
   } catch {
-    return 'guest_kyoto';
+    return `guest_${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
+
+/** Unique per-device/tab session tag so 2 phones logged into the SAME account NEVER kick each other! */
+function getOrCreateDeviceSessionTag(): string {
+  try {
+    const existing = sessionStorage.getItem('kp_mp_tab_session_v1');
+    if (existing) return existing;
+    const tag = `${Math.random().toString(36).slice(2, 6)}${Date.now().toString(36).slice(-3)}`;
+    sessionStorage.setItem('kp_mp_tab_session_v1', tag);
+    return tag;
+  } catch {
+    return Math.random().toString(36).slice(2, 8);
   }
 }
 
@@ -397,6 +410,7 @@ export default function App() {
 
   // Phase 2: Free Multiplayer, Town 1 Style Boutique, Legendary Cosmetics/Emotes, 1v1 SSW Duels & 112+ Sky Leaderboard
   const [guestPlayerId] = useState<string>(() => getOrCreateGuestPlayerId());
+  const [deviceSessionTag] = useState<string>(() => getOrCreateDeviceSessionTag());
   const [roomCode, setRoomCode] = useState<string>(() => parseRoomCodeFromUrl());
   const [onlineState, setOnlineState] = useState<OnlineMultiplayerState>(() => ({
     status: 'offline',
@@ -405,6 +419,7 @@ export default function App() {
     ambientCount: 0,
     totalVisibleCount: 0,
     inOnlineWorld: false,
+    realPeers: [],
   }));
   const [nearbyBoutique, setNearbyBoutique] = useState(false);
   const [nearbyLeaderboard, setNearbyLeaderboard] = useState(false);
@@ -499,14 +514,17 @@ export default function App() {
 
   const playerDisplayName = student?.name?.trim() || (isMy ? 'ကျိုတို ကျောင်းသား' : 'Kyoto Trainee');
 
+  const accountIdentityId = student?.public_id || student?.phone || guestPlayerId;
+
   const playerIdentity = useMemo<SocialPlayerIdentity>(
     () => ({
-      id: student?.public_id || student?.phone || guestPlayerId,
+      // Append per-device session tag so 2 phones using the same login NEVER collide/kick each other!
+      id: `${accountIdentityId}__${deviceSessionTag}`,
       name: playerDisplayName,
       level: rankInfo.level,
       isPro,
     }),
-    [student?.public_id, student?.phone, guestPlayerId, playerDisplayName, rankInfo.level, isPro],
+    [accountIdentityId, deviceSessionTag, playerDisplayName, rankInfo.level, isPro],
   );
 
   const mergedLeaderboard = useMemo(() => {
@@ -520,7 +538,7 @@ export default function App() {
       is_pro: row.is_pro,
     }));
     const selfInput: RealLeaderboardInput = {
-      id: playerIdentity.id,
+      id: accountIdentityId,
       phone: student?.phone,
       name: playerDisplayName,
       xp: Math.max(gameState.xp, Number(student?.xp || 0)),
@@ -533,7 +551,7 @@ export default function App() {
     return mergeLeaderboard(SEEDED_LEADERBOARD_PLAYERS, realInputs, selfInput);
   }, [
     realLeaderboardRows,
-    playerIdentity.id,
+    accountIdentityId,
     student?.phone,
     student?.xp,
     student?.sector,
@@ -1972,6 +1990,18 @@ export default function App() {
                     );
                   })()}
 
+                  {/* Live Real Online Friends Beacon Dots on Minimap */}
+                  {onlineState.realPeers.map((peer) => {
+                    const rx = toOwMiniX(peer.x);
+                    const ry = toOwMiniY(peer.z);
+                    return (
+                      <g key={peer.id}>
+                        <circle cx={rx.toFixed(1)} cy={ry.toFixed(1)} r="4.2" fill="#28C295" fillOpacity="0.38" />
+                        <circle cx={rx.toFixed(1)} cy={ry.toFixed(1)} r="2.2" fill="#6EE7C8" stroke="#071C15" strokeWidth="0.9" />
+                      </g>
+                    );
+                  })}
+
                   {/* Live Player Dot across full 5x Expanded 6-Town Map */}
                   <g transform={`translate(${px.toFixed(1)}, ${py.toFixed(1)})`}>
                     <circle cx="0" cy="0" r="3.1" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.3" />
@@ -2413,6 +2443,7 @@ export default function App() {
               resolvedQualityTier={resolvedQualityTier}
               progress={owProgress}
               onlineState={onlineState}
+              playerPos={{ x: playerSnap.x, z: playerSnap.z }}
               roomCode={roomCode}
               myLeaderboardRank={mergedLeaderboard.myRank}
               totalLeaderboardPlayers={mergedLeaderboard.entries.length}
@@ -2452,6 +2483,15 @@ export default function App() {
               onTriggerEmote={handleTriggerEmote}
               onJoinDance={() => handleTriggerEmote('neon_boombox_dance')}
               onChangeRoomCode={handleChangeRoomCode}
+              onMeetFriend={(peer) =>
+                sendOpenWorldCmd({
+                  type: 'teleport_to_pos',
+                  x: peer.x,
+                  z: peer.z,
+                  townId: (peer.town === 'town0' ? 'town1' : peer.town) as TownId,
+                })
+              }
+              onReconnectMultiplayer={() => sendOpenWorldCmd({ type: 'reconnect_multiplayer' })}
               onAcceptIncomingDuel={handleAcceptIncomingDuel}
               onDismissIncomingDuel={() => setIncomingDuelInvite(null)}
               onEnterOpenDoor={(door) => sendOpenWorldCmd({ type: 'enter_door', door })}

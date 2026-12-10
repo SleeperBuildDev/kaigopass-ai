@@ -247,6 +247,16 @@ export interface LivePopupEventState {
   inRallyZone: boolean;
 }
 
+export interface HudRemotePeerSummary {
+  id: string;
+  name: string;
+  level: number;
+  isPro: boolean;
+  x: number;
+  z: number;
+  town: string;
+}
+
 export interface HudOnlineState {
   status: MultiplayerStatus;
   roomCode: string;
@@ -254,6 +264,7 @@ export interface HudOnlineState {
   ambientCount: number;
   totalVisibleCount: number;
   inOnlineWorld: boolean;
+  realPeers?: readonly HudRemotePeerSummary[];
 }
 
 export interface HudJoinableDancePrompt {
@@ -282,6 +293,7 @@ export interface OpenWorldHudProps {
   progress: OpenWorldProgress;
   // Multiplayer, Boutique & Sky Leaderboard state (Towns 1-5)
   onlineState: HudOnlineState;
+  playerPos?: { x: number; z: number };
   roomCode: string;
   myLeaderboardRank: number;
   totalLeaderboardPlayers: number;
@@ -313,6 +325,8 @@ export interface OpenWorldHudProps {
   onTriggerEmote: (emoteId: string) => void;
   onJoinDance: () => void;
   onChangeRoomCode: (code: string) => void;
+  onMeetFriend?: (peer: HudRemotePeerSummary) => void;
+  onReconnectMultiplayer?: () => void;
   onAcceptIncomingDuel?: () => void;
   onDismissIncomingDuel?: () => void;
   onEnterOpenDoor: (door: BuildingDoorDef) => void;
@@ -410,6 +424,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   resolvedQualityTier,
   progress,
   onlineState,
+  playerPos,
   roomCode,
   myLeaderboardRank,
   totalLeaderboardPlayers,
@@ -438,6 +453,8 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   onTriggerEmote,
   onJoinDance,
   onChangeRoomCode,
+  onMeetFriend,
+  onReconnectMultiplayer,
   onAcceptIncomingDuel,
   onDismissIncomingDuel,
   onEnterOpenDoor,
@@ -1041,25 +1058,56 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
 
           {/* Compact Open-World Multiplayer + KP Gems Boutique + Sky Leaderboard Strip */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-1">
-            {/* Online Count + Friend Room Code Pill */}
+            {/* Online Status + Real Friends Count + Friend Room Code Pill */}
             <button
               type="button"
               data-testid="online-room-pill"
               onClick={() => {
                 playClick();
+                if (onlineState.status === 'offline') {
+                  onReconnectMultiplayer?.();
+                }
                 setRoomModalOpen(true);
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#28C295]/40 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#D8F5EC] cursor-pointer transition"
-              title={isMy ? 'သူငယ်ချင်း Room Code ပြောင်းရန် နှိပ်ပါ' : 'Tap to copy or switch Friend Room code'}
+              className={`h-7 px-2 rounded-xl bg-[#12141A]/92 hover:bg-[#1B1E27] sm:backdrop-blur-md border shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin cursor-pointer transition ${
+                onlineState.status === 'connected'
+                  ? 'border-[#28C295]/55 text-[#D8F5EC]'
+                  : onlineState.status === 'connecting'
+                    ? 'border-[#F0B44C]/50 text-[#FDE68A]'
+                    : 'border-[#E5534B]/55 text-[#FCA5A5]'
+              }`}
+              title={isMy ? 'သူငယ်ချင်း Room Code နှင့် Live ကစားသူများ ကြည့်ရန်' : 'View live friends & Room Code'}
             >
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  onlineState.status === 'connected' ? 'bg-[#28C295]' : 'bg-[#F0B44C]'
+                  onlineState.status === 'connected'
+                    ? 'bg-[#28C295]'
+                    : onlineState.status === 'connecting'
+                      ? 'bg-[#F0B44C] animate-pulse'
+                      : 'bg-[#E5534B]'
                 }`}
               />
-              <Users className="w-3 h-3 text-[#28C295] shrink-0" strokeWidth={2.3} />
-              <span className="hidden sm:inline">Online:</span>
-              <span>{Math.max(1, onlineState.totalVisibleCount)}</span>
+              <Users
+                className={`w-3 h-3 shrink-0 ${
+                  onlineState.status === 'connected'
+                    ? 'text-[#28C295]'
+                    : onlineState.status === 'connecting'
+                      ? 'text-[#F0B44C]'
+                      : 'text-[#E5534B]'
+                }`}
+                strokeWidth={2.3}
+              />
+              {onlineState.status === 'connected' ? (
+                <span>
+                  {onlineState.realPeerCount > 0
+                    ? `${onlineState.realPeerCount + 1} Live`
+                    : `${Math.max(1, onlineState.totalVisibleCount)}`}
+                </span>
+              ) : onlineState.status === 'connecting' ? (
+                <span>...</span>
+              ) : (
+                <span>Offline</span>
+              )}
               <span className="text-[#6E7485]">|</span>
               <span className="text-[#F0B44C]">{roomCode}</span>
             </button>
@@ -2727,8 +2775,10 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   </h3>
                   <p className="text-[11px] font-latin text-[#A1A6B4]">
                     {onlineState.status === 'connected'
-                      ? `LIVE • ${onlineState.realPeerCount + 1} Real • ${onlineState.ambientCount} Trainees`
-                      : `Room ${roomCode} • ${onlineState.totalVisibleCount + 1} Active`}
+                      ? `LIVE • ${onlineState.realPeerCount + 1} Real Online • ${onlineState.ambientCount} Trainees`
+                      : onlineState.status === 'connecting'
+                        ? `Connecting to ${roomCode}...`
+                        : `Offline (${roomCode}) — Tap Retry`}
                   </p>
                 </div>
               </div>
@@ -2740,6 +2790,82 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               >
                 <X className="w-4 h-4" strokeWidth={2.2} />
               </button>
+            </div>
+
+            {onlineState.status !== 'connected' && onReconnectMultiplayer && (
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  onReconnectMultiplayer();
+                }}
+                className="w-full h-9 rounded-xl bg-[#E5534B]/18 hover:bg-[#E5534B]/28 border border-[#E5534B]/45 text-xs font-bold text-[#FCA5A5] flex items-center justify-center gap-1.5 cursor-pointer transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={2.3} />
+                <span className={isMy ? 'font-my-heading' : ''}>
+                  {isMy ? 'အွန်လိုင်း ပြန်ချိတ်ဆက်မည်' : 'Reconnect to Live Server'}
+                </span>
+              </button>
+            )}
+
+            {/* Live Connected Friends List with 1-Tap "Meet Friend" Warp! */}
+            <div className="rounded-xl bg-[#0D0F14] p-2.5 border border-white/8 space-y-2">
+              <div className="flex items-center justify-between text-[10px] font-bold">
+                <span className={`text-[#6EE7C8] ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy
+                    ? `အခန်းထဲရှိ တကယ့်သူငယ်ချင်းများ (${onlineState.realPeerCount})`
+                    : `Live Friends in Room (${onlineState.realPeerCount})`}
+                </span>
+                <span className="font-latin text-[#A1A6B4]">{roomCode}</span>
+              </div>
+              {onlineState.realPeers && onlineState.realPeers.length > 0 ? (
+                <div className="space-y-1.5 max-h-[132px] overflow-y-auto">
+                  {onlineState.realPeers.map((peer) => {
+                    const distM = playerPos
+                      ? Math.round(Math.hypot(peer.x - playerPos.x, peer.z - playerPos.z))
+                      : null;
+                    const peerTownMeta = TOWN_MAP[(peer.town as TownId) || 'town1'] ?? TOWN_MAP.town1;
+                    const lockedForFree = !isPro && peerTownMeta.isPro;
+                    return (
+                      <div
+                        key={peer.id}
+                        className="rounded-lg bg-[#161B26] border border-[#28C295]/30 px-2.5 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-[#28C295] shrink-0" />
+                            <span className="text-xs font-bold text-[#F5F2EC] truncate">{peer.name}</span>
+                            <span className="text-[10px] font-latin text-[#6EE7C8] shrink-0">LV {peer.level}</span>
+                          </div>
+                          <div className="text-[10px] text-[#A1A6B4] truncate">
+                            {isMy ? peerTownMeta.nameMy : peerTownMeta.nameEn}
+                            {distM !== null ? ` • ${distM}m` : ''}
+                          </div>
+                        </div>
+                        {onMeetFriend && !lockedForFree && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClick();
+                              onMeetFriend(peer);
+                              setRoomModalOpen(false);
+                            }}
+                            className="h-7 px-2.5 rounded-lg bg-[#28C295] hover:bg-[#32d4a5] text-[#071C15] text-[10px] font-extrabold shrink-0 cursor-pointer"
+                          >
+                            {isMy ? 'သွားတွေ့' : 'Meet'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className={`text-[11px] text-[#A1A6B4] leading-relaxed ${isMy ? 'font-my-body' : ''}`}>
+                  {isMy
+                    ? 'ဖုန်း ၂ လုံးလုံး မြို့ ၁ (တောင်ဘက်လမ်း) ထဲဝင်ပြီး Room Code တူညီပါက တစ်ယောက်နှင့်တစ်ယောက် အစိမ်းရောင် LIVE တံဆိပ်ဖြင့် ချက်ချင်းမြင်ရပါမည်။'
+                    : 'Enter Town 1 (South Road) on both phones with the same Room Code to see each other live with a green LIVE badge.'}
+                </p>
+              )}
             </div>
 
             <div className="rounded-xl bg-[#0D0F14] p-3 flex items-center justify-between gap-2 border border-white/8">

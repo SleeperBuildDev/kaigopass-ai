@@ -45,6 +45,16 @@ export interface SocialPlayerIdentity {
   isPro: boolean;
 }
 
+export interface RemotePeerSummary {
+  id: string;
+  name: string;
+  level: number;
+  isPro: boolean;
+  x: number;
+  z: number;
+  town: string;
+}
+
 export interface OnlineMultiplayerState {
   status: MultiplayerStatus;
   roomCode: string;
@@ -52,6 +62,7 @@ export interface OnlineMultiplayerState {
   ambientCount: number;
   totalVisibleCount: number;
   inOnlineWorld: boolean;
+  realPeers: RemotePeerSummary[];
 }
 
 export interface SocialPlayerTarget {
@@ -309,29 +320,48 @@ function drawNameplateCanvas(
   name: string,
   level: number,
   isPro: boolean,
+  isRealPeer = false,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  ctx.fillStyle = isPro ? 'rgba(26, 22, 16, 0.88)' : 'rgba(15, 20, 32, 0.85)';
+  ctx.fillStyle = isRealPeer
+    ? 'rgba(10, 32, 26, 0.94)'
+    : isPro
+      ? 'rgba(26, 22, 16, 0.88)'
+      : 'rgba(15, 20, 32, 0.85)';
   ctx.beginPath();
   ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 24);
   ctx.fill();
 
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = isPro ? '#F0B44C' : 'rgba(148, 178, 212, 0.55)';
+  ctx.lineWidth = isRealPeer ? 4 : 3;
+  ctx.strokeStyle = isRealPeer ? '#28C295' : isPro ? '#F0B44C' : 'rgba(148, 178, 212, 0.55)';
   ctx.stroke();
 
-  const safeName = name.slice(0, 16);
+  const safeName = name.slice(0, 15);
   const label = `${safeName} • LV ${level}`;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '700 22px "Plus Jakarta Sans", "Noto Sans Myanmar", sans-serif';
-  ctx.fillStyle = '#F7F3EA';
+  ctx.fillStyle = isRealPeer ? '#E6FFF6' : '#F7F3EA';
 
-  if (isPro) {
+  if (isRealPeer) {
+    const textWidth = Math.min(232, ctx.measureText(label).width);
+    const centerShift = -30;
+    ctx.fillText(label, canvas.width * 0.5 + centerShift, canvas.height * 0.5 + 1, 232);
+
+    const badgeX = Math.min(canvas.width - 74, canvas.width * 0.5 + centerShift + textWidth * 0.5 + 10);
+    ctx.fillStyle = '#28C295';
+    ctx.beginPath();
+    ctx.roundRect(badgeX, 20, 56, 26, 10);
+    ctx.fill();
+
+    ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = '#071C15';
+    ctx.fillText('LIVE', badgeX + 28, 34);
+  } else if (isPro) {
     const textWidth = Math.min(242, ctx.measureText(label).width);
     const centerShift = -26;
     ctx.fillText(label, canvas.width * 0.5 + centerShift, canvas.height * 0.5 + 1, 242);
@@ -350,7 +380,7 @@ function drawNameplateCanvas(
   }
 }
 
-function createNameplateSprite(name: string, level: number, isPro: boolean): {
+function createNameplateSprite(name: string, level: number, isPro: boolean, isRealPeer = false): {
   canvas: HTMLCanvasElement;
   sprite: THREE.Sprite;
   tex: THREE.CanvasTexture;
@@ -359,7 +389,7 @@ function createNameplateSprite(name: string, level: number, isPro: boolean): {
   const canvas = document.createElement('canvas');
   canvas.width = 360;
   canvas.height = 68;
-  drawNameplateCanvas(canvas, name, level, isPro);
+  drawNameplateCanvas(canvas, name, level, isPro, isRealPeer);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -396,6 +426,8 @@ interface SocialAvatarActor {
   nameplateSprite: THREE.Sprite;
   nameplateTex: THREE.CanvasTexture;
   nameplateMat: THREE.SpriteMaterial;
+  liveRingGeo?: THREE.BufferGeometry;
+  liveRingMat?: THREE.Material;
   curPos: THREE.Vector3;
   targetPos: THREE.Vector3;
   velX: number;
@@ -565,8 +597,28 @@ export class SocialMultiplayerWorld {
     hitMesh.userData.socialPlayerId = opts.id;
     avatar.root.add(hitMesh);
 
-    const np = createNameplateSprite(opts.name, opts.level, opts.isPro);
+    const np = createNameplateSprite(opts.name, opts.level, opts.isPro, !opts.isCompanion);
     avatar.root.add(np.sprite);
+
+    let liveRingGeo: THREE.BufferGeometry | undefined;
+    let liveRingMat: THREE.Material | undefined;
+    // Subtle glowing emerald foot ring under REAL multiplayer friends so they stand out immediately!
+    if (!opts.isCompanion) {
+      liveRingGeo = new THREE.RingGeometry(0.48, 0.62, 24);
+      liveRingMat = new THREE.MeshBasicMaterial({
+        color: '#28C295',
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const liveRing = new THREE.Mesh(liveRingGeo, liveRingMat);
+      liveRing.rotation.x = -Math.PI / 2;
+      liveRing.position.y = 0.075;
+      liveRing.raycast = () => {};
+      avatar.root.add(liveRing);
+    }
 
     const sy = this.getGroundY(opts.startX, opts.startZ);
     avatar.root.position.set(opts.startX, sy, opts.startZ);
@@ -590,6 +642,8 @@ export class SocialMultiplayerWorld {
       nameplateSprite: np.sprite,
       nameplateTex: np.tex,
       nameplateMat: np.mat,
+      liveRingGeo,
+      liveRingMat,
       curPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
       targetPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
       velX: 0,
@@ -643,6 +697,8 @@ export class SocialMultiplayerWorld {
     actor.hitMat.dispose();
     actor.nameplateTex.dispose();
     actor.nameplateMat.dispose();
+    actor.liveRingGeo?.dispose();
+    actor.liveRingMat?.dispose();
   }
 
   private pickNextCurvedLeg(c: SocialAvatarActor, forceNodeIdx?: number): void {
@@ -836,8 +892,15 @@ export class SocialMultiplayerWorld {
           startZ: peer.z,
         });
         this.remoteActors.set(peer.id, actor);
+      } else if (actor.name !== peer.name || actor.level !== peer.level || actor.isPro !== peer.isPro) {
+        actor.name = peer.name;
+        actor.level = peer.level;
+        actor.isPro = peer.isPro;
+        drawNameplateCanvas(actor.nameplateCanvas, peer.name, peer.level, peer.isPro, true);
+        actor.nameplateTex.needsUpdate = true;
       }
-      actor.targetPos.set(peer.x, peer.y, peer.z);
+      const gy = this.getGroundY(peer.x, peer.z);
+      actor.targetPos.set(peer.x, Math.abs(peer.y) < 0.02 ? gy : peer.y, peer.z);
       actor.targetYaw = peer.yaw;
       actor.curSpeed = peer.spd;
       actor.bikeActive = peer.bike;
@@ -869,8 +932,26 @@ export class SocialMultiplayerWorld {
     }
   }
 
+  private buildRealPeersSummary(): RemotePeerSummary[] {
+    if (!this.isOnlineTown) return [];
+    const list: RemotePeerSummary[] = [];
+    for (const actor of this.remoteActors.values()) {
+      list.push({
+        id: actor.id,
+        name: actor.name,
+        level: actor.level,
+        isPro: actor.isPro,
+        x: Math.round(actor.targetPos.x * 10) / 10,
+        z: Math.round(actor.targetPos.z * 10) / 10,
+        town: actor.town,
+      });
+    }
+    return list;
+  }
+
   private emitOnlineState(): void {
-    const realPeerCount = this.isOnlineTown ? this.remoteActors.size : 0;
+    const realPeers = this.buildRealPeersSummary();
+    const realPeerCount = realPeers.length;
     const ambientCount = this.isOnlineTown ? Math.max(0, 8 - realPeerCount) : 0;
     const state: OnlineMultiplayerState = {
       status: this.isOnlineTown ? this.client.getStatus() : 'offline',
@@ -879,11 +960,21 @@ export class SocialMultiplayerWorld {
       ambientCount,
       totalVisibleCount: this.isOnlineTown ? 1 + realPeerCount + ambientCount : 0,
       inOnlineWorld: this.isOnlineTown,
+      realPeers,
     };
-    const sig = `${state.status}|${state.roomCode}|${state.realPeerCount}|${state.ambientCount}|${state.inOnlineWorld ? 1 : 0}`;
+    const peerSig = realPeers
+      .map((p) => `${p.id}:${p.name}:${Math.round(p.x / 2)},${Math.round(p.z / 2)}`)
+      .join(';');
+    const sig = `${state.status}|${state.roomCode}|${state.realPeerCount}|${state.ambientCount}|${state.inOnlineWorld ? 1 : 0}|${peerSig}`;
     if (sig !== this.lastOnlineStateSig) {
       this.lastOnlineStateSig = sig;
       this.callbacks.onOnlineStateChange?.(state);
+    }
+  }
+
+  public forceReconnect(): void {
+    if (this.isOnlineTown && !this.disposed) {
+      this.client.forceReconnect();
     }
   }
 
@@ -1094,7 +1185,8 @@ export class SocialMultiplayerWorld {
   }
 
   public getOnlineState(): OnlineMultiplayerState {
-    const realPeerCount = this.isOnlineTown ? this.remoteActors.size : 0;
+    const realPeers = this.buildRealPeersSummary();
+    const realPeerCount = realPeers.length;
     const ambientCount = this.isOnlineTown ? Math.max(0, 8 - realPeerCount) : 0;
     return {
       status: this.isOnlineTown ? this.client.getStatus() : 'offline',
@@ -1103,6 +1195,7 @@ export class SocialMultiplayerWorld {
       ambientCount,
       totalVisibleCount: this.isOnlineTown ? 1 + realPeerCount + ambientCount : 0,
       inOnlineWorld: this.isOnlineTown,
+      realPeers,
     };
   }
 

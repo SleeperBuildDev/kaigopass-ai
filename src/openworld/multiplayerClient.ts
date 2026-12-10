@@ -120,7 +120,8 @@ function round2(n: number): number {
 const MOVE_MIN_INTERVAL_MS = 125; // max 8 Hz
 const MOVE_DIST_THRESHOLD = 0.08; // meters
 const MOVE_YAW_THRESHOLD = 0.12; // radians
-const MAX_RECONNECT_ATTEMPTS = 6;
+const HEARTBEAT_INTERVAL_MS = 25000; // keeps mobile 4G/WiFi NAT & Cloudflare DO sockets alive!
+const MAX_RECONNECT_DELAY_MS = 12000;
 
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
@@ -132,6 +133,8 @@ export class MultiplayerClient {
   private intentionalDisconnect = true;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lifecycleAttached = false;
 
   // Idle-zero move tracking
   private lastMoveSentMs = 0;
@@ -185,21 +188,42 @@ export class MultiplayerClient {
     this.roomCode = normalized;
     this.intentionalDisconnect = false;
     this.reconnectAttempts = 0;
+    this.attachLifecycleListeners();
+    this.openSocket();
+  }
+
+  forceReconnect(): void {
+    if (this.intentionalDisconnect || !this.selfInfo) return;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    this.closeSocketInternal(false);
     this.openSocket();
   }
 
   disconnect(): void {
     this.intentionalDisconnect = true;
+    this.detachLifecycleListeners();
     this.clearReconnectTimer();
+    this.clearHeartbeat();
     this.closeSocketInternal(true);
     this.setStatus('offline');
   }
 
   updateSelfInfo(partial: Partial<MultiplayerSelfInfo>): void {
     if (!this.selfInfo) return;
-    const prevOutfit = this.selfInfo.outfitId;
-    this.selfInfo = { ...this.selfInfo, ...partial };
-    if (partial.outfitId && partial.outfitId !== prevOutfit) {
+    const prev = this.selfInfo;
+    const next: MultiplayerSelfInfo = { ...prev, ...partial };
+    this.selfInfo = next;
+
+    const identityChanged =
+      (partial.id !== undefined && partial.id !== prev.id) ||
+      (partial.name !== undefined && partial.name !== prev.name) ||
+      (partial.level !== undefined && partial.level !== prev.level) ||
+      (partial.isPro !== undefined && partial.isPro !== prev.isPro);
+
+    if (identityChanged && this.isConnected()) {
+      this.sendHello();
+    } else if (partial.outfitId && partial.outfitId !== prev.outfitId) {
       this.sendOutfit(partial.outfitId);
     }
   }
@@ -325,19 +349,8 @@ export class MultiplayerClient {
       this.reconnectAttempts = 0;
       this.resetMoveCache();
       this.setStatus('connected');
-      this.sendJson({
-        t: 'hello',
-        id: this.selfInfo.id,
-        name: this.selfInfo.name,
-        level: this.selfInfo.level,
-        isPro: this.selfInfo.isPro,
-        outfitId: this.selfInfo.outfitId,
-        x: round2(this.selfInfo.x ?? 0),
-        y: round2(this.selfInfo.y ?? 0),
-        z: round2(this.selfInfo.z ?? 24),
-        yaw: round2(this.selfInfo.yaw ?? 0),
-        town: this.selfInfo.town ?? 'town1',
-      });
+      this.startHeartbeat();
+      this.sendHello();
     };
 
     ws.onmessage = (ev) => {
@@ -352,6 +365,7 @@ export class MultiplayerClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.clearHeartbeat();
       if (this.peers.size > 0) {
         this.peers.clear();
         this.callbacks.onPeersChange?.([]);
@@ -362,6 +376,37 @@ export class MultiplayerClient {
         this.scheduleReconnect();
       }
     };
+  }
+
+  private sendHello(): void {
+    if (!this.selfInfo) return;
+    this.sendJson({
+      t: 'hello',
+      id: this.selfInfo.id,
+      name: this.selfInfo.name,
+      level: this.selfInfo.level,
+      isPro: this.selfInfo.isPro,
+      outfitId: this.selfInfo.outfitId,
+      x: round2(this.selfInfo.x ?? 0),
+      y: round2(this.selfInfo.y ?? 0),
+      z: round2(this.selfInfo.z ?? 24),
+      yaw: round2(this.selfInfo.yaw ?? 0),
+      town: this.selfInfo.town ?? 'town1',
+    });
+  }
+
+  private sendImmediatePosition(): void {
+    if (!this.selfInfo || !this.isConnected()) return;
+    this.sendJson({
+      t: 'move',
+      x: round2(this.selfInfo.x ?? 0),
+      y: round2(this.selfInfo.y ?? 0),
+      z: round2(this.selfInfo.z ?? 24),
+      yaw: round2(this.selfInfo.yaw ?? 0),
+      spd: 0,
+      bike: Boolean(this.lastSentBike),
+      town: this.selfInfo.town ?? 'town1',
+    });
   }
 
   private handleMessage(raw: unknown): void {
@@ -395,6 +440,8 @@ export class MultiplayerClient {
       if (parsed && parsed.id !== selfId) {
         this.peers.set(parsed.id, parsed);
         this.notifyPeersAndStatus();
+        // Immediately share our exact live coordinates with the newly arrived friend even if standing still!
+        this.sendImmediatePosition();
       }
       return;
     }
@@ -535,14 +582,56 @@ export class MultiplayerClient {
       return;
     }
     this.setStatus('offline');
-    if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return;
-    const delayMs = Math.min(20000, 1500 * Math.pow(2, this.reconnectAttempts));
+    // Gentle capped backoff — never permanently gives up while in Online Towns 1-5!
+    const delayMs = Math.min(MAX_RECONNECT_DELAY_MS, 1500 * Math.pow(1.65, Math.min(this.reconnectAttempts, 6)));
     this.reconnectAttempts += 1;
     this.clearReconnectTimer();
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.openSocket();
+      if (!this.intentionalDisconnect && (typeof document === 'undefined' || !document.hidden)) {
+        this.openSocket();
+      }
     }, delayMs);
+  }
+
+  private startHeartbeat(): void {
+    this.clearHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.isConnected()) {
+        this.sendJson({ t: 'ping' });
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private clearHeartbeat(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private handleOnlineOrVisible = (): void => {
+    if (this.intentionalDisconnect || !this.selfInfo) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      this.reconnectAttempts = 0;
+      this.clearReconnectTimer();
+      this.openSocket();
+    }
+  };
+
+  private attachLifecycleListeners(): void {
+    if (this.lifecycleAttached || typeof window === 'undefined') return;
+    this.lifecycleAttached = true;
+    window.addEventListener('online', this.handleOnlineOrVisible);
+    document.addEventListener('visibilitychange', this.handleOnlineOrVisible);
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.lifecycleAttached || typeof window === 'undefined') return;
+    this.lifecycleAttached = false;
+    window.removeEventListener('online', this.handleOnlineOrVisible);
+    document.removeEventListener('visibilitychange', this.handleOnlineOrVisible);
   }
 
   private clearReconnectTimer(): void {

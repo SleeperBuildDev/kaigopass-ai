@@ -122,6 +122,8 @@ export interface OpenWorldCommand {
     | 'exit_interior'
     | 'switch_floor'
     | 'fast_travel'
+    | 'teleport_to_pos'
+    | 'reconnect_multiplayer'
     | 'walk_south_to_openworld'
     | 'guide_to_event'
     | 'complete_event'
@@ -129,6 +131,8 @@ export interface OpenWorldCommand {
   door?: BuildingDoorDef;
   floor?: number;
   townId?: TownId;
+  x?: number;
+  z?: number;
   passed?: boolean;
   eventId?: string;
   seq: number;
@@ -2402,6 +2406,40 @@ export function KaigoWorld3D({
             avatar.root.rotation.y = playerHeading;
             computeDesiredCamera(true);
           });
+        } else if (cmd.type === 'teleport_to_pos' && typeof cmd.x === 'number' && typeof cmd.z === 'number') {
+          if (interiorEngine.isActive()) exitOpenWorldInterior();
+          navigator.stop();
+          owAutoWaypoints = [];
+          owAutoOnArrive = null;
+          const tx = cmd.x;
+          const tz = cmd.z;
+          const targetTown = (cmd.townId && cmd.townId !== 'town0' ? cmd.townId : 'town1') as Exclude<TownId, 'town0'>;
+          void owManager.preloadTown(targetTown).then(() => {
+            if (disposed) return;
+            // Offset 1.8m beside friend so avatars stand face-to-face cleanly without overlapping!
+            let spawnX = tx + 1.8;
+            let spawnZ = tz;
+            if (owManager?.isPointBlockedForHuman(spawnX, spawnZ, 0.4)) {
+              spawnX = tx - 1.8;
+            }
+            if (owManager?.isPointBlockedForHuman(spawnX, spawnZ, 0.4)) {
+              spawnX = tx;
+              spawnZ = tz;
+            }
+            const sy = owManager?.getGroundY(spawnX, spawnZ) ?? 0;
+            latchedBasis.active = false;
+            playerPos.set(spawnX, sy, spawnZ);
+            playerVel.set(0, 0);
+            playerHeading = Math.atan2(tx - spawnX, tz - spawnZ);
+            gtaYaw = playerHeading + Math.PI;
+            gtaPitch = 0.28;
+            avatar.root.position.copy(playerPos);
+            avatar.root.rotation.y = playerHeading;
+            shadowDirty = true;
+            computeDesiredCamera(true);
+          });
+        } else if (cmd.type === 'reconnect_multiplayer') {
+          socialWorld?.forceReconnect();
         } else if (cmd.type === 'walk_south_to_openworld') {
           if (interiorEngine.isActive()) exitOpenWorldInterior();
           void owManager.preloadTown('town1');
