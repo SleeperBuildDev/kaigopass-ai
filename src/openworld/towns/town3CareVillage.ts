@@ -21,6 +21,7 @@ import {
   type TownBuildResult,
   type TownChunkModule,
 } from '../worldTypes';
+import { mountTown3Expansion } from './town3Expansion';
 
 const _dummy = new THREE.Object3D();
 
@@ -839,17 +840,18 @@ function buildCareVillageLandscape(ctx: Town3Context): CarePondAnim {
     });
   };
 
-  // Main East-West Care Boulevard (z: 74.0..82.0, joins Town 1 seamlessly at x = -61.0!)
+  // Main East-West Care Boulevard (z: 74.0..82.0, joins Town 1 at -61.0 & West Onsen Valley at -176.5!)
   addRoad('t3_road_ew_e', -115.0, -61.0, 74.0, 82.0);
   addRoad('t3_road_center_x', -123.0, -115.0, 74.0, 82.0, 'road', ctx.mats.wetCobblestone);
-  addRoad('t3_road_ew_w', -168.0, -123.0, 74.0, 82.0);
+  addRoad('t3_road_ew_w', -176.5, -123.0, 74.0, 82.0);
 
-  // Central Nursing Home Grand Avenue (x: -123.0..-115.0)
+  // Central Nursing Home Grand Avenue (x: -123.0..-115.0, continues straight South to z=137.0 Medical Campus!)
   addRoad('t3_road_ns_n', -123.0, -115.0, 44.3, 74.0, 'road', ctx.mats.wetCobblestone);
-  addRoad('t3_road_ns_s', -123.0, -115.0, 82.0, 126.0, 'road', ctx.mats.wetCobblestone);
+  addRoad('t3_road_ns_s', -123.0, -115.0, 82.0, 137.0, 'road', ctx.mats.wetCobblestone);
 
-  // Nursing Home Grand Forecourt & Ambulance Driveway (split cleanly around Central Ave!)
-  addRoad('t3_forecourt_w', -136.0, -123.0, 44.3, 52.0, 'plaza', ctx.mats.wetCobblestone);
+  // Nursing Home Grand Forecourt & Ambulance Driveway + North Cedar Onsen Trail Connector (x:-140..-134, z:20.5..44.3)
+  addRoad('t3_forecourt_w', -140.0, -123.0, 44.3, 52.0, 'plaza', ctx.mats.wetCobblestone);
+  addRoad('t3_road_north_onsen', -140.0, -134.0, 20.5, 44.3, 'road', ctx.mats.wetCobblestone);
   addRoad('t3_forecourt_e', -115.0, -98.0, 44.3, 52.0, 'plaza', ctx.mats.asphaltRoad);
   // Ambulance bay paved apron extending north to ambulance van!
   addRoad('t3_amb_apron', -106.6, -100.5, 34.5, 44.3, 'plaza', ctx.mats.asphaltRoad);
@@ -1059,7 +1061,7 @@ function buildCareVillageLandscape(ctx: Town3Context): CarePondAnim {
   const pinePositions: ReadonlyArray<[number, number, number]> = [
     [-168, 28, 1.3],
     [-156, 26, 1.25],
-    [-142, 26, 1.2],
+    [-144.5, 26, 1.2],
     [-96, 26, 1.25],
     [-80, 26, 1.3],
     [-68, 28, 1.2],
@@ -1142,7 +1144,7 @@ function buildCareVillageLandscape(ctx: Town3Context): CarePondAnim {
     [-113.0, 57.0, 1.16],
     [-125.0, 68.5, 1.14],
     [-113.0, 68.5, 1.14],
-    [-133.5, 36.0, 1.2],
+    [-143.5, 36.0, 1.16],
     [-93.0, 40.0, 1.18],
     [-125.5, 86.0, 1.12],
     [-112.5, 86.0, 1.12],
@@ -1306,6 +1308,9 @@ export function buildTown3CareVillage(mats: WorldMaterialPack, toonKit: ToonKit)
   // Strict Zero-Overlap Parcel Audit!
   assertNoParcelOverlaps(ctx.parcels, { label: 'town3', throwOnOverlap: true });
 
+  // Mount Town 3 Expansion (Hinoki Onsen, Rice Terraces, Ashiyu Footbath, Botanical Dome & Machiya Village!)
+  const exp = mountTown3Expansion(group, mats, toonKit, ctx.colliders);
+
   let prevT = 0;
   const update = (t: number, lamps: number, dtArg?: number) => {
     const dt = dtArg ?? Math.max(0.016, Math.min(0.1, t - prevT));
@@ -1313,6 +1318,7 @@ export function buildTown3CareVillage(mats: WorldMaterialPack, toonKit: ToonKit)
 
     mats.updateWater(t, lamps);
     blockadeGate.update(dt, t);
+    exp.update(t, lamps);
 
     // Smooth lamp halo glow response
     const haloOpacity = 0.16 + Math.max(0, Math.min(1, lamps)) * 0.56;
@@ -1361,6 +1367,7 @@ export function buildTown3CareVillage(mats: WorldMaterialPack, toonKit: ToonKit)
   update(0, 0.35, 0.016);
 
   const dispose = () => {
+    exp.dispose();
     for (const s of ctx.signs) s.dispose();
     for (const g of ctx.ownedGeos) g.dispose();
     for (const m of ctx.ownedMats) m.dispose();

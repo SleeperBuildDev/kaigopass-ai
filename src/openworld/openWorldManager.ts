@@ -10,12 +10,14 @@ import * as THREE from 'three';
 import type { ToonKit } from '../components/kaigoVoxel';
 import {
   TOWN_MAP,
+  WORLD_PLAYABLE_BOUNDS,
   getTownAtPosition,
   getTownGroundY,
   isTownProOnly,
   type BlockyNpcAppearance,
   type BuildingDoorDef,
   type ColliderBox,
+  type DiscoveryLandmarkDef,
   type OpenWorldTownId,
   type PopupEventDef,
   type ProBlockadeDef,
@@ -24,8 +26,21 @@ import {
   type TownBuildResult,
   type TownId,
   type TownMeta,
+  type WorldEdgeId,
   type WorldNpcDef,
 } from './worldTypes';
+import {
+  QUALITY_PROFILES,
+  type DeviceQualityProfile,
+} from './deviceTier';
+import {
+  createWorldHorizonSystem,
+  type WorldHorizonHandle,
+} from './worldHorizon';
+import { DISCOVERY_LANDMARKS } from './detailKit';
+import { TOWN1_BOUTIQUE_POS, TOWN1_LEADERBOARD_POS } from './cosmeticsCatalog';
+import type { LeaderboardEntry } from './leaderboardSeed';
+import { updateTown1LeaderboardTower } from './town1Landmarks';
 import {
   createBlockyWorldNpc,
   createWorldMaterials,
@@ -69,6 +84,9 @@ export interface OpenWorldFrameState {
   nearbyDoor: BuildingDoorDef | null;
   nearbyNpc: WorldNpcDef | null;
   nearbyBusStop: TownMeta | null;
+  nearbyLandmark: DiscoveryLandmarkDef | null;
+  nearBoutique: boolean;
+  nearLeaderboard: boolean;
   activeEvent: ActivePopupEventSnapshot | null;
 }
 
@@ -78,6 +96,10 @@ export interface OpenWorldManagerCallbacks {
   onNearbyDoorChange?: (door: BuildingDoorDef | null) => void;
   onNearbyNpcChange?: (npc: WorldNpcDef | null) => void;
   onNearbyBusStopChange?: (town: TownMeta | null) => void;
+  onNearbyLandmarkChange?: (landmark: DiscoveryLandmarkDef | null) => void;
+  onNearbyBoutiqueChange?: (near: boolean) => void;
+  onNearbyLeaderboardChange?: (near: boolean) => void;
+  onHitWorldBoundary?: (edge: WorldEdgeId) => void;
   onHitProBlockade?: (blockade: ProBlockadeDef) => void;
   onPopupEventStart?: (snapshot: ActivePopupEventSnapshot) => void;
   onPopupEventEnter?: (event: PopupEventDef) => void;
@@ -278,6 +300,8 @@ async function importTownBuilder(townId: OpenWorldTownId): Promise<TownBuildFn> 
   }
 }
 
+const ALL_OPEN_TOWNS: readonly OpenWorldTownId[] = ['town1', 'town2', 'town3', 'town4', 'town5'];
+
 function distanceToBounds(px: number, pz: number, b: TownBounds): number {
   const dx = px < b.minX ? b.minX - px : px > b.maxX ? px - b.maxX : 0;
   const dz = pz < b.minZ ? b.minZ - pz : pz > b.maxZ ? pz - b.maxZ : 0;
@@ -294,6 +318,7 @@ export class OpenWorldManager {
   private readonly toonKit: ToonKit;
   private readonly callbacks: OpenWorldManagerCallbacks;
   private readonly ownsMats: boolean;
+  private readonly horizon: WorldHorizonHandle;
 
   private loaded = new Map<OpenWorldTownId, LoadedTownEntry>();
   private loading = new Set<OpenWorldTownId>();
@@ -302,13 +327,21 @@ export class OpenWorldManager {
   private pausedForInterior = false;
   private disposed = false;
 
+  // Device-Spec-Adaptive Streaming Profile
+  private qualityProfile: DeviceQualityProfile = QUALITY_PROFILES.high;
+  private preloadTimer = 0.42;
+
   // Tracking & Debounce
   private talkingNpcId: string | null = null;
   private lastNearbyDoorId: string | null = null;
   private lastNearbyNpcId: string | null = null;
   private lastNearbyBusTown: TownId | null = null;
+  private lastNearbyLandmarkId: string | null = null;
+  private lastNearBoutique = false;
+  private lastNearLeaderboard = false;
   private blockadeCooldowns = new Map<ProGateId, number>();
   private blockadeLatched = new Set<ProGateId>();
+  private boundaryCooldowns = new Map<WorldEdgeId, number>();
   private lastPlayerX = 0;
   private lastPlayerZ = 0;
 
@@ -326,12 +359,17 @@ export class OpenWorldManager {
       mats?: WorldMaterialPack;
       maxAnisotropy?: number;
       isPro?: boolean;
+      qualityProfile?: DeviceQualityProfile;
       callbacks?: OpenWorldManagerCallbacks;
     },
   ) {
     this.toonKit = toonKit;
     this.callbacks = options?.callbacks ?? {};
     this.isPro = Boolean(options?.isPro);
+    if (options?.qualityProfile) {
+      this.qualityProfile = options.qualityProfile;
+    }
+    this.preloadTimer = Math.max(0.12, this.qualityProfile.preloadDelayMs / 1000);
 
     if (options?.mats) {
       this.mats = options.mats;
@@ -343,6 +381,11 @@ export class OpenWorldManager {
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'KaigoPassOpenWorldRoot';
+
+    // Continuing infinite horizon, 4 diegetic outer world barriers & distant town proxy LODs
+    this.horizon = createWorldHorizonSystem(this.mats, this.toonKit);
+    this.horizon.setInOpenWorld(false);
+    this.rootGroup.add(this.horizon.group);
 
     // Lightweight reusable diamond petal geometry for event celebrations
     this.sharedPetalGeo = new THREE.BoxGeometry(0.14, 0.03, 0.11);
@@ -393,9 +436,33 @@ export class OpenWorldManager {
     }
   }
 
+  public setQualityProfile(profile: DeviceQualityProfile): void {
+    this.qualityProfile = profile;
+    this.preloadTimer = Math.min(this.preloadTimer, Math.max(0.06, profile.preloadDelayMs / 1000));
+    if (!this.disposed && !this.pausedForInterior) {
+      this.updateStreamingWindow(this.lastPlayerX, this.lastPlayerZ, 0);
+    }
+  }
+
+  public getQualityProfile(): DeviceQualityProfile {
+    return this.qualityProfile;
+  }
+
   public setPausedForInterior(paused: boolean): void {
     this.pausedForInterior = paused;
     this.rootGroup.visible = !paused;
+    if (paused) {
+      this.lastNearbyDoorId = null;
+      this.lastNearbyNpcId = null;
+      this.lastNearbyBusTown = null;
+      this.lastNearbyLandmarkId = null;
+      this.lastNearBoutique = false;
+      this.lastNearLeaderboard = false;
+    }
+  }
+
+  public updateLeaderboardEntries(entries: readonly LeaderboardEntry[]): void {
+    updateTown1LeaderboardTower(entries);
   }
 
   public setTalkingNpc(npcId: string | null): void {
@@ -510,6 +577,7 @@ export class OpenWorldManager {
       }
 
       this.loaded.set(townId, { townId, chunk, npcs });
+      this.horizon.setTownFullLoaded(townId, true);
       preloadTownVoices(townId);
       this.callbacks.onLoadedTownsChange?.(this.getLoadedTowns());
     } catch (err) {
@@ -534,45 +602,90 @@ export class OpenWorldManager {
     this.rootGroup.remove(entry.chunk.group);
     entry.chunk.dispose();
     this.loaded.delete(townId);
+    this.horizon.setTownFullLoaded(townId, false);
     this.callbacks.onLoadedTownsChange?.(this.getLoadedTowns());
   }
 
-  private updateStreamingWindow(playerX: number, playerZ: number): void {
+  private updateStreamingWindow(playerX: number, playerZ: number, dt = 0): void {
+    const profile = this.qualityProfile;
     const town = getTownAtPosition(playerX, playerZ);
-    const desired = new Set<OpenWorldTownId>();
+    const delaySec = Math.max(0.1, profile.preloadDelayMs / 1000);
 
-    if (town === 'town0') {
-      // At startup in Town 0 (z <= 10), ZERO open-world town bundles are downloaded!
-      if (playerZ > 10.0) {
-        desired.add('town1');
-      } else if (this.loaded.has('town1') && playerZ > 2.5) {
-        // Gentle hysteresis so stepping briefly north of z=10 does not thrash Town 1
-        desired.add('town1');
+    // Distance from player to every open-world town, sorted nearest-first
+    const sorted = ALL_OPEN_TOWNS.map((id) => ({
+      id,
+      dist: distanceToBounds(playerX, playerZ, TOWN_MAP[id].bounds),
+    })).sort((a, b) => a.dist - b.dist);
+
+    // 1. Immediate priority loads so walking across any border never hits an empty seam
+    if (town !== 'town0') {
+      if (!this.loaded.has(town) && !this.loading.has(town)) {
+        void this.preloadTown(town);
       }
-    } else {
-      desired.add(town);
-      const neighbors = TOWN_MAP[town].neighbors;
-      for (const n of neighbors) {
-        if (n === 'town0') continue;
-        const dist = distanceToBounds(playerX, playerZ, TOWN_MAP[n].bounds);
-        const alreadyLoaded = this.loaded.has(n);
-        if (dist <= (alreadyLoaded ? 62 : 46)) {
-          desired.add(n);
+      for (const item of sorted) {
+        if (item.dist <= 48 && !this.loaded.has(item.id) && !this.loading.has(item.id)) {
+          if (profile.eagerPreloadAll || this.loaded.size + this.loading.size < profile.maxLoadedTowns) {
+            void this.preloadTown(item.id);
+          }
         }
       }
+    } else if (playerZ > 10.0 && !this.loaded.has('town1') && !this.loading.has('town1')) {
+      void this.preloadTown('town1');
     }
 
-    // Mount desired chunks lazily
-    for (const tId of desired) {
-      if (!this.loaded.has(tId) && !this.loading.has(tId)) {
-        void this.preloadTown(tId);
+    // 2. Staggered device-spec-adaptive progressive preloading (1 chunk per preloadDelayMs)
+    if (dt > 0) {
+      this.preloadTimer -= dt;
+    }
+    if (this.preloadTimer <= 0) {
+      let nextToLoad: OpenWorldTownId | null = null;
+      if (profile.eagerPreloadAll) {
+        // Ultra / High: progressively preload ALL 5 towns in distance order (~1.3-2.1s total)
+        const hit = sorted.find((it) => !this.loaded.has(it.id) && !this.loading.has(it.id));
+        if (hit) nextToLoad = hit.id;
+      } else if (this.loaded.size + this.loading.size < profile.maxLoadedTowns) {
+        // Medium / Low: always gently preload Town 1 on startup + towns within fullDetailRadius
+        const hit = sorted.find(
+          (it) =>
+            !this.loaded.has(it.id) &&
+            !this.loading.has(it.id) &&
+            (it.id === 'town1' || it.dist <= profile.fullDetailRadius),
+        );
+        if (hit) nextToLoad = hit.id;
+      }
+
+      if (nextToLoad) {
+        void this.preloadTown(nextToLoad);
+        this.preloadTimer = delaySec;
+      } else {
+        this.preloadTimer = 0;
       }
     }
 
-    // Unmount & dispose chunks outside the active window so mobile GPU stays lean!
-    for (const loadedId of Array.from(this.loaded.keys())) {
-      if (!desired.has(loadedId)) {
-        this.unloadTown(loadedId);
+    // 3. Adaptive unloading for Medium/Low (distant unloaded towns stay visible via worldHorizon proxy LODs!)
+    if (!profile.eagerPreloadAll || this.loaded.size > profile.maxLoadedTowns) {
+      const protectedSet = new Set<OpenWorldTownId>();
+      if (town !== 'town0') {
+        protectedSet.add(town);
+      } else {
+        protectedSet.add('town1');
+      }
+
+      if (!profile.eagerPreloadAll) {
+        for (const item of sorted) {
+          if (this.loaded.has(item.id) && !protectedSet.has(item.id) && item.dist > profile.unloadRadius) {
+            this.unloadTown(item.id);
+          }
+        }
+      }
+
+      if (this.loaded.size > profile.maxLoadedTowns) {
+        for (let i = sorted.length - 1; i >= 0 && this.loaded.size > profile.maxLoadedTowns; i -= 1) {
+          const id = sorted[i].id;
+          if (this.loaded.has(id) && !protectedSet.has(id)) {
+            this.unloadTown(id);
+          }
+        }
       }
     }
   }
@@ -609,7 +722,8 @@ export class OpenWorldManager {
     this.currentTown = townId;
     this.lastPlayerX = bx;
     this.lastPlayerZ = bz;
-    this.updateStreamingWindow(bx, bz);
+    this.horizon.setInOpenWorld(townId !== 'town0');
+    this.updateStreamingWindow(bx, bz, 0);
 
     if (prevTown !== townId) {
       playOwTownArrival();
@@ -665,22 +779,44 @@ export class OpenWorldManager {
     this.callbacks.onHitProBlockade?.(blockade);
   }
 
+  private triggerWorldBoundary(edge: WorldEdgeId): void {
+    const cd = this.boundaryCooldowns.get(edge) ?? 0;
+    if (cd > 0) return;
+    this.boundaryCooldowns.set(edge, 4.0);
+    this.callbacks.onHitWorldBoundary?.(edge);
+  }
+
   public resolveOutdoorMovement(
     curX: number,
     curZ: number,
     nextX: number,
     nextZ: number,
     playerRadius = 0.36,
-  ): { x: number; y: number; z: number; hitBlockade: ProBlockadeDef | null } {
-    // Clamp to global open-world outer envelope
-    let tx = THREE.MathUtils.clamp(nextX, -174.5, 174.5);
-    let tz = THREE.MathUtils.clamp(nextZ, -13.5, 256.0);
+  ): { x: number; y: number; z: number; hitBlockade: ProBlockadeDef | null; hitBoundary: WorldEdgeId | null } {
+    // Clamp right against the 4 real diegetic perimeter walls/railings/tollgate in worldHorizon.ts
+    const minX = WORLD_PLAYABLE_BOUNDS.minX + 2.5; // -347.5 (West Katsura River Parapet)
+    const maxX = WORLD_PLAYABLE_BOUNDS.maxX - 2.5; // +347.5 (East Kyoto Bay Seawall)
+    const minZ = WORLD_PLAYABLE_BOUNDS.minZ + 2.5; // -72.5  (North Alps Forest Fence)
+    const maxZ = WORLD_PLAYABLE_BOUNDS.maxZ - 2.5; // +417.5 (South Expressway Toll Barrier)
+
+    let hitBoundary: WorldEdgeId | null = null;
+    if (nextZ < minZ) hitBoundary = 'north';
+    else if (nextZ > maxZ) hitBoundary = 'south';
+    else if (nextX < minX) hitBoundary = 'west';
+    else if (nextX > maxX) hitBoundary = 'east';
+
+    let tx = THREE.MathUtils.clamp(nextX, minX, maxX);
+    let tz = THREE.MathUtils.clamp(nextZ, minZ, maxZ);
+    if (hitBoundary) {
+      this.triggerWorldBoundary(hitBoundary);
+    }
+
     let hitBlockade: ProBlockadeDef | null = null;
 
-    // 1. Strict Free vs Pro Blockade Gatekeeper (Towns 0 & 1 FREE; Towns 2-5 PRO-ONLY!)
+    // 1. Strict Free vs Pro Blockade Gatekeeper across ENTIRE expanded Town 1 (Towns 0-1 FREE; Towns 2-5 PRO!)
     if (!this.isPro) {
-      // Gate Town 2 (East border of Town 1 -> Neon Ramen Alley, x = 62, z = 78)
-      if (tz >= 20.5 && tz <= 137.0 && tx > 58.2) {
+      // Gate Town 2 (East border across entire expanded Town 1 z: -75..137 -> Neon Ramen Alley & Matsuri)
+      if (tz >= WORLD_PLAYABLE_BOUNDS.minZ && tz <= 137.0 && tx > 58.2) {
         tx = Math.min(curX, 58.2);
         const gate = getProBlockadeById('gate_town2');
         if (gate) {
@@ -688,8 +824,8 @@ export class OpenWorldManager {
           this.triggerProBlockade(gate);
         }
       }
-      // Gate Town 3 (West border of Town 1 -> Sakura Care Village, x = -62, z = 78)
-      if (tz >= 20.5 && tz <= 137.0 && tx < -58.2) {
+      // Gate Town 3 (West border across entire expanded Town 1 z: -75..137 -> Sakura Care Village)
+      if (tz >= WORLD_PLAYABLE_BOUNDS.minZ && tz <= 137.0 && tx < -58.2) {
         tx = Math.max(curX, -58.2);
         const gate = getProBlockadeById('gate_town3');
         if (gate) {
@@ -697,7 +833,7 @@ export class OpenWorldManager {
           this.triggerProBlockade(gate);
         }
       }
-      // Gate Town 4 (South border of Town 1 -> Kyoto Grand Downtown, x = 0, z = 138)
+      // Gate Town 4 (South border of Town 1 -> Kyoto Grand Downtown, x: -61..61, z > 134.2)
       if (tx >= -61.0 && tx <= 61.0 && tz > 134.2) {
         tz = Math.min(curZ, 134.2);
         const gate = getProBlockadeById('gate_town4');
@@ -711,6 +847,16 @@ export class OpenWorldManager {
         if (curX <= 58.5) tx = Math.min(curX, 58.2);
         else tz = Math.min(curZ, 134.2);
         const gate = getProBlockadeById('gate_town5');
+        if (gate) {
+          hitBlockade = gate;
+          this.triggerProBlockade(gate);
+        }
+      }
+      // Southwest corner safeguard (x < -58.2 && z > 134.2)
+      if (tx < -58.2 && tz > 134.2) {
+        if (curX >= -58.5) tx = Math.max(curX, -58.2);
+        else tz = Math.min(curZ, 134.2);
+        const gate = getProBlockadeById('gate_town3');
         if (gate) {
           hitBlockade = gate;
           this.triggerProBlockade(gate);
@@ -756,7 +902,7 @@ export class OpenWorldManager {
     }
 
     const ry = this.getGroundY(rx, rz);
-    return { x: rx, y: ry, z: rz, hitBlockade };
+    return { x: rx, y: ry, z: rz, hitBlockade, hitBoundary };
   }
 
   // ==========================================================================
@@ -806,6 +952,31 @@ export class OpenWorldManager {
       }
     }
     return best;
+  }
+
+  public getNearbyLandmark(playerX: number, playerZ: number, radius = 3.2): DiscoveryLandmarkDef | null {
+    let best: DiscoveryLandmarkDef | null = null;
+    let bestD = radius;
+    for (let i = 0; i < DISCOVERY_LANDMARKS.length; i += 1) {
+      const lm = DISCOVERY_LANDMARKS[i];
+      if (!this.loaded.has(lm.townId)) continue;
+      const d = Math.hypot(playerX - lm.pos[0], playerZ - lm.pos[2]);
+      if (d < bestD) {
+        bestD = d;
+        best = lm;
+      }
+    }
+    return best;
+  }
+
+  public isNearBoutique(playerX: number, playerZ: number, radius = 3.8): boolean {
+    if (!this.loaded.has('town1')) return false;
+    return Math.hypot(playerX - TOWN1_BOUTIQUE_POS[0], playerZ - TOWN1_BOUTIQUE_POS[2]) < radius;
+  }
+
+  public isNearLeaderboard(playerX: number, playerZ: number, radius = 3.8): boolean {
+    if (!this.loaded.has('town1')) return false;
+    return Math.hypot(playerX - TOWN1_LEADERBOARD_POS[0], playerZ - TOWN1_LEADERBOARD_POS[2]) < radius;
   }
 
   // ==========================================================================
@@ -1122,9 +1293,17 @@ export class OpenWorldManager {
     playerX: number,
     playerZ: number,
     lamps: number,
+    fogHex?: string,
   ): OpenWorldFrameState {
     this.lastPlayerX = playerX;
     this.lastPlayerZ = playerZ;
+
+    // Update world boundary toast cooldowns
+    for (const [edge, cd] of Array.from(this.boundaryCooldowns.entries())) {
+      const next = cd - dt;
+      if (next <= 0) this.boundaryCooldowns.delete(edge);
+      else this.boundaryCooldowns.set(edge, next);
+    }
 
     // Update blockade cooldown timers & unlatch when player walks back > 6.5m
     for (const [gid, cd] of Array.from(this.blockadeCooldowns.entries())) {
@@ -1152,12 +1331,15 @@ export class OpenWorldManager {
         nearbyDoor: null,
         nearbyNpc: null,
         nearbyBusStop: null,
+        nearbyLandmark: null,
+        nearBoutique: false,
+        nearLeaderboard: false,
         activeEvent: null,
       };
     }
 
-    // 1. Update Streaming Window & Detect Town Arrival Transitions
-    this.updateStreamingWindow(playerX, playerZ);
+    // 1. Update Device-Adaptive Streaming Window & Detect Town Arrival Transitions
+    this.updateStreamingWindow(playerX, playerZ, dt);
     const detectedTown = getTownAtPosition(playerX, playerZ);
     if (detectedTown !== this.currentTown) {
       const prev = this.currentTown;
@@ -1173,7 +1355,9 @@ export class OpenWorldManager {
       this.callbacks.onTownChange?.(detectedTown, prev);
     }
 
-    // 2. Update Shared Animated Water Shader + Every Loaded Town Chunk & Blockade Gate
+    // 2. Update Continuing Horizon + Shared Animated Water Shader + Loaded Town Chunks & Gates
+    this.horizon.setInOpenWorld(this.currentTown !== 'town0');
+    this.horizon.update(t, lamps, fogHex);
     this.mats.updateWater(t, lamps);
     for (const entry of this.loaded.values()) {
       entry.chunk.update(t, lamps, dt);
@@ -1238,12 +1422,34 @@ export class OpenWorldManager {
       this.callbacks.onNearbyBusStopChange?.(nearbyBusStop);
     }
 
+    const nearbyLandmark = this.getNearbyLandmark(playerX, playerZ);
+    const landmarkId = nearbyLandmark?.id ?? null;
+    if (landmarkId !== this.lastNearbyLandmarkId) {
+      this.lastNearbyLandmarkId = landmarkId;
+      this.callbacks.onNearbyLandmarkChange?.(nearbyLandmark);
+    }
+
+    const nearBoutique = this.isNearBoutique(playerX, playerZ);
+    if (nearBoutique !== this.lastNearBoutique) {
+      this.lastNearBoutique = nearBoutique;
+      this.callbacks.onNearbyBoutiqueChange?.(nearBoutique);
+    }
+
+    const nearLeaderboard = this.isNearLeaderboard(playerX, playerZ);
+    if (nearLeaderboard !== this.lastNearLeaderboard) {
+      this.lastNearLeaderboard = nearLeaderboard;
+      this.callbacks.onNearbyLeaderboardChange?.(nearLeaderboard);
+    }
+
     return {
       currentTown: this.currentTown,
       loadedTowns: this.getLoadedTowns(),
       nearbyDoor,
       nearbyNpc,
       nearbyBusStop,
+      nearbyLandmark,
+      nearBoutique,
+      nearLeaderboard,
       activeEvent: this.activeEvent ? this.buildEventSnapshot(this.activeEvent, playerX, playerZ) : null,
     };
   }
@@ -1415,6 +1621,8 @@ export class OpenWorldManager {
     for (const townId of Array.from(this.loaded.keys())) {
       this.unloadTown(townId);
     }
+    this.rootGroup.remove(this.horizon.group);
+    this.horizon.dispose();
     if (this.ownsMats) {
       this.mats.dispose();
     }

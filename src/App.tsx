@@ -39,10 +39,14 @@ import { KEIGO_SCENARIOS } from './data/keigoScenarios';
 import { VOCAB_DECK } from './data/vocabDeck';
 import {
   FALLBACK_SETTINGS,
+  buyStudentCosmetic,
   fetchBootstrap,
+  fetchLeaderboard,
   refreshStudentMe,
+  syncStudentRpg,
   type AppSettings,
   type ExamAttemptRecord,
+  type LeaderboardApiRow,
   type PaymentRecord,
   type StudentProfile,
 } from './lib/api';
@@ -88,10 +92,18 @@ import {
   type PlayerMapSnapshot,
   type DayPeriodMode,
   type ResolvedDayPeriod,
+  type SocialPlayerIdentity,
+  type OnlineMultiplayerState,
+  type SocialPlayerTarget,
+  type JoinableDancePrompt,
+  type EmoteCommand,
+  type TrophyCommand,
+  type DuelOutboundCommand,
 } from './components/KaigoWorld3D';
 import type { NpcProfile } from './components/kaigoNpcs';
 import {
   OpenWorldHud,
+  applyProCosmeticPerks,
   loadOpenWorldProgress,
   saveOpenWorldProgress,
   type ActiveInteriorState,
@@ -101,14 +113,49 @@ import {
   type TravelSpeedMode,
 } from './components/OpenWorldHud';
 import {
+  StyleBoutiqueModal,
+  type BoutiqueTab,
+} from './components/StyleBoutiqueModal';
+import {
+  QuizDuelModal,
+  type DuelCompletionResult,
+  type DuelOpponentInfo,
+} from './components/QuizDuelModal';
+import { SkyLeaderboardModal } from './components/SkyLeaderboardModal';
+import {
+  isEmoteOwned,
+  isOutfitOwned,
+  type EmoteDef,
+  type OutfitDef,
+} from './openworld/cosmeticsCatalog';
+import {
+  SEEDED_LEADERBOARD_PLAYERS,
+  mergeLeaderboard,
+  type RealLeaderboardInput,
+} from './openworld/leaderboardSeed';
+import {
+  normalizeRoomCode,
+  parseRoomCodeFromUrl,
+  type DuelEvent,
+} from './openworld/multiplayerClient';
+import {
   TOWN_MAP,
+  WORLD_PLAYABLE_BOUNDS,
   type BuildingDoorDef,
+  type DiscoveryLandmarkDef,
   type PopupEventDef,
   type ProBlockadeDef,
   type SituationQuestDef,
   type TownId,
+  type WorldEdgeId,
   type WorldNpcDef,
 } from './openworld/worldTypes';
+import {
+  loadSavedGraphicsMode,
+  saveGraphicsMode,
+  type DeviceQualityTier,
+  type GraphicsQualityMode,
+} from './openworld/deviceTier';
 import type { InteriorScrollDef } from './openworld/interiorEngine';
 import { playOpenWorldVoice, stopOpenWorldVoice } from './openworld/openWorldAudio';
 import { InstallSheet } from './components/InstallSheet';
@@ -214,6 +261,14 @@ const DAY_PERIOD_CYCLE: readonly DayPeriodMode[] = [
   'night',
 ];
 
+const GRAPHICS_MODE_CYCLE: readonly GraphicsQualityMode[] = [
+  'auto',
+  'ultra',
+  'high',
+  'medium',
+  'low',
+];
+
 const DAY_PERIOD_META: Record<
   ResolvedDayPeriod,
   {
@@ -254,6 +309,18 @@ function loadClaimedNpcTips(): Record<string, boolean> {
     return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
   } catch {
     return {};
+  }
+}
+
+function getOrCreateGuestPlayerId(): string {
+  try {
+    const existing = localStorage.getItem('kp_guest_player_id_v1');
+    if (existing) return existing;
+    const generated = `guest_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('kp_guest_player_id_v1', generated);
+    return generated;
+  } catch {
+    return 'guest_kyoto';
   }
 }
 
@@ -310,9 +377,15 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('auto');
   const [effectiveCamera, setEffectiveCamera] = useState<'birdseye' | 'gta'>('birdseye');
   const [speedMode, setSpeedMode] = useState<TravelSpeedMode>('walk');
+  const [graphicsMode, setGraphicsMode] = useState<GraphicsQualityMode>(() => loadSavedGraphicsMode());
+  const [resolvedQualityTier, setResolvedQualityTier] = useState<DeviceQualityTier>('high');
   const [nearbyOpenDoor, setNearbyOpenDoor] = useState<BuildingDoorDef | null>(null);
   const [nearbyOpenNpc, setNearbyOpenNpc] = useState<WorldNpcDef | null>(null);
   const [activeOpenNpc, setActiveOpenNpc] = useState<WorldNpcDef | null>(null);
+  const [nearbyLandmark, setNearbyLandmark] = useState<DiscoveryLandmarkDef | null>(null);
+  const [activeLandmark, setActiveLandmark] = useState<DiscoveryLandmarkDef | null>(null);
+  const [worldBoundaryToast, setWorldBoundaryToast] = useState<WorldEdgeId | null>(null);
+  const boundaryToastTimerRef = useRef<number | null>(null);
   const [activeInterior, setActiveInterior] = useState<ActiveInteriorState | null>(null);
   const [liveEvent, setLiveEvent] = useState<LivePopupEventState | null>(null);
   const [activeEventChallenge, setActiveEventChallenge] = useState<PopupEventDef | null>(null);
@@ -321,6 +394,49 @@ export default function App() {
   const [townArrivalBanner, setTownArrivalBanner] = useState<TownId | null>(null);
   const townBannerTimerRef = useRef<number | null>(null);
   const [openWorldCommand, setOpenWorldCommand] = useState<OpenWorldCommand | null>(null);
+
+  // Phase 2: Free Multiplayer, Town 1 Style Boutique, Legendary Cosmetics/Emotes, 1v1 SSW Duels & 112+ Sky Leaderboard
+  const [guestPlayerId] = useState<string>(() => getOrCreateGuestPlayerId());
+  const [roomCode, setRoomCode] = useState<string>(() => parseRoomCodeFromUrl());
+  const [onlineState, setOnlineState] = useState<OnlineMultiplayerState>(() => ({
+    status: 'offline',
+    roomCode: parseRoomCodeFromUrl(),
+    realPeerCount: 0,
+    ambientCount: 0,
+    totalVisibleCount: 0,
+    inOnlineWorld: false,
+  }));
+  const [nearbyBoutique, setNearbyBoutique] = useState(false);
+  const [nearbyLeaderboard, setNearbyLeaderboard] = useState(false);
+  const [nearbyJoinableDance, setNearbyJoinableDance] = useState<JoinableDancePrompt | null>(null);
+  const [boutiqueOpen, setBoutiqueOpen] = useState(false);
+  const [boutiqueInitialTab, setBoutiqueInitialTab] = useState<BoutiqueTab>('outfits');
+  const [previewOutfitId, setPreviewOutfitId] = useState<string | null>(null);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [realLeaderboardRows, setRealLeaderboardRows] = useState<LeaderboardApiRow[]>([]);
+  const [emoteCommand, setEmoteCommand] = useState<EmoteCommand | null>(null);
+  const [trophyCommand, setTrophyCommand] = useState<TrophyCommand | null>(null);
+  const [duelOutbound, setDuelOutbound] = useState<DuelOutboundCommand | null>(null);
+  const [activeDuel, setActiveDuel] = useState<{
+    opponent: DuelOpponentInfo;
+    duelId: string;
+    seed: number;
+    initialMode: 'lobby' | 'battle';
+  } | null>(null);
+  const [remoteDuelProgress, setRemoteDuelProgress] = useState<{
+    duelId: string;
+    score: number;
+    done: boolean;
+  } | null>(null);
+  const [incomingDuelInvite, setIncomingDuelInvite] = useState<{
+    fromId: string;
+    fromName: string;
+    fromLevel: number;
+    fromOutfitId: string;
+    duelId: string;
+    seed: number;
+  } | null>(null);
 
   // Modals & Drawers
   const [installOpen, setInstallOpen] = useState(false);
@@ -381,6 +497,78 @@ export default function App() {
 
   const rankInfo = useMemo(() => getRankInfo(gameState.xp), [gameState.xp]);
 
+  const playerDisplayName = student?.name?.trim() || (isMy ? 'ကျိုတို ကျောင်းသား' : 'Kyoto Trainee');
+
+  const playerIdentity = useMemo<SocialPlayerIdentity>(
+    () => ({
+      id: student?.public_id || student?.phone || guestPlayerId,
+      name: playerDisplayName,
+      level: rankInfo.level,
+      isPro,
+    }),
+    [student?.public_id, student?.phone, guestPlayerId, playerDisplayName, rankInfo.level, isPro],
+  );
+
+  const mergedLeaderboard = useMemo(() => {
+    const realInputs: RealLeaderboardInput[] = realLeaderboardRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      xp: row.xp,
+      sector: row.sector,
+      duel_wins: row.duel_wins,
+      equipped_outfit: row.equipped_outfit,
+      is_pro: row.is_pro,
+    }));
+    const selfInput: RealLeaderboardInput = {
+      id: playerIdentity.id,
+      phone: student?.phone,
+      name: playerDisplayName,
+      xp: Math.max(gameState.xp, Number(student?.xp || 0)),
+      level: rankInfo.level,
+      sector: student?.sector || 'kaigo',
+      duelWins: owProgress.duelWins,
+      outfitId: owProgress.equippedOutfitId,
+      isPro,
+    };
+    return mergeLeaderboard(SEEDED_LEADERBOARD_PLAYERS, realInputs, selfInput);
+  }, [
+    realLeaderboardRows,
+    playerIdentity.id,
+    student?.phone,
+    student?.xp,
+    student?.sector,
+    playerDisplayName,
+    gameState.xp,
+    rankInfo.level,
+    owProgress.duelWins,
+    owProgress.equippedOutfitId,
+    isPro,
+  ]);
+
+  const refreshLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    try {
+      const res = await fetchLeaderboard();
+      if (res.ok && Array.isArray(res.entries)) {
+        setRealLeaderboardRows(res.entries);
+      }
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
+  // Automatically unlock Pro Bonus Gems (+300 once) & Pro Exclusive cosmetics when Pro is active
+  useEffect(() => {
+    if (!isPro) return;
+    setOwProgress((prev) => {
+      const updated = applyProCosmeticPerks(prev, true);
+      if (updated !== prev) {
+        saveOpenWorldProgress(updated);
+      }
+      return updated;
+    });
+  }, [isPro]);
+
   const claimableQuestCount = useMemo(
     () => gameState.dailyQuests.filter((q) => !q.claimed && q.progress >= q.target).length,
     [gameState.dailyQuests],
@@ -438,6 +626,11 @@ export default function App() {
         setCustomQs(data.custom_questions as SSWQuestion[]);
       }
     });
+    fetchLeaderboard().then((data) => {
+      if (activeMount && data.ok && Array.isArray(data.entries)) {
+        setRealLeaderboardRows(data.entries);
+      }
+    });
     return () => {
       activeMount = false;
     };
@@ -456,6 +649,7 @@ export default function App() {
       if (irisTimerRef.current !== null) window.clearTimeout(irisTimerRef.current);
       if (irisOpenTimerRef.current !== null) window.clearTimeout(irisOpenTimerRef.current);
       if (townBannerTimerRef.current !== null) window.clearTimeout(townBannerTimerRef.current);
+      if (boundaryToastTimerRef.current !== null) window.clearTimeout(boundaryToastTimerRef.current);
       stopVoice();
       stopOpenWorldVoice();
       kyotoBgm.dispose();
@@ -528,9 +722,14 @@ export default function App() {
       unlockAudio();
       stopOpenWorldVoice();
       setActiveOpenNpc(null);
+      setActiveLandmark(null);
       setActiveEventChallenge(null);
       setActiveBlockade(null);
       setBusMapOpen(false);
+      setBoutiqueOpen(false);
+      setPreviewOutfitId(null);
+      setLeaderboardOpen(false);
+      setActiveDuel(null);
       playDoorOpen();
       earnedInsideRef.current = null;
       runIrisTransition(building, () => {
@@ -647,6 +846,26 @@ export default function App() {
 
   const handleCycleSpeedMode = useCallback(() => {
     setSpeedMode((prev) => (prev === 'walk' ? 'sprint' : prev === 'sprint' ? 'bike' : 'walk'));
+  }, []);
+
+  const handleCycleGraphicsMode = useCallback(() => {
+    setGraphicsMode((prev) => {
+      const idx = GRAPHICS_MODE_CYCLE.indexOf(prev);
+      const next = GRAPHICS_MODE_CYCLE[(idx + 1) % GRAPHICS_MODE_CYCLE.length];
+      saveGraphicsMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleHitWorldBoundary = useCallback((edge: WorldEdgeId) => {
+    setWorldBoundaryToast(edge);
+    if (boundaryToastTimerRef.current !== null) {
+      window.clearTimeout(boundaryToastTimerRef.current);
+    }
+    boundaryToastTimerRef.current = window.setTimeout(() => {
+      setWorldBoundaryToast(null);
+      boundaryToastTimerRef.current = null;
+    }, 4200);
   }, []);
 
   const handleUnitCompleted = useCallback((sectorId: string, scorePct: number) => {
@@ -805,6 +1024,25 @@ export default function App() {
     [handleGameEvent, rankInfo.level, showToastNotice],
   );
 
+  const handleCollectLandmark = useCallback(
+    (landmark: DiscoveryLandmarkDef) => {
+      if (owProgress.collectedLandmarks[landmark.id]) return;
+      setOwProgress((prev) => {
+        if (prev.collectedLandmarks[landmark.id]) return prev;
+        const next: OpenWorldProgress = {
+          ...prev,
+          collectedLandmarks: { ...prev.collectedLandmarks, [landmark.id]: true },
+          yen: prev.yen + landmark.yenReward,
+        };
+        saveOpenWorldProgress(next);
+        return next;
+      });
+      playXpSparkle();
+      handleGameEvent('levelup', landmark.xpReward);
+    },
+    [owProgress.collectedLandmarks, handleGameEvent],
+  );
+
   // Auto-award NPC tip XP once the player reaches the final dialogue line
   useEffect(() => {
     if (!activeNpc || station !== 'home') return;
@@ -902,12 +1140,311 @@ export default function App() {
     }
   }
 
+  const syncRpgToServer = useCallback(
+    (nextProgress: OpenWorldProgress, nextXp?: number) => {
+      if (!student?.phone || !studentToken) return;
+      void syncStudentRpg(studentToken, {
+        phone: student.phone,
+        xp: nextXp ?? gameState.xp,
+        coins: nextProgress.yen,
+        duel_wins: nextProgress.duelWins,
+        equipped_outfit: nextProgress.equippedOutfitId,
+        owned_outfits: nextProgress.ownedOutfits,
+        owned_emotes: nextProgress.ownedEmotes,
+      });
+    },
+    [student?.phone, studentToken, gameState.xp],
+  );
+
+  const handleTriggerEmote = useCallback((emoteId: string) => {
+    setEmoteCommand((prev) => ({ seq: (prev?.seq || 0) + 1, emoteId }));
+  }, []);
+
+  const handleOpenBoutique = useCallback((tab: BoutiqueTab = 'outfits') => {
+    setBoutiqueInitialTab(tab);
+    setBoutiqueOpen(true);
+  }, []);
+
+  const handleEquipOutfit = useCallback(
+    (outfitId: string) => {
+      setOwProgress((prev) => {
+        if (prev.equippedOutfitId === outfitId) return prev;
+        const next: OpenWorldProgress = { ...prev, equippedOutfitId: outfitId };
+        saveOpenWorldProgress(next);
+        syncRpgToServer(next);
+        return next;
+      });
+    },
+    [syncRpgToServer],
+  );
+
+  const handleBuyOutfit = useCallback(
+    async (outfit: OutfitDef): Promise<{ ok: boolean; error?: string }> => {
+      if (isOutfitOwned(outfit.id, owProgress.ownedOutfits, isPro)) {
+        return { ok: true };
+      }
+
+      if (student?.phone && studentToken) {
+        try {
+          const res = await buyStudentCosmetic(studentToken, {
+            phone: student.phone,
+            kind: 'outfit',
+            item_id: outfit.id,
+            auto_equip: true,
+          });
+          if (res.ok) {
+            setOwProgress((prev) => {
+              const next: OpenWorldProgress = {
+                ...prev,
+                yen: typeof res.coins === 'number' ? res.coins : Math.max(0, prev.yen - outfit.priceCoins),
+                gems: typeof res.gems === 'number' ? res.gems : Math.max(0, prev.gems - outfit.priceGems),
+                equippedOutfitId: outfit.id,
+                ownedOutfits: Array.isArray(res.owned_outfits)
+                  ? Array.from(new Set([...prev.ownedOutfits, ...res.owned_outfits, outfit.id]))
+                  : Array.from(new Set([...prev.ownedOutfits, outfit.id])),
+              };
+              saveOpenWorldProgress(next);
+              return next;
+            });
+            return { ok: true };
+          }
+          if (res.error && !/offline|network|fetch/i.test(res.error)) {
+            return { ok: false, error: res.error };
+          }
+        } catch {
+          // Graceful offline fallback below
+        }
+      }
+
+      if (outfit.tier === 'coins' && owProgress.yen < outfit.priceCoins) {
+        return { ok: false, error: isMy ? 'Coins မလုံလောက်ပါ' : 'Not enough Coins' };
+      }
+      if ((outfit.tier === 'gems' || outfit.tier === 'pro_exclusive') && owProgress.gems < outfit.priceGems) {
+        return { ok: false, error: isMy ? 'KP Gems မလုံလောက်ပါ' : 'Not enough KP Gems' };
+      }
+
+      setOwProgress((prev) => {
+        if (prev.ownedOutfits.includes(outfit.id)) return prev;
+        const next: OpenWorldProgress = {
+          ...prev,
+          yen: outfit.tier === 'coins' ? Math.max(0, prev.yen - outfit.priceCoins) : prev.yen,
+          gems:
+            outfit.tier === 'gems' || outfit.tier === 'pro_exclusive'
+              ? Math.max(0, prev.gems - outfit.priceGems)
+              : prev.gems,
+          equippedOutfitId: outfit.id,
+          ownedOutfits: [...prev.ownedOutfits, outfit.id],
+        };
+        saveOpenWorldProgress(next);
+        syncRpgToServer(next);
+        return next;
+      });
+      return { ok: true };
+    },
+    [owProgress.ownedOutfits, owProgress.yen, owProgress.gems, isPro, student?.phone, studentToken, isMy, syncRpgToServer],
+  );
+
+  const handleBuyEmote = useCallback(
+    async (emote: EmoteDef): Promise<{ ok: boolean; error?: string }> => {
+      if (isEmoteOwned(emote.id, owProgress.ownedEmotes, isPro)) {
+        return { ok: true };
+      }
+
+      if (student?.phone && studentToken) {
+        try {
+          const res = await buyStudentCosmetic(studentToken, {
+            phone: student.phone,
+            kind: 'emote',
+            item_id: emote.id,
+          });
+          if (res.ok) {
+            setOwProgress((prev) => {
+              const next: OpenWorldProgress = {
+                ...prev,
+                yen: typeof res.coins === 'number' ? res.coins : Math.max(0, prev.yen - emote.priceCoins),
+                gems: typeof res.gems === 'number' ? res.gems : Math.max(0, prev.gems - emote.priceGems),
+                ownedEmotes: Array.isArray(res.owned_emotes)
+                  ? Array.from(new Set([...prev.ownedEmotes, ...res.owned_emotes, emote.id]))
+                  : Array.from(new Set([...prev.ownedEmotes, emote.id])),
+              };
+              saveOpenWorldProgress(next);
+              return next;
+            });
+            return { ok: true };
+          }
+          if (res.error && !/offline|network|fetch/i.test(res.error)) {
+            return { ok: false, error: res.error };
+          }
+        } catch {
+          // Graceful offline fallback below
+        }
+      }
+
+      if (emote.tier === 'coins' && owProgress.yen < emote.priceCoins) {
+        return { ok: false, error: isMy ? 'Coins မလုံလောက်ပါ' : 'Not enough Coins' };
+      }
+      if ((emote.tier === 'gems' || emote.tier === 'pro_exclusive') && owProgress.gems < emote.priceGems) {
+        return { ok: false, error: isMy ? 'KP Gems မလုံလောက်ပါ' : 'Not enough KP Gems' };
+      }
+
+      setOwProgress((prev) => {
+        if (prev.ownedEmotes.includes(emote.id)) return prev;
+        const next: OpenWorldProgress = {
+          ...prev,
+          yen: emote.tier === 'coins' ? Math.max(0, prev.yen - emote.priceCoins) : prev.yen,
+          gems:
+            emote.tier === 'gems' || emote.tier === 'pro_exclusive'
+              ? Math.max(0, prev.gems - emote.priceGems)
+              : prev.gems,
+          ownedEmotes: [...prev.ownedEmotes, emote.id],
+        };
+        saveOpenWorldProgress(next);
+        syncRpgToServer(next);
+        return next;
+      });
+      return { ok: true };
+    },
+    [owProgress.ownedEmotes, owProgress.yen, owProgress.gems, isPro, student?.phone, studentToken, isMy, syncRpgToServer],
+  );
+
+  const handleTapSocialPlayer = useCallback((target: SocialPlayerTarget) => {
+    unlockAudio();
+    playNpcPop();
+    const seed = Math.floor((Date.now() % 900000) + 10000);
+    setRemoteDuelProgress(null);
+    setActiveDuel({
+      opponent: target,
+      duelId: `duel_${Date.now()}`,
+      seed,
+      initialMode: 'lobby',
+    });
+  }, []);
+
+  const handleIncomingDuelEvent = useCallback(
+    (evt: DuelEvent) => {
+      if (evt.t === 'duel_invite') {
+        if (!activeDuel) {
+          setIncomingDuelInvite({
+            fromId: evt.fromId,
+            fromName: evt.fromName,
+            fromLevel: evt.fromLevel,
+            fromOutfitId: evt.fromOutfitId,
+            duelId: evt.duelId,
+            seed: evt.seed,
+          });
+        }
+      } else if (evt.t === 'duel_score') {
+        setRemoteDuelProgress({
+          duelId: evt.duelId,
+          score: evt.score,
+          done: evt.done,
+        });
+      }
+    },
+    [activeDuel],
+  );
+
+  const handleAcceptIncomingDuel = useCallback(() => {
+    if (!incomingDuelInvite) return;
+    const inv = incomingDuelInvite;
+    setIncomingDuelInvite(null);
+    setRemoteDuelProgress(null);
+    setDuelOutbound((prev) => ({
+      seq: (prev?.seq || 0) + 1,
+      kind: 'accept',
+      duelId: inv.duelId,
+    }));
+    setActiveDuel({
+      opponent: {
+        id: inv.fromId,
+        name: inv.fromName,
+        level: inv.fromLevel,
+        isPro: false,
+        outfitId: inv.fromOutfitId,
+        isCompanion: false,
+      },
+      duelId: inv.duelId,
+      seed: inv.seed,
+      initialMode: 'battle',
+    });
+  }, [incomingDuelInvite]);
+
+  const handleDuelComplete = useCallback(
+    (result: DuelCompletionResult) => {
+      const nextXpEstimate = gameState.xp + result.xpReward;
+      setOwProgress((prev) => {
+        const next: OpenWorldProgress = {
+          ...prev,
+          yen: prev.yen + result.yenReward,
+          duelWins: result.won ? prev.duelWins + 1 : prev.duelWins,
+        };
+        saveOpenWorldProgress(next);
+        syncRpgToServer(next, nextXpEstimate);
+        return next;
+      });
+      handleGameEvent(result.won ? 'levelup' : 'correct', result.xpReward);
+      if (result.won) {
+        setTrophyCommand((prev) => ({ seq: (prev?.seq || 0) + 1 }));
+      }
+      void refreshLeaderboard();
+    },
+    [gameState.xp, handleGameEvent, refreshLeaderboard, syncRpgToServer],
+  );
+
+  const handleChangeRoomCode = useCallback((nextRaw: string) => {
+    const normalized = normalizeRoomCode(nextRaw);
+    setRoomCode(normalized);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', normalized);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // ignore history update failure
+    }
+  }, []);
+
+  function mergeServerStudentIntoProgress(serverStudent: StudentProfile) {
+    setOwProgress((prev) => {
+      const base = applyProCosmeticPerks(prev, Boolean(serverStudent.is_pro));
+      const mergedOutfits = Array.from(
+        new Set([...base.ownedOutfits, ...(Array.isArray(serverStudent.owned_outfits) ? serverStudent.owned_outfits : [])]),
+      );
+      const mergedEmotes = Array.from(
+        new Set([...base.ownedEmotes, ...(Array.isArray(serverStudent.owned_emotes) ? serverStudent.owned_emotes : [])]),
+      );
+      const next: OpenWorldProgress = {
+        ...base,
+        gems:
+          typeof serverStudent.gems === 'number' && Number.isFinite(serverStudent.gems)
+            ? Math.max(base.gems, serverStudent.gems)
+            : base.gems,
+        yen:
+          typeof serverStudent.coins === 'number' && Number.isFinite(serverStudent.coins)
+            ? Math.max(base.yen, serverStudent.coins)
+            : base.yen,
+        duelWins:
+          typeof serverStudent.duel_wins === 'number' && Number.isFinite(serverStudent.duel_wins)
+            ? Math.max(base.duelWins, serverStudent.duel_wins)
+            : base.duelWins,
+        equippedOutfitId:
+          serverStudent.equipped_outfit && mergedOutfits.includes(serverStudent.equipped_outfit)
+            ? serverStudent.equipped_outfit
+            : base.equippedOutfitId,
+        ownedOutfits: mergedOutfits,
+        ownedEmotes: mergedEmotes,
+      };
+      saveOpenWorldProgress(next);
+      return next;
+    });
+  }
+
   async function syncStudentProfile(phone: string, token: string) {
     try {
       const res = await refreshStudentMe(phone, token);
       if (res.ok && res.student) {
         setStudent(res.student);
         localStorage.setItem('kp_student', JSON.stringify(res.student));
+        mergeServerStudentIntoProgress(res.student);
         if (res.attempts) setAttempts(res.attempts);
         if (res.payments) setPayments(res.payments);
       }
@@ -926,6 +1463,7 @@ export default function App() {
     setStudent(data.student);
     localStorage.setItem('kp_student_token', data.token);
     localStorage.setItem('kp_student', JSON.stringify(data.student));
+    mergeServerStudentIntoProgress(data.student);
     if (data.attempts) setAttempts(data.attempts);
     if (data.payments) setPayments(data.payments);
   }
@@ -986,6 +1524,15 @@ export default function App() {
           isPro={isPro}
           cameraMode={cameraMode}
           speedMode={speedMode}
+          graphicsMode={graphicsMode}
+          playerIdentity={playerIdentity}
+          equippedOutfitId={owProgress.equippedOutfitId}
+          previewOutfitId={previewOutfitId}
+          emoteCommand={emoteCommand}
+          trophyCommand={trophyCommand}
+          roomCode={roomCode}
+          duelOutbound={duelOutbound}
+          leaderboardEntries={mergedLeaderboard.entries}
           collectedScrollIds={collectedScrollIds}
           effectSignal={effectSignal}
           walkCommand={walkCommand}
@@ -998,9 +1545,13 @@ export default function App() {
             !profileOpen &&
             !activeNpc &&
             !activeOpenNpc &&
+            !activeLandmark &&
             !activeEventChallenge &&
             !activeBlockade &&
-            !busMapOpen
+            !busMapOpen &&
+            !boutiqueOpen &&
+            !leaderboardOpen &&
+            !activeDuel
           }
           onEnterBuilding={handleEnterBuilding}
           onNearbyBuildingChange={setNearbyBuilding}
@@ -1010,6 +1561,15 @@ export default function App() {
           onNearbyNpcChange={setNearbyNpc}
           onTownChange={handleTownChange}
           onEffectiveCameraChange={setEffectiveCamera}
+          onResolvedQualityTier={setResolvedQualityTier}
+          onHitWorldBoundary={handleHitWorldBoundary}
+          onNearbyLandmarkChange={setNearbyLandmark}
+          onOnlineStateChange={setOnlineState}
+          onNearbyBoutiqueChange={setNearbyBoutique}
+          onNearbyLeaderboardChange={setNearbyLeaderboard}
+          onNearbyJoinableDanceChange={setNearbyJoinableDance}
+          onTapSocialPlayer={handleTapSocialPlayer}
+          onIncomingDuelEvent={handleIncomingDuelEvent}
           onNearbyOpenDoorChange={setNearbyOpenDoor}
           onNearbyOpenNpcChange={setNearbyOpenNpc}
           onTalkOpenNpc={handleTalkOpenNpc}
@@ -1262,43 +1822,133 @@ export default function App() {
             </div>
           )}
 
-          {!activeInterior && inOpenWorld && (
-            <button
-              type="button"
-              onClick={() => {
-                playClick();
-                setBusMapOpen(true);
-              }}
-              aria-label="Open 6-Town Kyoto Radar Map"
-              className="fixed top-16 right-3 z-25 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/86 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/12 shadow-lg cursor-pointer no-print overflow-hidden transition"
-            >
-              <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
-                {/* 6-Town Open-World District Blocks */}
-                <rect x="29" y="4" width="14" height="9" rx="2" fill="#F0B44C" fillOpacity="0.32" stroke="#F0B44C" strokeWidth="0.9" />
-                <rect x="6" y="16" width="19" height="22" rx="3" fill="#4FA8D8" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#4FA8D8" strokeWidth="0.9" />
-                <rect x="27" y="16" width="18" height="22" rx="3" fill="#28C295" fillOpacity="0.34" stroke="#28C295" strokeWidth="1.1" />
-                <rect x="47" y="16" width="19" height="22" rx="3" fill="#FF7058" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#FF7058" strokeWidth="0.9" />
-                <rect x="27" y="41" width="18" height="23" rx="3" fill="#6C8CE8" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#6C8CE8" strokeWidth="0.9" />
-                <rect x="47" y="41" width="19" height="23" rx="3" fill="#E06060" fillOpacity={isPro ? '0.32' : '0.14'} stroke="#E06060" strokeWidth="0.9" />
-                {/* Live Event Ping */}
-                {liveEvent && (() => {
-                  const ex = Math.max(6, Math.min(66, 36 + (liveEvent.event.rallyPos[0] / 176) * 30));
-                  const ey = Math.max(6, Math.min(66, 12 + (liveEvent.event.rallyPos[2] / 258) * 52));
-                  return <circle cx={ex} cy={ey} r="3.4" fill="#E5534B" stroke="#FFF8F7" strokeWidth="1" />;
-                })()}
-                {/* Live Player Dot across all 6 Towns */}
-                {(() => {
-                  const px = Math.max(6, Math.min(66, 36 + (playerSnap.x / 176) * 30));
-                  const py = Math.max(6, Math.min(66, 12 + (playerSnap.z / 258) * 52));
-                  return (
-                    <g transform={`translate(${px.toFixed(1)}, ${py.toFixed(1)})`}>
-                      <circle cx="0" cy="0" r="3.2" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.3" />
-                    </g>
-                  );
-                })()}
-              </svg>
-            </button>
-          )}
+          {!activeInterior && inOpenWorld && (() => {
+            const worldSpanX = WORLD_PLAYABLE_BOUNDS.maxX - WORLD_PLAYABLE_BOUNDS.minX; // 700
+            const worldSpanZ = WORLD_PLAYABLE_BOUNDS.maxZ - WORLD_PLAYABLE_BOUNDS.minZ; // 495
+            const toOwMiniX = (wx: number) =>
+              Math.max(6, Math.min(66, 6 + ((wx - WORLD_PLAYABLE_BOUNDS.minX) / worldSpanX) * 60));
+            const toOwMiniY = (wz: number) =>
+              Math.max(6, Math.min(66, 6 + ((wz - WORLD_PLAYABLE_BOUNDS.minZ) / worldSpanZ) * 60));
+            const px = toOwMiniX(playerSnap.x);
+            const py = toOwMiniY(playerSnap.z);
+            return (
+              <button
+                type="button"
+                data-testid="openworld-radar-minimap"
+                onClick={() => {
+                  playClick();
+                  setBusMapOpen(true);
+                }}
+                aria-label="Open 6-Town Kyoto Radar Map"
+                className="fixed top-16 right-3 z-25 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/86 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/12 shadow-lg cursor-pointer no-print overflow-hidden transition"
+              >
+                <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+                  {/* Northern Japanese Alps Mountain Rim */}
+                  <path
+                    d="M3 5.5 L12 1.8 L22 4.6 L36 1.2 L50 4.5 L61 2.0 L69 5.5 Z"
+                    fill="#3E6E52"
+                    fillOpacity="0.65"
+                  />
+                  {/* Western Katsura River Rim */}
+                  <rect x="1.2" y="6" width="3.8" height="60" rx="1.5" fill="#2A769B" fillOpacity="0.34" />
+                  {/* Eastern Kyoto Bay Ocean Strip */}
+                  <rect x="67" y="5.5" width="4.2" height="61" rx="1.5" fill="#38BDF8" fillOpacity="0.42" />
+
+                  {/* 5x Expanded 6-Town Proportional District Blocks (X:-350..350, Z:-75..420) */}
+                  {/* Town 3: Sky-Blue West Valley + North/South Campus (x:-350..-62, z:-75..258) */}
+                  <rect
+                    x="6"
+                    y="6"
+                    width="24"
+                    height="39.5"
+                    rx="2.5"
+                    fill="#4FA8D8"
+                    fillOpacity={isPro ? '0.32' : '0.14'}
+                    stroke="#4FA8D8"
+                    strokeWidth="0.85"
+                  />
+                  {/* Town 1: Jade Vertical Corridor incl. NW/NE Parks & Mirror Lake (x:-60..60, z:-75..136) */}
+                  <rect
+                    x="31"
+                    y="6"
+                    width="10"
+                    height="25"
+                    rx="2"
+                    fill="#28C295"
+                    fillOpacity="0.36"
+                    stroke="#28C295"
+                    strokeWidth="1"
+                  />
+                  {/* Town 0: Small Gold Starter Plaza Square inside Town 1 (x:-20..20, z:-20..20.4) */}
+                  <rect
+                    x="33.5"
+                    y="12.5"
+                    width="5"
+                    height="5.2"
+                    rx="1.2"
+                    fill="#F0B44C"
+                    fillOpacity="0.58"
+                    stroke="#F0B44C"
+                    strokeWidth="0.9"
+                  />
+                  {/* Town 2: Coral East Harbor + North Matsuri (x:62..350, z:-75..136) */}
+                  <rect
+                    x="42"
+                    y="6"
+                    width="24"
+                    height="25"
+                    rx="2.5"
+                    fill="#FF7058"
+                    fillOpacity={isPro ? '0.32' : '0.14'}
+                    stroke="#FF7058"
+                    strokeWidth="0.85"
+                  />
+                  {/* Town 4: Indigo South Metropolis + SW Solar Business Park (L-shape: x:-60..60 z:138..420 + x:-350..-60 z:259..420) */}
+                  <path
+                    d="M31 32 H41 V66 H6 V46.5 H31 Z"
+                    fill="#6C8CE8"
+                    fillOpacity={isPro ? '0.32' : '0.14'}
+                    stroke="#6C8CE8"
+                    strokeWidth="0.85"
+                    strokeLinejoin="round"
+                  />
+                  {/* Town 5: Crimson East Bamboo Gorge + South Maple Valley (x:62..350, z:138..420) */}
+                  <rect
+                    x="42"
+                    y="32"
+                    width="24"
+                    height="34"
+                    rx="2.5"
+                    fill="#E06060"
+                    fillOpacity={isPro ? '0.32' : '0.14'}
+                    stroke="#E06060"
+                    strokeWidth="0.85"
+                  />
+
+                  {/* Live Event Ping */}
+                  {liveEvent && (() => {
+                    const ex = toOwMiniX(liveEvent.event.rallyPos[0]);
+                    const ey = toOwMiniY(liveEvent.event.rallyPos[2]);
+                    return (
+                      <circle
+                        cx={ex.toFixed(1)}
+                        cy={ey.toFixed(1)}
+                        r="3.2"
+                        fill="#E5534B"
+                        stroke="#FFF8F7"
+                        strokeWidth="1"
+                      />
+                    );
+                  })()}
+
+                  {/* Live Player Dot across full 5x Expanded 6-Town Map */}
+                  <g transform={`translate(${px.toFixed(1)}, ${py.toFixed(1)})`}>
+                    <circle cx="0" cy="0" r="3.1" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.3" />
+                  </g>
+                </svg>
+              </button>
+            );
+          })()}
 
           {/* 3A. Doorway Entry Prompt Card (when standing near a building door and not in NPC dialogue) */}
           {nearbyMeta && !activeNpc && (
@@ -1661,7 +2311,7 @@ export default function App() {
           )}
 
           {/* 4. Bottom Town 0 Walk Dock (hidden in Open World, 3D Interiors, GTA mode, or when dialogs are open) */}
-          {hasJoinedTown && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && (
+          {hasJoinedTown && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
@@ -1728,23 +2378,59 @@ export default function App() {
               cameraMode={cameraMode}
               effectiveCamera={effectiveCamera}
               speedMode={speedMode}
+              graphicsMode={graphicsMode}
+              resolvedQualityTier={resolvedQualityTier}
               progress={owProgress}
+              onlineState={onlineState}
+              roomCode={roomCode}
+              myLeaderboardRank={mergedLeaderboard.myRank}
+              totalLeaderboardPlayers={mergedLeaderboard.entries.length}
+              nearbyBoutique={nearbyBoutique}
+              nearbyLeaderboard={nearbyLeaderboard}
+              nearbyJoinableDance={nearbyJoinableDance}
+              incomingDuelInvite={
+                incomingDuelInvite
+                  ? {
+                      fromName: incomingDuelInvite.fromName,
+                      fromLevel: incomingDuelInvite.fromLevel,
+                      duelId: incomingDuelInvite.duelId,
+                    }
+                  : null
+              }
+              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel)}
               nearbyOpenDoor={nearbyOpenDoor}
               nearbyOpenNpc={nearbyOpenNpc}
+              nearbyLandmark={nearbyLandmark}
               activeInterior={activeInterior}
               liveEvent={liveEvent}
               townArrivalBanner={townArrivalBanner}
+              worldBoundaryToast={worldBoundaryToast}
               activeOpenNpc={activeOpenNpc}
+              activeLandmark={activeLandmark}
               activeEventChallenge={activeEventChallenge}
               activeBlockade={activeBlockade}
               busMapOpen={busMapOpen}
               onCycleSpeedMode={handleCycleSpeedMode}
               onToggleCameraMode={handleToggleCameraMode}
+              onCycleGraphicsMode={handleCycleGraphicsMode}
+              onOpenBoutique={handleOpenBoutique}
+              onOpenLeaderboard={() => {
+                setLeaderboardOpen(true);
+                void refreshLeaderboard();
+              }}
+              onTriggerEmote={handleTriggerEmote}
+              onJoinDance={() => handleTriggerEmote('neon_boombox_dance')}
+              onChangeRoomCode={handleChangeRoomCode}
+              onAcceptIncomingDuel={handleAcceptIncomingDuel}
+              onDismissIncomingDuel={() => setIncomingDuelInvite(null)}
               onEnterOpenDoor={(door) => sendOpenWorldCmd({ type: 'enter_door', door })}
               onExitInterior={() => sendOpenWorldCmd({ type: 'exit_interior' })}
               onSwitchInteriorFloor={(floor) => sendOpenWorldCmd({ type: 'switch_floor', floor })}
               onTalkOpenNpc={handleTalkOpenNpc}
               onCloseOpenNpc={() => setActiveOpenNpc(null)}
+              onOpenLandmark={setActiveLandmark}
+              onCloseLandmark={() => setActiveLandmark(null)}
+              onCollectLandmark={handleCollectLandmark}
               onGuideToEvent={() => sendOpenWorldCmd({ type: 'guide_to_event' })}
               onOpenEventChallenge={() => {
                 if (liveEvent) setActiveEventChallenge(liveEvent.event);
@@ -2114,6 +2800,108 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Phase 2 Open-World Modals: Style & Emote Boutique, 1v1 SSW Quiz Battle, 112+ Sky Leaderboard */}
+      {station === 'home' && boutiqueOpen && (
+        <StyleBoutiqueModal
+          lang={lang}
+          isPro={isPro}
+          coins={owProgress.yen}
+          gems={owProgress.gems}
+          equippedOutfitId={owProgress.equippedOutfitId}
+          previewOutfitId={previewOutfitId}
+          ownedOutfits={owProgress.ownedOutfits}
+          ownedEmotes={owProgress.ownedEmotes}
+          settings={settings}
+          student={student}
+          initialTab={boutiqueInitialTab}
+          onPreviewOutfit={setPreviewOutfitId}
+          onPreviewEmote={handleTriggerEmote}
+          onEquipOutfit={handleEquipOutfit}
+          onBuyOutfit={handleBuyOutfit}
+          onBuyEmote={handleBuyEmote}
+          onTriggerEmote={handleTriggerEmote}
+          onRequireAuth={() => setAuthOpen(true)}
+          onPaymentSubmitted={() =>
+            student && studentToken && syncStudentProfile(student.phone, studentToken)
+          }
+          onOpenProUpgrade={() => handleEnterBuilding('pro')}
+          onClose={() => {
+            setPreviewOutfitId(null);
+            setBoutiqueOpen(false);
+          }}
+        />
+      )}
+
+      {station === 'home' && activeDuel && (
+        <QuizDuelModal
+          lang={lang}
+          playerName={playerDisplayName}
+          opponent={activeDuel.opponent}
+          questions={allQuestions}
+          initialMode={activeDuel.initialMode}
+          duelId={activeDuel.duelId}
+          seed={activeDuel.seed}
+          remoteScore={
+            remoteDuelProgress && remoteDuelProgress.duelId === activeDuel.duelId
+              ? remoteDuelProgress.score
+              : null
+          }
+          remoteDone={
+            remoteDuelProgress && remoteDuelProgress.duelId === activeDuel.duelId
+              ? remoteDuelProgress.done
+              : false
+          }
+          onStartPvpDuel={(duelId, seed, targetId) => {
+            setDuelOutbound((prev) => ({
+              seq: (prev?.seq || 0) + 1,
+              kind: 'invite',
+              targetId,
+              duelId,
+              seed,
+            }));
+          }}
+          onSendDuelScore={(duelId, score, done) => {
+            setDuelOutbound((prev) => ({
+              seq: (prev?.seq || 0) + 1,
+              kind: 'score',
+              duelId,
+              score,
+              done,
+            }));
+          }}
+          onWave={() => handleTriggerEmote('wave')}
+          onJoinDance={() => handleTriggerEmote('neon_boombox_dance')}
+          onDuelComplete={handleDuelComplete}
+          onRematch={() => {
+            const nextSeed = Math.floor((Date.now() % 900000) + 10000);
+            setRemoteDuelProgress(null);
+            setActiveDuel((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    duelId: `duel_${Date.now()}`,
+                    seed: nextSeed,
+                    initialMode: 'battle',
+                  }
+                : null,
+            );
+          }}
+          onClose={() => setActiveDuel(null)}
+        />
+      )}
+
+      {station === 'home' && leaderboardOpen && (
+        <SkyLeaderboardModal
+          lang={lang}
+          entries={mergedLeaderboard.entries}
+          top3={mergedLeaderboard.top3}
+          myRank={mergedLeaderboard.myRank}
+          loading={leaderboardLoading}
+          onRefresh={() => void refreshLeaderboard()}
+          onClose={() => setLeaderboardOpen(false)}
+        />
       )}
 
       {/* Modals */}

@@ -22,6 +22,7 @@ export interface AppSettings {
 
 export interface StudentProfile {
   phone: string;
+  public_id?: string;
   name: string;
   sector: string;
   plan: string;
@@ -30,8 +31,25 @@ export interface StudentProfile {
   total_exams: number;
   best_score: number;
   streak_days: number;
+  gems?: number;
+  coins?: number;
+  xp?: number;
+  duel_wins?: number;
+  equipped_outfit?: string;
+  owned_outfits?: string[];
+  owned_emotes?: string[];
   created_at: string;
   last_active_at: string;
+}
+
+export interface LeaderboardApiRow {
+  id: string;
+  name: string;
+  sector: string;
+  xp: number;
+  duel_wins: number;
+  equipped_outfit: string;
+  is_pro: boolean;
 }
 
 export interface PaymentRecord {
@@ -212,6 +230,59 @@ export function gradeKeigoResponse(payload: {
   });
 }
 
+// ===== OPEN-WORLD LEADERBOARD & COSMETICS / RPG SYNC API =====
+
+export function fetchLeaderboard() {
+  return apiFetch<{ ok: boolean; entries: LeaderboardApiRow[] }>('/api/leaderboard').catch(() => ({
+    ok: false,
+    entries: [] as LeaderboardApiRow[],
+  }));
+}
+
+export function syncStudentRpg(
+  token: string,
+  payload: {
+    phone: string;
+    xp?: number;
+    coins?: number;
+    duel_wins?: number;
+    equipped_outfit?: string;
+    owned_outfits?: string[];
+    owned_emotes?: string[];
+  },
+) {
+  return apiFetch<{ ok: boolean; student?: StudentProfile; error?: string }>('/api/student/sync-rpg', {
+    method: 'POST',
+    headers: { 'X-Student-Token': token },
+    body: JSON.stringify(payload),
+  }).catch(() => ({ ok: false, error: 'offline' }));
+}
+
+export function buyStudentCosmetic(
+  token: string,
+  payload: {
+    phone: string;
+    kind: 'outfit' | 'emote';
+    item_id: string;
+    auto_equip?: boolean;
+  },
+) {
+  return apiFetch<{
+    ok: boolean;
+    already_owned?: boolean;
+    student?: StudentProfile;
+    gems?: number;
+    coins?: number;
+    owned_outfits?: string[];
+    owned_emotes?: string[];
+    error?: string;
+  }>('/api/student/buy-cosmetic', {
+    method: 'POST',
+    headers: { 'X-Student-Token': token },
+    body: JSON.stringify(payload),
+  });
+}
+
 // ===== ADMIN API =====
 
 export function adminLogin(pin: string) {
@@ -247,11 +318,22 @@ export function fetchAdminDashboard(token: string) {
 }
 
 export function adminReviewPayment(token: string, payload: { order_code: string; action: 'approve' | 'reject'; admin_note: string }) {
-  return apiFetch<{ ok: boolean; error?: string }>('/api/admin/payments/review', {
+  return apiFetch<{ ok: boolean; gems_awarded?: number; error?: string }>('/api/admin/payments/review', {
     method: 'POST',
     headers: { 'X-Admin-Token': token },
     body: JSON.stringify(payload),
   });
+}
+
+export function adminGrantGems(token: string, payload: { phone: string; delta_gems: number; reason?: string }) {
+  return apiFetch<{ ok: boolean; phone?: string; gems?: number; student?: StudentProfile; error?: string }>(
+    '/api/admin/grant-gems',
+    {
+      method: 'POST',
+      headers: { 'X-Admin-Token': token },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function adminUpdateStudentPlan(token: string, payload: { phone: string; plan: string; days: number }) {

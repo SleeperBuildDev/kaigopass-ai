@@ -4,26 +4,39 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Award,
   Bike,
+  BookOpen,
   Bus,
   Camera,
+  Check,
   CheckCircle2,
   Coins,
   Compass,
+  Copy,
   Crown,
   DoorOpen,
+  Eye,
   Footprints,
+  Gem,
   Layers,
   Lock,
   MapPin,
   MessageCircle,
   Mic,
   MicOff,
+  Music,
   Navigation,
   RefreshCw,
   ScrollText,
   ShieldAlert,
+  Shirt,
+  Smile,
   Sparkles,
+  Stamp,
+  Swords,
+  Trophy,
+  Users,
   Volume2,
   X,
   Zap,
@@ -31,12 +44,37 @@ import {
 import {
   TOWN_MAP,
   type BuildingDoorDef,
+  type DiscoveryLandmarkDef,
   type PopupEventDef,
   type ProBlockadeDef,
   type SituationQuestDef,
   type TownId,
+  type WorldEdgeId,
   type WorldNpcDef,
 } from '../openworld/worldTypes';
+import {
+  QUALITY_PROFILES,
+  type DeviceQualityTier,
+  type GraphicsQualityMode,
+} from '../openworld/deviceTier';
+import { WORLD_EDGE_INFO } from '../openworld/worldHorizon';
+import { DISCOVERY_LANDMARKS, getLandmarksForTown } from '../openworld/detailKit';
+import {
+  DEFAULT_EQUIPPED_OUTFIT,
+  DEFAULT_OWNED_EMOTES,
+  DEFAULT_OWNED_OUTFITS,
+  EMOTE_CATALOG,
+  PRO_BONUS_GEMS,
+  PRO_INCLUDED_EMOTES,
+  PRO_INCLUDED_OUTFITS,
+  isEmoteOwned,
+} from '../openworld/cosmeticsCatalog';
+import {
+  DEFAULT_ROOM_CODE,
+  buildRoomShareUrl,
+  normalizeRoomCode,
+  type MultiplayerStatus,
+} from '../openworld/multiplayerClient';
 import {
   SITUATION_QUESTS,
   getNpcById,
@@ -68,8 +106,15 @@ export interface OpenWorldProgress {
   completedQuests: Record<string, boolean>;
   completedEvents: Record<string, boolean>;
   collectedScrolls: Record<string, boolean>;
+  collectedLandmarks: Record<string, boolean>;
   discoveredTowns: Record<TownId, boolean>;
   yen: number;
+  gems: number;
+  proBonusGemsClaimed: boolean;
+  equippedOutfitId: string;
+  ownedOutfits: string[];
+  ownedEmotes: string[];
+  duelWins: number;
 }
 
 export function createDefaultOpenWorldProgress(): OpenWorldProgress {
@@ -77,6 +122,7 @@ export function createDefaultOpenWorldProgress(): OpenWorldProgress {
     completedQuests: {},
     completedEvents: {},
     collectedScrolls: {},
+    collectedLandmarks: {},
     discoveredTowns: {
       town0: true,
       town1: false,
@@ -86,6 +132,48 @@ export function createDefaultOpenWorldProgress(): OpenWorldProgress {
       town5: false,
     },
     yen: 500,
+    gems: 0,
+    proBonusGemsClaimed: false,
+    equippedOutfitId: DEFAULT_EQUIPPED_OUTFIT,
+    ownedOutfits: [...DEFAULT_OWNED_OUTFITS],
+    ownedEmotes: [...DEFAULT_OWNED_EMOTES],
+    duelWins: 0,
+  };
+}
+
+function mergeUniqueStrings(base: readonly string[], extra: unknown): string[] {
+  const set = new Set<string>(base);
+  if (Array.isArray(extra)) {
+    for (const item of extra) {
+      if (typeof item === 'string' && item.trim()) {
+        set.add(item.trim());
+      }
+    }
+  }
+  return Array.from(set);
+}
+
+export function applyProCosmeticPerks(
+  prev: OpenWorldProgress,
+  isPro: boolean,
+): OpenWorldProgress {
+  if (!isPro) return prev;
+  const nextOutfits = mergeUniqueStrings(prev.ownedOutfits, PRO_INCLUDED_OUTFITS);
+  const nextEmotes = mergeUniqueStrings(prev.ownedEmotes, PRO_INCLUDED_EMOTES);
+  const needBonus = !prev.proBonusGemsClaimed;
+  if (
+    !needBonus &&
+    nextOutfits.length === prev.ownedOutfits.length &&
+    nextEmotes.length === prev.ownedEmotes.length
+  ) {
+    return prev;
+  }
+  return {
+    ...prev,
+    gems: needBonus ? prev.gems + PRO_BONUS_GEMS : prev.gems,
+    proBonusGemsClaimed: true,
+    ownedOutfits: nextOutfits,
+    ownedEmotes: nextEmotes,
   };
 }
 
@@ -99,11 +187,27 @@ export function loadOpenWorldProgress(): OpenWorldProgress {
       completedQuests: parsed.completedQuests && typeof parsed.completedQuests === 'object' ? parsed.completedQuests : {},
       completedEvents: parsed.completedEvents && typeof parsed.completedEvents === 'object' ? parsed.completedEvents : {},
       collectedScrolls: parsed.collectedScrolls && typeof parsed.collectedScrolls === 'object' ? parsed.collectedScrolls : {},
+      collectedLandmarks:
+        parsed.collectedLandmarks && typeof parsed.collectedLandmarks === 'object'
+          ? parsed.collectedLandmarks
+          : {},
       discoveredTowns: {
         ...def.discoveredTowns,
         ...(parsed.discoveredTowns && typeof parsed.discoveredTowns === 'object' ? parsed.discoveredTowns : {}),
       },
       yen: typeof parsed.yen === 'number' && Number.isFinite(parsed.yen) ? parsed.yen : def.yen,
+      gems: typeof parsed.gems === 'number' && Number.isFinite(parsed.gems) ? Math.max(0, Math.round(parsed.gems)) : def.gems,
+      proBonusGemsClaimed: Boolean(parsed.proBonusGemsClaimed),
+      equippedOutfitId:
+        typeof parsed.equippedOutfitId === 'string' && parsed.equippedOutfitId.trim()
+          ? parsed.equippedOutfitId
+          : def.equippedOutfitId,
+      ownedOutfits: mergeUniqueStrings(DEFAULT_OWNED_OUTFITS, parsed.ownedOutfits),
+      ownedEmotes: mergeUniqueStrings(DEFAULT_OWNED_EMOTES, parsed.ownedEmotes),
+      duelWins:
+        typeof parsed.duelWins === 'number' && Number.isFinite(parsed.duelWins)
+          ? Math.max(0, Math.round(parsed.duelWins))
+          : 0,
     };
   } catch {
     return def;
@@ -141,6 +245,28 @@ export interface LivePopupEventState {
   inRallyZone: boolean;
 }
 
+export interface HudOnlineState {
+  status: MultiplayerStatus;
+  roomCode: string;
+  realPeerCount: number;
+  ambientCount: number;
+  totalVisibleCount: number;
+  inOnlineWorld: boolean;
+}
+
+export interface HudJoinableDancePrompt {
+  hostId: string;
+  hostName: string;
+  emoteId: string;
+  distanceMeters: number;
+}
+
+export interface IncomingDuelBanner {
+  fromName: string;
+  fromLevel: number;
+  duelId: string;
+}
+
 export interface OpenWorldHudProps {
   lang: 'my' | 'en';
   isPro: boolean;
@@ -149,26 +275,52 @@ export interface OpenWorldHudProps {
   cameraMode: CameraViewMode;
   effectiveCamera: 'birdseye' | 'gta';
   speedMode: TravelSpeedMode;
+  graphicsMode: GraphicsQualityMode;
+  resolvedQualityTier: DeviceQualityTier;
   progress: OpenWorldProgress;
+  // Multiplayer, Boutique & Sky Leaderboard state (Towns 1-5)
+  onlineState: HudOnlineState;
+  roomCode: string;
+  myLeaderboardRank: number;
+  totalLeaderboardPlayers: number;
+  nearbyBoutique: boolean;
+  nearbyLeaderboard: boolean;
+  nearbyJoinableDance: HudJoinableDancePrompt | null;
+  incomingDuelInvite?: IncomingDuelBanner | null;
+  externalModalOpen?: boolean;
   // Contextual world detections
   nearbyOpenDoor: BuildingDoorDef | null;
   nearbyOpenNpc: WorldNpcDef | null;
+  nearbyLandmark: DiscoveryLandmarkDef | null;
   activeInterior: ActiveInteriorState | null;
   liveEvent: LivePopupEventState | null;
   townArrivalBanner: TownId | null;
+  worldBoundaryToast: WorldEdgeId | null;
   // Active interactive sheets
   activeOpenNpc: WorldNpcDef | null;
+  activeLandmark: DiscoveryLandmarkDef | null;
   activeEventChallenge: PopupEventDef | null;
   activeBlockade: ProBlockadeDef | null;
   busMapOpen: boolean;
   // Actions
   onCycleSpeedMode: () => void;
   onToggleCameraMode: () => void;
+  onCycleGraphicsMode: () => void;
+  onOpenBoutique: (tab?: 'outfits' | 'emotes' | 'gems') => void;
+  onOpenLeaderboard: () => void;
+  onTriggerEmote: (emoteId: string) => void;
+  onJoinDance: () => void;
+  onChangeRoomCode: (code: string) => void;
+  onAcceptIncomingDuel?: () => void;
+  onDismissIncomingDuel?: () => void;
   onEnterOpenDoor: (door: BuildingDoorDef) => void;
   onExitInterior: () => void;
   onSwitchInteriorFloor: (nextFloor: number) => void;
   onTalkOpenNpc: (npc: WorldNpcDef) => void;
   onCloseOpenNpc: () => void;
+  onOpenLandmark: (landmark: DiscoveryLandmarkDef) => void;
+  onCloseLandmark: () => void;
+  onCollectLandmark: (landmark: DiscoveryLandmarkDef) => void;
   onGuideToEvent: () => void;
   onOpenEventChallenge: () => void;
   onCloseEventChallenge: () => void;
@@ -218,6 +370,33 @@ const BUS_MAP_LAYOUT: ReadonlyArray<{
   { townId: 'town5', gridCol: 3, gridRow: 3 },
 ];
 
+const BUS_DISTRICT_HIGHLIGHTS: Readonly<Record<TownId, { my: string; en: string }>> = {
+  town0: {
+    my: 'စတင်လေ့ကျင့်ရေး ကျိုတိုရင်ပြင်',
+    en: 'Starter Study Plaza',
+  },
+  town1: {
+    my: 'ကြေးမုံရေကန်၊ ငါးကြင်းဥယျာဉ်၊ မနက်ခင်းဈေး',
+    en: 'Mirror Lake, Koi Park & Market',
+  },
+  town2: {
+    my: 'ချားရဟတ်ဆိပ်ကမ်းနှင့် ပွဲတော်ညဈေး',
+    en: 'Ferris Pier & Matsuri Harbor',
+  },
+  town3: {
+    my: '၃ ထပ် ဘိုးဘွားရိပ်သာ၊ ရေပူစမ်းနှင့် ဖန်လုံအိမ်',
+    en: '3F Nursing Home, Onsen & Dome',
+  },
+  town4: {
+    my: '၆ ထပ် ရုံးချုပ်၊ ရှင်ကန်ဆန်နှင့် စက်မှုပန်းခြံ',
+    en: '6F HQ, Shinkansen & Solar Park',
+  },
+  town5: {
+    my: '၅ ထပ် စေတီ၊ ဝါးတောရေတံခွန်နှင့် ပင်လယ်ရှုခင်း',
+    en: '5F Pagoda, Waterfall & Coast',
+  },
+};
+
 export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   lang,
   isPro,
@@ -225,23 +404,48 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   inOpenWorld,
   effectiveCamera,
   speedMode,
+  graphicsMode,
+  resolvedQualityTier,
   progress,
+  onlineState,
+  roomCode,
+  myLeaderboardRank,
+  totalLeaderboardPlayers,
+  nearbyBoutique,
+  nearbyLeaderboard,
+  nearbyJoinableDance,
+  incomingDuelInvite = null,
+  externalModalOpen = false,
   nearbyOpenDoor,
   nearbyOpenNpc,
+  nearbyLandmark,
   activeInterior,
   liveEvent,
   townArrivalBanner,
+  worldBoundaryToast,
   activeOpenNpc,
+  activeLandmark,
   activeEventChallenge,
   activeBlockade,
   busMapOpen,
   onCycleSpeedMode,
   onToggleCameraMode,
+  onCycleGraphicsMode,
+  onOpenBoutique,
+  onOpenLeaderboard,
+  onTriggerEmote,
+  onJoinDance,
+  onChangeRoomCode,
+  onAcceptIncomingDuel,
+  onDismissIncomingDuel,
   onEnterOpenDoor,
   onExitInterior,
   onSwitchInteriorFloor,
   onTalkOpenNpc,
   onCloseOpenNpc,
+  onOpenLandmark,
+  onCloseLandmark,
+  onCollectLandmark,
   onGuideToEvent,
   onOpenEventChallenge,
   onCloseEventChallenge,
@@ -275,6 +479,31 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   const [evtCorrectCount, setEvtCorrectCount] = useState(0);
   const [evtFinished, setEvtFinished] = useState(false);
 
+  // Discovery Landmark Stamp modal state
+  const [landmarkJustCollected, setLandmarkJustCollected] = useState(false);
+
+  // Phase 2 Emote Wheel & Friend Room Code Modal state
+  const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [roomDraft, setRoomDraft] = useState(roomCode);
+  const [copiedRoomLink, setCopiedRoomLink] = useState(false);
+
+  const ownedEmoteList = useMemo(
+    () => EMOTE_CATALOG.filter((e) => isEmoteOwned(e.id, progress.ownedEmotes, isPro)),
+    [progress.ownedEmotes, isPro],
+  );
+
+  useEffect(() => {
+    setRoomDraft(roomCode);
+  }, [roomCode]);
+
+  // Close emote wheel cleanly if player enters interior or opens a modal
+  useEffect(() => {
+    if (activeInterior || externalModalOpen || !inOpenWorld) {
+      setEmoteWheelOpen(false);
+    }
+  }, [activeInterior, externalModalOpen, inOpenWorld]);
+
   const activeQuest = useMemo<SituationQuestDef | null>(() => {
     if (!activeOpenNpc?.questId) return null;
     return getQuestById(activeOpenNpc.questId) ?? null;
@@ -287,6 +516,10 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   const collectedScrollCount = useMemo(
     () => Object.values(progress.collectedScrolls).filter(Boolean).length,
     [progress.collectedScrolls],
+  );
+  const collectedLandmarkCount = useMemo(
+    () => Object.values(progress.collectedLandmarks).filter(Boolean).length,
+    [progress.collectedLandmarks],
   );
 
   // Reset NPC encounter state when NPC changes
@@ -330,13 +563,31 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     }
   }, [activeEventChallenge]);
 
+  // Reset Landmark Stamp modal state when activeLandmark changes
+  useEffect(() => {
+    setLandmarkJustCollected(false);
+  }, [activeLandmark?.id]);
+
   // Escape key closes open-world modals cleanly
   useEffect(() => {
-    if (!activeOpenNpc && !activeEventChallenge && !activeBlockade && !busMapOpen) return;
+    if (
+      !activeOpenNpc &&
+      !activeEventChallenge &&
+      !activeBlockade &&
+      !busMapOpen &&
+      !activeLandmark &&
+      !roomModalOpen &&
+      !emoteWheelOpen
+    ) {
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       stopOpenWorldVoice();
-      if (activeOpenNpc) onCloseOpenNpc();
+      if (roomModalOpen) setRoomModalOpen(false);
+      else if (emoteWheelOpen) setEmoteWheelOpen(false);
+      else if (activeLandmark) onCloseLandmark();
+      else if (activeOpenNpc) onCloseOpenNpc();
       else if (activeEventChallenge) onCloseEventChallenge();
       else if (activeBlockade) onCloseBlockade();
       else if (busMapOpen) onToggleBusMap(false);
@@ -344,10 +595,14 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    roomModalOpen,
+    emoteWheelOpen,
+    activeLandmark,
     activeOpenNpc,
     activeEventChallenge,
     activeBlockade,
     busMapOpen,
+    onCloseLandmark,
     onCloseOpenNpc,
     onCloseEventChallenge,
     onCloseBlockade,
@@ -355,7 +610,13 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   ]);
 
   const anyModalOpen = Boolean(
-    activeOpenNpc || activeEventChallenge || activeBlockade || busMapOpen,
+    activeOpenNpc ||
+      activeEventChallenge ||
+      activeBlockade ||
+      busMapOpen ||
+      activeLandmark ||
+      roomModalOpen ||
+      externalModalOpen,
   );
 
   const handleStartSituation = () => {
@@ -557,6 +818,66 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   const showOpenWorldControls = inOpenWorld || Boolean(activeInterior) || effectiveCamera === 'gta';
   const showSouthInvitePill = !inOpenWorld && !activeInterior && !anyModalOpen && Boolean(onWalkSouthToOpenWorld);
 
+  const activeQualityProfile = QUALITY_PROFILES[resolvedQualityTier];
+  const graphicsShortLabel =
+    graphicsMode === 'auto'
+      ? `Auto: ${activeQualityProfile.shortTag}`
+      : activeQualityProfile.shortTag;
+  const graphicsTooltip = isMy
+    ? `မြင်ကွင်းအကွာအဝေး: ${activeQualityProfile.labelMy} — ပြောင်းရန်နှိပ်ပါ`
+    : `View Distance: ${activeQualityProfile.labelEn} — tap to cycle`;
+
+  const renderGraphicsCycleButton = (compactTopLeft = false) => (
+    <button
+      type="button"
+      data-testid="graphics-quality-btn"
+      data-graphics-mode={graphicsMode}
+      data-quality-tier={resolvedQualityTier}
+      onClick={() => {
+        playClick();
+        onCycleGraphicsMode();
+      }}
+      title={graphicsTooltip}
+      aria-label="Cycle view distance and graphics quality"
+      className={`${
+        compactTopLeft ? 'h-7 px-2.5 rounded-xl text-[10px]' : 'h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl text-[10px] sm:text-[11px]'
+      } backdrop-blur-md border shadow-lg flex items-center gap-1.5 font-extrabold font-latin cursor-pointer transition active:scale-95 ${
+        graphicsMode === 'auto'
+          ? 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#D8DCE6] border-white/14'
+          : resolvedQualityTier === 'ultra'
+            ? 'bg-[#132A23]/92 hover:bg-[#193A30] text-[#6EE7C8] border-[#28C295]/55'
+            : resolvedQualityTier === 'high'
+              ? 'bg-[#142336]/92 hover:bg-[#1B2F47] text-[#7DD3FC] border-[#38BDF8]/55'
+              : resolvedQualityTier === 'medium'
+                ? 'bg-[#2B2212]/92 hover:bg-[#382C16] text-[#F0B44C] border-[#F0B44C]/55'
+                : 'bg-[#262936]/92 hover:bg-[#303445] text-[#CBD5E1] border-white/25'
+      }`}
+    >
+      <Eye
+        className={`w-3.5 h-3.5 shrink-0 ${
+          resolvedQualityTier === 'ultra'
+            ? 'text-[#28C295]'
+            : resolvedQualityTier === 'high'
+              ? 'text-[#38BDF8]'
+              : resolvedQualityTier === 'medium'
+                ? 'text-[#F0B44C]'
+                : 'text-[#A1A6B4]'
+        }`}
+        strokeWidth={2.3}
+      />
+      <span>{graphicsShortLabel}</span>
+    </button>
+  );
+
+  const handleCollectActiveLandmark = () => {
+    if (!activeLandmark) return;
+    if (progress.collectedLandmarks[activeLandmark.id]) return;
+    unlockAudio();
+    playOwCoinReward();
+    setLandmarkJustCollected(true);
+    onCollectLandmark(activeLandmark);
+  };
+
   const SpeedIcon = speedMode === 'bike' ? Bike : speedMode === 'sprint' ? Zap : Footprints;
   const speedLabel =
     speedMode === 'bike'
@@ -662,11 +983,11 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
         </div>
       )}
 
-      {/* Outdoor Open-World Town Badge + Yen & Quest Counter */}
+      {/* Outdoor Open-World Town Badge + Live Multiplayer / Currency / Leaderboard Strip (Towns 1-5 ONLY!) */}
       {inOpenWorld && !activeInterior && !anyModalOpen && (
         <div
           data-testid="openworld-town-badge"
-          className="fixed top-[60px] left-2.5 z-30 max-w-[calc(100vw-96px)] pointer-events-auto no-print"
+          className="fixed top-[60px] left-2.5 z-30 max-w-[calc(100vw-96px)] flex flex-col items-start gap-1.5 pointer-events-none no-print"
         >
           <button
             type="button"
@@ -674,7 +995,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               playClick();
               onToggleBusMap(true);
             }}
-            className="rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition max-w-full"
+            className="pointer-events-auto rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition max-w-full"
           >
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -702,6 +1023,10 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   <CheckCircle2 className="w-3 h-3" strokeWidth={2.2} />
                   {completedQuestCount}/{SITUATION_QUESTS.length}
                 </span>
+                <span className="inline-flex items-center gap-0.5 text-[#F0B44C]">
+                  <Stamp className="w-3 h-3" strokeWidth={2.2} />
+                  {collectedLandmarkCount}/{DISCOVERY_LANDMARKS.length}
+                </span>
                 {collectedScrollCount > 0 && (
                   <span className="inline-flex items-center gap-0.5 text-[#38BDF8]">
                     <ScrollText className="w-3 h-3" strokeWidth={2.2} />
@@ -711,12 +1036,74 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               </div>
             </div>
           </button>
+
+          {/* Compact Open-World Multiplayer + KP Gems Boutique + Sky Leaderboard Strip */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+            {/* Online Count + Friend Room Code Pill */}
+            <button
+              type="button"
+              data-testid="online-room-pill"
+              onClick={() => {
+                playClick();
+                setRoomModalOpen(true);
+              }}
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#28C295]/40 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#D8F5EC] cursor-pointer transition"
+              title={isMy ? 'သူငယ်ချင်း Room Code ပြောင်းရန် နှိပ်ပါ' : 'Tap to copy or switch Friend Room code'}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  onlineState.status === 'connected' ? 'bg-[#28C295]' : 'bg-[#F0B44C]'
+                }`}
+              />
+              <Users className="w-3 h-3 text-[#28C295] shrink-0" strokeWidth={2.3} />
+              <span className="hidden sm:inline">Online:</span>
+              <span>{Math.max(1, onlineState.totalVisibleCount + 1)}</span>
+              <span className="text-[#6E7485]">|</span>
+              <span className="text-[#F0B44C]">{roomCode}</span>
+            </button>
+
+            {/* KP Gems & Style Boutique Pill */}
+            <button
+              type="button"
+              data-testid="hud-boutique-pill"
+              onClick={() => {
+                playClick();
+                onOpenBoutique('outfits');
+              }}
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#38BDF8]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#7DD3FC] cursor-pointer transition"
+              title={isMy ? 'ကျိုတို ဖက်ရှင်နှင့် Emote ဆိုင် ဖွင့်မည်' : 'Open Style & Emote Boutique'}
+            >
+              <Gem className="w-3 h-3 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
+              <span>{progress.gems.toLocaleString()}</span>
+              <span className="text-[#6E7485]">|</span>
+              <Shirt className="w-3 h-3 text-[#F0B44C] shrink-0" strokeWidth={2.3} />
+            </button>
+
+            {/* Sky-High 100+ Leaderboard Pill */}
+            <button
+              type="button"
+              data-testid="hud-leaderboard-pill"
+              onClick={() => {
+                playClick();
+                onOpenLeaderboard();
+              }}
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#F0B44C]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#F0B44C] cursor-pointer transition"
+              title={
+                isMy
+                  ? `ကျိုတို ထိပ်တန်းစာရင်း (#${myLeaderboardRank}/${totalLeaderboardPlayers})`
+                  : `Sky Leaderboard (#${myLeaderboardRank} of ${totalLeaderboardPlayers})`
+              }
+            >
+              <Trophy className="w-3 h-3 shrink-0" strokeWidth={2.3} />
+              <span>#{myLeaderboardRank}</span>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Town 0 South Road Open-World Invitation Pill (compact, non-blocking) */}
+      {/* Town 0 South Road Open-World Invitation Pill + View Distance Cycle Pill (compact, non-blocking) */}
       {showSouthInvitePill && (
-        <div className="fixed top-[60px] left-2.5 z-25 pointer-events-auto no-print">
+        <div className="fixed top-[60px] left-2.5 z-25 flex flex-col items-start gap-1.5 pointer-events-none no-print">
           <button
             type="button"
             data-testid="explore-openworld-btn"
@@ -724,7 +1111,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               playClick();
               onWalkSouthToOpenWorld?.();
             }}
-            className="h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+            className="pointer-events-auto h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
           >
             <Compass className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.3} />
             <span className={`text-[11px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
@@ -732,13 +1119,16 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             </span>
             <ArrowDown className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
           </button>
+          {!showOpenWorldControls && (
+            <div className="pointer-events-auto">{renderGraphicsCycleButton(true)}</div>
+          )}
         </div>
       )}
 
       {/* ====================================================================
           2. TOWN ARRIVAL CINEMATIC BANNER (3.2s transient)
          ==================================================================== */}
-      {townArrivalBanner && !activeInterior && !anyModalOpen && (
+      {townArrivalBanner && !worldBoundaryToast && !liveEvent && !activeInterior && !anyModalOpen && (
         <div className="fixed top-[142px] left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[90vw] no-print">
           <div className="kp-toast-in px-4 py-2 rounded-2xl bg-[#12141A]/92 border border-[#F0B44C]/45 shadow-2xl backdrop-blur-md text-center">
             <div className="font-jp text-[11px] font-bold text-[#F0B44C]">
@@ -750,6 +1140,63 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           </div>
         </div>
       )}
+
+      {/* ====================================================================
+          2B. WORLD BOUNDARY DIEGETIC SIGNBOARD TOAST (4.2s non-blocking)
+         ==================================================================== */}
+      {worldBoundaryToast && !activeInterior && !anyModalOpen && (() => {
+        const edgeInfo = WORLD_EDGE_INFO[worldBoundaryToast];
+        return (
+          <div
+            data-testid="world-boundary-toast"
+            data-edge={worldBoundaryToast}
+            className={`fixed left-1/2 -translate-x-1/2 z-35 pointer-events-none w-[calc(100%-24px)] max-w-[400px] no-print ${
+              liveEvent ? 'top-[214px]' : 'top-[142px]'
+            }`}
+          >
+            <div
+              className="kp-toast-in rounded-2xl bg-[#12141A]/95 backdrop-blur-md border-2 px-3.5 py-2.5 shadow-2xl flex items-start gap-2.5"
+              style={{ borderColor: `${edgeInfo.accentHex}AA` }}
+            >
+              <div
+                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+                style={{
+                  backgroundColor: `${edgeInfo.accentHex}24`,
+                  color: edgeInfo.accentHex,
+                }}
+              >
+                {worldBoundaryToast === 'south' ? (
+                  <AlertTriangle className="w-4 h-4" strokeWidth={2.3} />
+                ) : (
+                  <Compass className="w-4 h-4" strokeWidth={2.3} />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div
+                  className="font-jp text-[11px] font-bold leading-snug"
+                  style={{ color: edgeInfo.accentHex }}
+                >
+                  {edgeInfo.titleJp}
+                </div>
+                <div
+                  className={`text-xs font-bold text-[#F5F2EC] leading-snug mt-0.5 ${
+                    isMy ? 'font-my-heading' : ''
+                  }`}
+                >
+                  {isMy ? edgeInfo.titleMy : edgeInfo.titleEn}
+                </div>
+                <p
+                  className={`text-[11px] text-[#B8BECB] leading-relaxed mt-0.5 ${
+                    isMy ? 'font-my-body' : ''
+                  }`}
+                >
+                  {isMy ? edgeInfo.descMy : edgeInfo.descEn}
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ====================================================================
           3. SUDDEN POP-UP WORLD EVENT LIVE ALERT BANNER & COMPASS
@@ -818,127 +1265,391 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       )}
 
       {/* ====================================================================
-          4. COMPACT RIGHT-SIDE GTA ACTION CLUSTER (NEVER OVERLAPS LEFT JOYSTICK)
+          3B. INCOMING REAL PvP 1v1 DUEL INVITE BANNER
          ==================================================================== */}
-      {showOpenWorldControls && !anyModalOpen && contextualAction && (
-        <button
-          type="button"
-          data-testid={`ctx-action-${contextualAction.kind}`}
-          onClick={() => {
-            playClick();
-            contextualAction.onClick();
-          }}
-          className="fixed right-3 bottom-[164px] z-30 max-w-[196px] sm:max-w-[260px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95 no-print"
-          style={{ borderColor: contextualAction.accent }}
+      {incomingDuelInvite && !anyModalOpen && (
+        <div
+          data-testid="incoming-duel-banner"
+          className="fixed top-[146px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[360px] pointer-events-auto no-print"
         >
-          <div
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0"
-            style={{
-              backgroundColor: `${contextualAction.accent}24`,
-              color: contextualAction.accent,
-            }}
-          >
-            {contextualAction.kind === 'door' || contextualAction.kind === 'exit' ? (
-              <DoorOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-            ) : contextualAction.kind === 'npc' ? (
-              <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-            ) : contextualAction.kind === 'stair_up' ? (
-              <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
-            ) : contextualAction.kind === 'stair_down' ? (
-              <ArrowDown className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
-            ) : (
-              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-            )}
-          </div>
-          <div className="min-w-0">
-            <div
-              className={`text-xs font-extrabold text-[#F5F2EC] leading-tight truncate ${
-                isMy ? 'font-my-heading' : ''
-              }`}
-            >
-              {contextualAction.label}
+          <div className="rounded-2xl bg-[#1B1E27]/96 backdrop-blur-md border-2 border-[#F0B44C] shadow-2xl px-3.5 py-2.5 flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#F0B44C]/20 text-[#F0B44C] flex items-center justify-center shrink-0">
+              <Swords className="w-5 h-5" strokeWidth={2.3} />
             </div>
-            <div
-              className={`text-[10px] text-[#A1A6B4] truncate mt-0.5 ${
-                isMy ? 'font-my-body' : ''
-              }`}
-            >
-              {contextualAction.sublabel}
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-extrabold font-latin text-[#F0B44C] uppercase">
+                1v1 SSW DUEL INVITE
+              </div>
+              <p className={`text-xs font-bold text-[#F5F2EC] truncate ${isMy ? 'font-my-heading' : ''}`}>
+                {incomingDuelInvite.fromName} (LV {incomingDuelInvite.fromLevel})
+              </p>
             </div>
+            <button
+              type="button"
+              data-testid="accept-duel-invite-btn"
+              onClick={() => {
+                playClick();
+                onAcceptIncomingDuel?.();
+              }}
+              className="h-8 px-3 rounded-xl bg-[#28C295] hover:bg-[#32d4a5] text-[#071C15] text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              {isMy ? 'လက်ခံ' : 'Accept'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playClick();
+                onDismissIncomingDuel?.();
+              }}
+              className="w-7 h-7 rounded-full bg-[#242836] text-[#A1A6B4] flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Decline duel"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={2.3} />
+            </button>
           </div>
-        </button>
+        </div>
       )}
 
-      {showOpenWorldControls && !anyModalOpen && (
+      {/* ====================================================================
+          4. COMPACT RIGHT-SIDE GTA ACTION CLUSTER (NEVER OVERLAPS LEFT JOYSTICK)
+         ==================================================================== */}
+      {(showOpenWorldControls ||
+        Boolean(nearbyLandmark) ||
+        nearbyBoutique ||
+        nearbyLeaderboard ||
+        Boolean(nearbyJoinableDance)) &&
+        !anyModalOpen && (
         <div
           data-testid="gta-action-controls"
           className="fixed right-3 bottom-[96px] z-30 flex flex-col items-end gap-2 pointer-events-none no-print"
         >
-          {/* Compact Utility Pill Row: Sprint/Bike, Camera Angle, Bus Fast-Travel Map */}
-          <div className="pointer-events-auto flex items-center gap-1.5">
-            {!activeInterior && (
+          {/* Emote Wheel Popover Drawer (1-tap Owned Free/Coin/Legendary Emotes) */}
+          {emoteWheelOpen && inOpenWorld && !activeInterior && (
+            <div
+              data-testid="emote-wheel-drawer"
+              className="pointer-events-auto w-[252px] sm:w-[292px] rounded-2xl bg-[#141720]/96 backdrop-blur-xl border border-white/15 p-2.5 shadow-2xl space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className={`text-[11px] font-bold text-[#F0B44C] ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy ? 'Emote ရွေးချယ်ရန်' : 'Quick Emote Wheel'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setEmoteWheelOpen(false);
+                    onOpenBoutique('emotes');
+                  }}
+                  className="text-[10px] font-bold text-[#38BDF8] hover:underline cursor-pointer"
+                >
+                  {isMy ? '+ ဆိုင်ကြည့်' : '+ More'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-[188px] overflow-y-auto pr-0.5">
+                {ownedEmoteList.map((em) => (
+                  <button
+                    key={em.id}
+                    type="button"
+                    data-testid={`emote-wheel-item-${em.id}`}
+                    onClick={() => {
+                      playClick();
+                      setEmoteWheelOpen(false);
+                      onTriggerEmote(em.id);
+                    }}
+                    className={`px-2 py-1.5 rounded-xl text-left border transition cursor-pointer flex items-center gap-1.5 ${
+                      em.vfx !== 'none'
+                        ? 'bg-gradient-to-r from-[#281A24] to-[#1D2233] border-[#F0B44C]/50 hover:border-[#F0B44C]'
+                        : 'bg-[#1D212D] border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: em.accentHex }}
+                    />
+                    <span className={`text-[10px] font-bold text-[#F5F2EC] truncate ${isMy ? 'font-my-heading' : ''}`}>
+                      {isMy ? em.nameMy : em.nameEn}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Contextual Prompt: Join Nearby Neon Boombox Dance */}
+          {nearbyJoinableDance && inOpenWorld && !activeInterior && (
+            <button
+              type="button"
+              data-testid="join-dance-pill"
+              onClick={() => {
+                playClick();
+                onJoinDance();
+              }}
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#131F2C]/96 hover:bg-[#192B3D] backdrop-blur-md border-2 border-[#00F0FF] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[#00F0FF]/20 text-[#00F0FF] flex items-center justify-center shrink-0">
+                <Music className="w-4 h-4" strokeWidth={2.4} />
+              </div>
+              <div className="min-w-0">
+                <div className={`text-xs font-extrabold text-[#67E8F9] leading-tight truncate ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy ? 'အတူကမည်! (Join Dance)' : 'Join Dance!'}
+                </div>
+                <div className="text-[10px] text-[#D8DCE6] truncate mt-0.5">
+                  {nearbyJoinableDance.hostName}
+                </div>
+              </div>
+            </button>
+          )}
+
+          {/* Contextual Prompt: Enter Town 1 Style & Emote Boutique */}
+          {nearbyBoutique && inOpenWorld && !activeInterior && (
+            <button
+              type="button"
+              data-testid="enter-boutique-pill"
+              onClick={() => {
+                playClick();
+                onOpenBoutique('outfits');
+              }}
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#221923]/96 hover:bg-[#2C202E] backdrop-blur-md border-2 border-[#E64860] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[#E64860]/22 text-[#FF8FB8] flex items-center justify-center shrink-0">
+                <Shirt className="w-4 h-4" strokeWidth={2.3} />
+              </div>
+              <div className="min-w-0">
+                <div className={`text-xs font-extrabold text-[#F5F2EC] leading-tight truncate ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy ? 'ဖက်ရှင်နှင့် Emote ဆိုင်' : 'Style & Emote Boutique'}
+                </div>
+                <div className={`text-[10px] text-[#F0B44C] truncate mt-0.5 ${isMy ? 'font-my-body' : ''}`}>
+                  {isMy ? '3D အစမ်းဝတ်ကြည့်ရန် နှိပ်ပါ' : 'Live 3D Try-On & Legendary Auras'}
+                </div>
+              </div>
+            </button>
+          )}
+
+          {/* Contextual Prompt: Open Town 1 36m Sky-High Leaderboard */}
+          {nearbyLeaderboard && inOpenWorld && !activeInterior && (
+            <button
+              type="button"
+              data-testid="open-leaderboard-pill"
+              onClick={() => {
+                playClick();
+                onOpenLeaderboard();
+              }}
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#1F1C14]/96 hover:bg-[#2A251A] backdrop-blur-md border-2 border-[#F0B44C] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[#F0B44C]/22 text-[#F0B44C] flex items-center justify-center shrink-0">
+                <Trophy className="w-4 h-4" strokeWidth={2.3} />
+              </div>
+              <div className="min-w-0">
+                <div className={`text-xs font-extrabold text-[#F0B44C] leading-tight truncate ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy ? 'ထိပ်တန်းစာရင်း (112+)' : 'Sky Leaderboard (112+)'}
+                </div>
+                <div className="text-[10px] text-[#D8DCE6] font-latin truncate mt-0.5">
+                  {isMy ? `သင့်အဆင့် #${myLeaderboardRank}` : `Your Rank #${myLeaderboardRank}`}
+                </div>
+              </div>
+            </button>
+          )}
+          {/* Discovery Sightseeing Landmark Prompt Pill */}
+          {nearbyLandmark && !activeInterior && (() => {
+            const stampCollected = Boolean(progress.collectedLandmarks[nearbyLandmark.id]);
+            const borderHex = stampCollected ? '#28C295' : nearbyLandmark.accentHex;
+            return (
               <button
                 type="button"
-                data-testid="speed-toggle-btn"
+                data-testid="discovery-landmark-pill"
+                data-landmark-id={nearbyLandmark.id}
+                data-collected={stampCollected ? 'true' : 'false'}
                 onClick={() => {
                   playClick();
-                  onCycleSpeedMode();
+                  onOpenLandmark(nearbyLandmark);
                 }}
-                className={`h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl backdrop-blur-md border shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95 ${
-                  speedMode === 'bike'
-                    ? 'bg-[#28C295]/92 text-[#081C15] border-[#6EE7C8]/60'
-                    : speedMode === 'sprint'
-                      ? 'bg-[#F0B44C]/92 text-[#1F1504] border-[#FFE09E]/60'
-                      : 'bg-[#12141A]/88 text-[#F5F2EC] border-white/12 hover:bg-[#1B1E27]'
-                }`}
-                title={isMy ? 'လမ်းလျှောက် / ပြေး / စက်ဘီး ပြောင်းမည်' : 'Switch Walk / Sprint / Bike'}
+                className="pointer-events-auto max-w-[210px] sm:max-w-[270px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+                style={{ borderColor: borderHex }}
               >
-                <SpeedIcon className="w-4 h-4 shrink-0" strokeWidth={2.3} />
-                <span className={isMy ? 'font-my-heading' : ''}>{speedLabel}</span>
+                <div
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: `${borderHex}26`,
+                    color: borderHex,
+                  }}
+                >
+                  {stampCollected ? (
+                    <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.4} />
+                  ) : (
+                    <Stamp className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div
+                    className={`text-xs font-extrabold leading-tight truncate ${
+                      stampCollected ? 'text-[#28C295]' : 'text-[#F0B44C]'
+                    } ${isMy ? 'font-my-heading' : ''}`}
+                  >
+                    {stampCollected
+                      ? isMy
+                        ? 'တံဆိပ်တုံးရပြီး'
+                        : 'Stamp Collected'
+                      : isMy
+                        ? `တံဆိပ်တုံးယူမည် +${nearbyLandmark.xpReward} XP`
+                        : `Collect Stamp +${nearbyLandmark.xpReward} XP`}
+                  </div>
+                  <div
+                    className={`text-[10px] text-[#D8DCE6] truncate mt-0.5 ${
+                      isMy ? 'font-my-body' : ''
+                    }`}
+                  >
+                    {isMy ? nearbyLandmark.nameMy : nearbyLandmark.nameEn}
+                  </div>
+                </div>
               </button>
-            )}
+            );
+          })()}
 
+          {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / Live Event) */}
+          {showOpenWorldControls && contextualAction && (
             <button
               type="button"
-              data-testid="camera-toggle-btn"
+              data-testid={`ctx-action-${contextualAction.kind}`}
               onClick={() => {
                 playClick();
-                onToggleCameraMode();
+                contextualAction.onClick();
               }}
-              className="h-10 w-10 sm:h-11 sm:w-11 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-white/12 text-[#F5F2EC] shadow-xl flex items-center justify-center cursor-pointer transition active:scale-95"
-              title={
-                effectiveCamera === 'gta'
-                  ? isMy
-                    ? 'အပေါ်စီးမြင်ကွင်း ပြောင်းမည်'
-                    : 'Switch to Bird-Eye View'
-                  : isMy
-                    ? 'GTA 3D မြင်ကွင်း ပြောင်းမည်'
-                    : 'Switch to GTA Over-the-Shoulder View'
-              }
-              aria-label="Toggle camera mode"
+              className="pointer-events-auto max-w-[196px] sm:max-w-[260px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              style={{ borderColor: contextualAction.accent }}
             >
-              <Camera
-                className={`w-4 h-4 ${effectiveCamera === 'gta' ? 'text-[#F0B44C]' : 'text-[#38BDF8]'}`}
-                strokeWidth={2.3}
-              />
+              <div
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: `${contextualAction.accent}24`,
+                  color: contextualAction.accent,
+                }}
+              >
+                {contextualAction.kind === 'door' || contextualAction.kind === 'exit' ? (
+                  <DoorOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                ) : contextualAction.kind === 'npc' ? (
+                  <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                ) : contextualAction.kind === 'stair_up' ? (
+                  <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
+                ) : contextualAction.kind === 'stair_down' ? (
+                  <ArrowDown className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
+                ) : (
+                  <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div
+                  className={`text-xs font-extrabold text-[#F5F2EC] leading-tight truncate ${
+                    isMy ? 'font-my-heading' : ''
+                  }`}
+                >
+                  {contextualAction.label}
+                </div>
+                <div
+                  className={`text-[10px] text-[#A1A6B4] truncate mt-0.5 ${
+                    isMy ? 'font-my-body' : ''
+                  }`}
+                >
+                  {contextualAction.sublabel}
+                </div>
+              </div>
             </button>
+          )}
 
-            <button
-              type="button"
-              data-testid="bus-map-btn"
-              onClick={() => {
-                playClick();
-                onToggleBusMap(true);
-              }}
-              className="h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#38BDF8]/40 text-[#F5F2EC] shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95"
-              title={isMy ? 'ဘတ်စ်ကားမြေပုံ (မြို့ ၆ မြို့)' : 'Kyoto 6-Town Bus Map'}
-            >
-              <Bus className="w-4 h-4 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
-              <span className={isMy ? 'font-my-heading' : ''}>
-                {isMy ? 'မြေပုံ' : 'Bus'}
-              </span>
-            </button>
-          </div>
+          {/* Slim Utility Row: Emote Wheel (Towns 1-5) + View Distance / Graphics Quality Cycle Pill */}
+          {showOpenWorldControls && !activeInterior && (
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              {inOpenWorld && (
+                <button
+                  type="button"
+                  data-testid="emote-wheel-btn"
+                  onClick={() => {
+                    playClick();
+                    setEmoteWheelOpen((open) => !open);
+                  }}
+                  className={`h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
+                    emoteWheelOpen
+                      ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
+                      : 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#F5F2EC] border-[#F0B44C]/40'
+                  }`}
+                  title={isMy ? 'Emote ဟန်ပန်များ ပြသမည်' : 'Open Quick Emote Wheel'}
+                >
+                  <Smile className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                  <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                    {isMy ? 'Emote' : 'Emotes'}
+                  </span>
+                </button>
+              )}
+              {renderGraphicsCycleButton(false)}
+            </div>
+          )}
+
+          {/* Compact Utility Pill Row: Sprint/Bike, Camera Angle, Bus Fast-Travel Map */}
+          {showOpenWorldControls && (
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              {!activeInterior && (
+                <button
+                  type="button"
+                  data-testid="speed-toggle-btn"
+                  onClick={() => {
+                    playClick();
+                    onCycleSpeedMode();
+                  }}
+                  className={`h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl backdrop-blur-md border shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95 ${
+                    speedMode === 'bike'
+                      ? 'bg-[#28C295]/92 text-[#081C15] border-[#6EE7C8]/60'
+                      : speedMode === 'sprint'
+                        ? 'bg-[#F0B44C]/92 text-[#1F1504] border-[#FFE09E]/60'
+                        : 'bg-[#12141A]/88 text-[#F5F2EC] border-white/12 hover:bg-[#1B1E27]'
+                  }`}
+                  title={isMy ? 'လမ်းလျှောက် / ပြေး / စက်ဘီး ပြောင်းမည်' : 'Switch Walk / Sprint / Bike'}
+                >
+                  <SpeedIcon className="w-4 h-4 shrink-0" strokeWidth={2.3} />
+                  <span className={isMy ? 'font-my-heading' : ''}>{speedLabel}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="camera-toggle-btn"
+                onClick={() => {
+                  playClick();
+                  onToggleCameraMode();
+                }}
+                className="h-10 w-10 sm:h-11 sm:w-11 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-white/12 text-[#F5F2EC] shadow-xl flex items-center justify-center cursor-pointer transition active:scale-95"
+                title={
+                  effectiveCamera === 'gta'
+                    ? isMy
+                      ? 'အပေါ်စီးမြင်ကွင်း ပြောင်းမည်'
+                      : 'Switch to Bird-Eye View'
+                    : isMy
+                      ? 'GTA 3D မြင်ကွင်း ပြောင်းမည်'
+                      : 'Switch to GTA Over-the-Shoulder View'
+                }
+                aria-label="Toggle camera mode"
+              >
+                <Camera
+                  className={`w-4 h-4 ${effectiveCamera === 'gta' ? 'text-[#F0B44C]' : 'text-[#38BDF8]'}`}
+                  strokeWidth={2.3}
+                />
+              </button>
+
+              <button
+                type="button"
+                data-testid="bus-map-btn"
+                onClick={() => {
+                  playClick();
+                  onToggleBusMap(true);
+                }}
+                className="h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#38BDF8]/40 text-[#F5F2EC] shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95"
+                title={isMy ? 'ဘတ်စ်ကားမြေပုံ (မြို့ ၆ မြို့)' : 'Kyoto 6-Town Bus Map'}
+              >
+                <Bus className="w-4 h-4 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
+                <span className={isMy ? 'font-my-heading' : ''}>
+                  {isMy ? 'မြေပုံ' : 'Bus'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1616,6 +2327,199 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       )}
 
       {/* ====================================================================
+          7B. SIGHTSEEING DISCOVERY LANDMARK STAMP MODAL
+         ==================================================================== */}
+      {activeLandmark && (() => {
+        const isCollected = Boolean(progress.collectedLandmarks[activeLandmark.id]);
+        const landmarkTown = TOWN_MAP[activeLandmark.townId];
+        const spokenJapanese = activeLandmark.vocabJp.replace(/（[^）]*）/g, '').trim() || activeLandmark.vocabJp;
+        return (
+          <div
+            data-testid="discovery-landmark-modal"
+            data-landmark-id={activeLandmark.id}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                stopOpenWorldVoice();
+                onCloseLandmark();
+              }
+            }}
+          >
+            <div
+              className="feedback-drawer-enter w-full max-w-md max-h-[88vh] overflow-y-auto rounded-[26px] bg-[#1B1E27]/98 border-2 p-4 sm:p-5 shadow-2xl space-y-3.5"
+              style={{ borderColor: activeLandmark.accentHex }}
+            >
+              {/* Landmark Header */}
+              <div className="flex items-start gap-3">
+                <div
+                  className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border"
+                  style={{
+                    backgroundColor: `${activeLandmark.accentHex}22`,
+                    borderColor: `${activeLandmark.accentHex}55`,
+                    color: activeLandmark.accentHex,
+                  }}
+                >
+                  <Stamp className="w-6 h-6" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold font-latin uppercase"
+                        style={{
+                          backgroundColor: `${activeLandmark.accentHex}24`,
+                          color: activeLandmark.accentHex,
+                        }}
+                      >
+                        <Award className="w-3 h-3" strokeWidth={2.4} />
+                        STAMP {collectedLandmarkCount}/{DISCOVERY_LANDMARKS.length}
+                      </span>
+                      {isCollected && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#28C295]/20 text-[#28C295] text-[10px] font-extrabold">
+                          <CheckCircle2 className="w-3 h-3" strokeWidth={2.4} />
+                          <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                            {isMy ? 'ရပြီး' : 'COLLECTED'}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopOpenWorldVoice();
+                        playClick();
+                        onCloseLandmark();
+                      }}
+                      className="w-8 h-8 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer"
+                      aria-label="Close sightseeing stamp modal"
+                    >
+                      <X className="w-4 h-4" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                  <h3
+                    className={`text-base font-bold text-[#F5F2EC] mt-1 leading-snug ${
+                      isMy ? 'font-my-heading' : ''
+                    }`}
+                  >
+                    {isMy ? activeLandmark.nameMy : activeLandmark.nameEn}
+                  </h3>
+                  <div className="flex items-center gap-2 text-xs mt-0.5">
+                    <span className="font-jp font-bold text-[#F0B44C]">{activeLandmark.nameJp}</span>
+                    <span className="text-[#6E7485]">|</span>
+                    <span className={`text-[11px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
+                      {isMy ? landmarkTown.nameMy : landmarkTown.nameEn}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Japanese Vocabulary Card + TTS Pronunciation Button */}
+              <div className="rounded-2xl bg-[#0D0F14] border border-white/8 p-3.5 space-y-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-[#A1A6B4] font-latin">
+                      {isMy ? 'ဂျပန်ဝေါဟာရ မှတ်စု' : 'Japan Landmark Vocabulary'}
+                    </div>
+                    <p className="font-jp text-base sm:text-lg font-bold text-[#F5F2EC] leading-snug mt-0.5">
+                      {activeLandmark.vocabJp}
+                    </p>
+                    <p className="font-latin text-xs font-semibold text-[#F0B44C] mt-0.5">
+                      {activeLandmark.vocabReading}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="landmark-speak-btn"
+                    onClick={() => {
+                      unlockAudio();
+                      stopOpenWorldVoice();
+                      speakJapanese(spokenJapanese, 0.9);
+                    }}
+                    aria-label="Play Japanese pronunciation"
+                    className="h-9 px-3 rounded-xl bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                  >
+                    <Volume2 className="w-4 h-4 shrink-0" strokeWidth={2.2} />
+                    <span className={`text-[11px] font-bold ${isMy ? 'font-my-heading' : ''}`}>
+                      {isMy ? 'နားထောင်မည်' : 'Listen'}
+                    </span>
+                  </button>
+                </div>
+                <p className={`text-xs sm:text-sm text-[#E2E6F0] pt-1 leading-relaxed ${isMy ? 'font-my-body' : ''}`}>
+                  {isMy ? activeLandmark.vocabMy : activeLandmark.vocabEn}
+                </p>
+              </div>
+
+              {/* Japan Culture & SSW Exam Tip */}
+              <div className="rounded-2xl bg-[#132A23]/80 border border-[#28C295]/35 p-3.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#28C295]">
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'ဂျပန်ယဉ်ကျေးမှုနှင့် SSW မှတ်စု' : 'Japan Cultural & SSW Tip'}
+                  </span>
+                </div>
+                <p className={`text-xs sm:text-sm text-[#D8F5EC] leading-relaxed ${isMy ? 'font-my-body' : ''}`}>
+                  {isMy ? activeLandmark.cultureTipMy : activeLandmark.cultureTipEn}
+                </p>
+              </div>
+
+              {/* Reward / Collection Action Footer */}
+              {!isCollected ? (
+                <button
+                  type="button"
+                  data-testid="collect-landmark-stamp-btn"
+                  onClick={handleCollectActiveLandmark}
+                  className="btn-tactile btn-gold w-full min-h-[50px] px-4 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Stamp className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                  <span className={isMy ? 'font-my-heading' : ''}>
+                    {isMy ? 'ရှုခင်းတံဆိပ်တုံး စုဆောင်းမည်' : 'Collect Sightseeing Stamp'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-black/15 text-[11px] font-extrabold font-latin shrink-0">
+                    +{activeLandmark.xpReward} XP | +¥{activeLandmark.yenReward}
+                  </span>
+                </button>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="rounded-2xl bg-[#132A23] border border-[#28C295]/50 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.4} />
+                      <span className={`text-xs font-bold text-[#D8F5EC] ${isMy ? 'font-my-heading' : ''}`}>
+                        {landmarkJustCollected
+                          ? isMy
+                            ? 'တံဆိပ်တုံး အောင်မြင်စွာ စုဆောင်းပြီးပါပြီ!'
+                            : 'Sightseeing stamp collected!'
+                          : isMy
+                            ? 'ဤနေရာ၏ တံဆိပ်တုံးကို စုဆောင်းထားပြီးဖြစ်သည်'
+                            : 'Already stamped in your Kyoto passport'}
+                      </span>
+                    </div>
+                    {landmarkJustCollected && (
+                      <span className="text-[11px] font-extrabold font-latin text-[#F0B44C] shrink-0">
+                        +{activeLandmark.xpReward} XP / +¥{activeLandmark.yenReward}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopOpenWorldVoice();
+                      playClick();
+                      onCloseLandmark();
+                    }}
+                    className="btn-tactile btn-jade w-full min-h-[46px] rounded-2xl text-sm font-bold cursor-pointer"
+                  >
+                    <span className={isMy ? 'font-my-heading' : ''}>
+                      {isMy ? 'ဆက်လက်စူးစမ်းမည်' : 'Continue Exploring'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ====================================================================
           8. 6-TOWN KYOTO FAST-TRAVEL BUS MAP MODAL
          ==================================================================== */}
       {busMapOpen && (
@@ -1627,19 +2531,34 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           }}
         >
           <div className="feedback-drawer-enter w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-[26px] bg-[#1B1E27]/98 border border-white/12 p-4 sm:p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-[#38BDF8]/18 text-[#38BDF8] flex items-center justify-center shrink-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-[#38BDF8]/18 text-[#38BDF8] flex items-center justify-center shrink-0 mt-0.5">
                   <Bus className="w-5 h-5" strokeWidth={2.3} />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className={`text-base font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
-                    {isMy ? 'ကျိုတို ၆ မြို့ ဘတ်စ်ကားမြေပုံ' : 'Kyoto 6-Town Bus Fast-Travel'}
+                    {isMy ? 'ကျိုတို ၆ ရပ်ကွက် ဘတ်စ်ကားမြေပုံ' : 'Kyoto 6-District Bus Fast-Travel'}
                   </h3>
-                  <p className="text-[11px] font-latin text-[#A1A6B4]">
-                    {completedQuestCount}/{SITUATION_QUESTS.length}{' '}
-                    {isMy ? 'လက်တွေ့မစ်ရှင်ပြီးစီး' : 'Situations Cleared'}  |  ¥{progress.yen.toLocaleString()}
+                  <p className={`text-[11px] text-[#A1A6B4] mt-0.5 ${isMy ? 'font-my-body' : ''}`}>
+                    {isMy
+                      ? '၅ ဆ တိုးချဲ့ထားသော ကျိုတိုမြို့ပြကြီး (မြောက်တောင်တန်းမှ ပင်လယ်အော်အထိ)'
+                      : '5x Expanded Kyoto World — Mountain Parks, Harbor Pier & Metropolis'}
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold font-latin mt-1.5">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#28C295]/15 text-[#28C295]">
+                      <CheckCircle2 className="w-3 h-3" strokeWidth={2.3} />
+                      {completedQuestCount}/{SITUATION_QUESTS.length} {isMy ? 'မစ်ရှင်' : 'Quests'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F0B44C]/15 text-[#F0B44C]">
+                      <Stamp className="w-3 h-3" strokeWidth={2.3} />
+                      {collectedLandmarkCount}/{DISCOVERY_LANDMARKS.length} {isMy ? 'တံဆိပ်တုံး' : 'Stamps'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/8 text-[#F5F2EC]">
+                      <Coins className="w-3 h-3 text-[#F0B44C]" strokeWidth={2.3} />
+                      ¥{progress.yen.toLocaleString()}
+                    </span>
+                  </div>
                 </div>
               </div>
               <button
@@ -1648,7 +2567,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   playClick();
                   onToggleBusMap(false);
                 }}
-                className="w-8 h-8 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer"
                 aria-label="Close bus map"
               >
                 <X className="w-4 h-4" strokeWidth={2.2} />
@@ -1664,11 +2583,17 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                     return <div key={`${row}-${col}`} className="hidden sm:block" />;
                   }
                   const meta = TOWN_MAP[slot.townId];
+                  const highlight = BUS_DISTRICT_HIGHLIGHTS[slot.townId];
                   const locked = meta.isPro && !isPro;
                   const isCurrent = currentTown === slot.townId;
                   const townQuests =
                     slot.townId === 'town0' ? [] : getQuestsForTown(slot.townId);
                   const townDone = townQuests.filter((q) => progress.completedQuests[q.id]).length;
+                  const townLandmarks =
+                    slot.townId === 'town0' ? [] : getLandmarksForTown(slot.townId);
+                  const townStampsDone = townLandmarks.filter(
+                    (lm) => progress.collectedLandmarks[lm.id],
+                  ).length;
 
                   return (
                     <button
@@ -1690,7 +2615,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                         onToggleBusMap(false);
                         onFastTravelTown(slot.townId);
                       }}
-                      className={`rounded-2xl p-2.5 text-left border-2 transition cursor-pointer flex flex-col justify-between min-h-[96px] ${
+                      className={`rounded-2xl p-2.5 text-left border-2 transition cursor-pointer flex flex-col justify-between min-h-[112px] ${
                         isCurrent
                           ? 'bg-[#242836] border-[#F0B44C] shadow-lg'
                           : locked
@@ -1720,7 +2645,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                         )}
                       </div>
 
-                      <div className="mt-1.5">
+                      <div className="mt-1.5 space-y-0.5">
                         <div className="font-jp text-[10px] font-bold text-[#F0B44C] truncate">
                           {meta.nameJp}
                         </div>
@@ -1731,11 +2656,25 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                         >
                           {isMy ? meta.nameMy : meta.nameEn}
                         </div>
+                        <div
+                          className={`text-[9px] text-[#A1A6B4] leading-snug line-clamp-2 ${
+                            isMy ? 'font-my-body' : ''
+                          }`}
+                        >
+                          {isMy ? highlight.my : highlight.en}
+                        </div>
                       </div>
 
-                      {townQuests.length > 0 && (
-                        <div className="text-[9px] font-bold font-latin text-[#A1A6B4] mt-1">
-                          {townDone}/{townQuests.length} Quests
+                      {(townQuests.length > 0 || townLandmarks.length > 0) && (
+                        <div className="flex items-center justify-between gap-1 text-[9px] font-bold font-latin text-[#A1A6B4] mt-1.5 pt-1 border-t border-white/6">
+                          <span>
+                            {townDone}/{townQuests.length} Q
+                          </span>
+                          {townLandmarks.length > 0 && (
+                            <span className="text-[#F0B44C]">
+                              {townStampsDone}/{townLandmarks.length} S
+                            </span>
+                          )}
                         </div>
                       )}
                     </button>
@@ -1760,6 +2699,114 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 </span>
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {/* ====================================================================
+          8B. FRIEND MULTIPLAYER ROOM CODE MODAL (Towns 1-5)
+         ==================================================================== */}
+      {roomModalOpen && (
+        <div
+          data-testid="friend-room-modal"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-3 safe-bottom no-print"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRoomModalOpen(false);
+          }}
+        >
+          <div className="feedback-drawer-enter w-full max-w-sm rounded-[24px] bg-[#1B1E27]/98 border border-white/14 p-4 sm:p-5 shadow-2xl space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-[#28C295]/20 text-[#28C295] flex items-center justify-center">
+                  <Users className="w-5 h-5" strokeWidth={2.3} />
+                </div>
+                <div>
+                  <h3 className={`text-sm font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
+                    {isMy ? 'သူငယ်ချင်း Kyoto Room' : 'Kyoto Friend Room'}
+                  </h3>
+                  <p className="text-[11px] font-latin text-[#A1A6B4]">
+                    {onlineState.status === 'connected'
+                      ? `LIVE • ${onlineState.realPeerCount + 1} Real • ${onlineState.ambientCount} Trainees`
+                      : `Room ${roomCode} • ${onlineState.totalVisibleCount + 1} Active`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoomModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center cursor-pointer"
+                aria-label="Close room modal"
+              >
+                <X className="w-4 h-4" strokeWidth={2.2} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-[#0D0F14] p-3 flex items-center justify-between gap-2 border border-white/8">
+              <div className="min-w-0">
+                <div className="text-[10px] text-[#A1A6B4]">{isMy ? 'လက်ရှိ Room Code' : 'Active Room Code'}</div>
+                <div className="text-sm font-extrabold font-latin text-[#F0B44C] truncate">{roomCode}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  navigator.clipboard?.writeText(buildRoomShareUrl(roomCode));
+                  setCopiedRoomLink(true);
+                  window.setTimeout(() => setCopiedRoomLink(false), 1800);
+                }}
+                className="h-8 px-3 rounded-lg bg-[#242836] hover:bg-[#2E3342] text-xs font-bold text-[#6EE7C8] flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                {copiedRoomLink ? (
+                  <Check className="w-3.5 h-3.5" strokeWidth={2.4} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" strokeWidth={2.2} />
+                )}
+                <span>{copiedRoomLink ? (isMy ? 'ကူးပြီး' : 'Copied') : isMy ? 'လင့်ခ်ကူး' : 'Copy Link'}</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                playClick();
+                const next = normalizeRoomCode(roomDraft);
+                onChangeRoomCode(next);
+                setRoomModalOpen(false);
+              }}
+              className="space-y-2"
+            >
+              <label className={`block text-[11px] text-[#A1A6B4] ${isMy ? 'font-my-body' : ''}`}>
+                {isMy ? 'သူငယ်ချင်း Room Code ထည့်၍ ချိတ်ဆက်ရန်' : 'Enter a Friend Room code to meet up'}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={roomDraft}
+                  onChange={(e) => setRoomDraft(e.target.value.toUpperCase())}
+                  placeholder="KYOTO-01"
+                  maxLength={24}
+                  className="flex-1 h-10 px-3 rounded-xl bg-[#0D0F14] border border-white/12 text-xs font-extrabold font-latin text-[#F5F2EC] uppercase focus:outline-none focus:border-[#28C295]"
+                />
+                <button
+                  type="submit"
+                  className="h-10 px-4 rounded-xl bg-[#28C295] hover:bg-[#32d4a5] text-[#071C15] text-xs font-extrabold cursor-pointer"
+                >
+                  {isMy ? 'ဝင်မည်' : 'Join'}
+                </button>
+              </div>
+              {roomCode !== DEFAULT_ROOM_CODE && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    onChangeRoomCode(DEFAULT_ROOM_CODE);
+                    setRoomModalOpen(false);
+                  }}
+                  className="text-[11px] font-bold text-[#F0B44C] hover:underline cursor-pointer"
+                >
+                  {isMy ? `မူလအခန်း (${DEFAULT_ROOM_CODE}) သို့ ပြန်သွားမည်` : `Return to Main Lobby (${DEFAULT_ROOM_CODE})`}
+                </button>
+              )}
+            </form>
           </div>
         </div>
       )}

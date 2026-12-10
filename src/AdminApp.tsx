@@ -18,10 +18,12 @@ import {
   Loader2,
   LogOut,
   Eye,
+  Gem,
 } from 'lucide-react';
 import {
   adminCreateCoupons,
   adminDeleteQuestion,
+  adminGrantGems,
   adminLogin,
   adminReviewPayment,
   adminSaveQuestion,
@@ -36,6 +38,7 @@ import {
   type PaymentRecord,
   type StudentProfile,
 } from './lib/api';
+import { getGemPackById } from './openworld/cosmeticsCatalog';
 import { MARKETING_POSTS } from './data/marketingPosts';
 import type { SSWQuestion } from './data/questionsKaigo';
 
@@ -73,8 +76,9 @@ export default function AdminApp() {
   const [zoomSlip, setZoomSlip] = useState<string>('');
   const [noteByOrder, setNoteByOrder] = useState<Record<string, string>>({});
 
-  // Student search & coupon form
+  // Student search, custom gem grant & coupon form
   const [stuQuery, setStuQuery] = useState('');
+  const [customGemsByPhone, setCustomGemsByPhone] = useState<Record<string, string>>({});
   const [cpnPrefix, setCpnPrefix] = useState('SCHOOL');
   const [cpnCount, setCpnCount] = useState(5);
   const [cpnDays, setCpnDays] = useState(30);
@@ -159,11 +163,16 @@ export default function AdminApp() {
     }
   }
 
-  async function handleReview(orderCode: string, action: 'approve' | 'reject') {
-    const note = noteByOrder[orderCode] || (action === 'approve' ? 'KBZPay verified. Pro unlocked.' : 'Transaction ID mismatch. Please resend full slip.');
+  async function handleReview(orderCode: string, action: 'approve' | 'reject', planId = '') {
+    const gemPack = getGemPackById(planId);
+    const defaultApproveNote = gemPack
+      ? `KBZPay verified. +${gemPack.gems} KP Gems credited.`
+      : 'KBZPay verified. Pro unlocked (+300 Bonus Gems).';
+    const note = noteByOrder[orderCode] || (action === 'approve' ? defaultApproveNote : 'Transaction ID mismatch. Please resend full slip.');
     const res = await adminReviewPayment(token, { order_code: orderCode, action, admin_note: note });
     if (res.ok) {
-      flash(`Order ${orderCode} marked ${action.toUpperCase()}`);
+      const gemSuffix = res.gems_awarded ? ` (+${res.gems_awarded} Gems)` : '';
+      flash(`Order ${orderCode} marked ${action.toUpperCase()}${gemSuffix}`);
       loadDashboard();
     }
   }
@@ -173,6 +182,19 @@ export default function AdminApp() {
     if (res.ok) {
       flash(`Updated ${phone} to ${plan.toUpperCase()}`);
       loadDashboard();
+    }
+  }
+
+  async function handleGrantGems(phone: string, deltaGems: number, reason = 'admin_crm_grant') {
+    if (!Number.isFinite(deltaGems) || Math.round(deltaGems) === 0) return;
+    const delta = Math.round(deltaGems);
+    const res = await adminGrantGems(token, { phone, delta_gems: delta, reason });
+    if (res.ok) {
+      flash(`${delta > 0 ? '+' : ''}${delta} KP Gems for ${phone} (Total: ${res.gems ?? 0})`);
+      setCustomGemsByPhone((prev) => ({ ...prev, [phone]: '' }));
+      loadDashboard();
+    } else if (res.error) {
+      flash(res.error);
     }
   }
 
@@ -463,7 +485,9 @@ export default function AdminApp() {
               </div>
             ) : (
               <div className="space-y-3.5">
-                {filteredPayments.map((p) => (
+                {filteredPayments.map((p) => {
+                  const gemPack = getGemPackById(p.plan_id);
+                  return (
                   <div key={p.order_code} className="desk-card rounded-2xl p-4 sm:p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1">
@@ -472,6 +496,15 @@ export default function AdminApp() {
                           <span className="px-2 py-0.5 rounded bg-[#151F35] text-[#EAB354] text-xs font-bold">
                             {formatMmk(p.amount_mmk)} ({p.plan_id})
                           </span>
+                          {gemPack ? (
+                            <span className="px-2 py-0.5 rounded bg-[#0E2A3A] border border-[#38BDF8]/60 text-[#38BDF8] text-xs font-bold flex items-center gap-1">
+                              <Gem className="w-3 h-3" /> +{gemPack.gems.toLocaleString('en-US')} KP GEMS
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-[#231E10] border border-[#EAB354]/40 text-[#EAB354] text-[11px] font-semibold flex items-center gap-1">
+                              <Gem className="w-3 h-3" /> +300 Pro Bonus
+                            </span>
+                          )}
                           {Boolean(p.is_duplicate_tx) && (
                             <span className="px-2 py-0.5 rounded bg-[#E64860]/20 border border-[#E64860] text-[#ff8fa0] text-xs font-bold flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3" /> DUPLICATE TXID
@@ -526,14 +559,21 @@ export default function AdminApp() {
                         <div className="flex gap-2">
                           <button
                             type="button"
-                            onClick={() => handleReview(p.order_code, 'approve')}
-                            className="px-4 py-2 rounded-xl bg-[#22C59B] text-[#070B14] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                            onClick={() => handleReview(p.order_code, 'approve', p.plan_id)}
+                            className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer ${
+                              gemPack
+                                ? 'bg-[#38BDF8] text-[#070B14]'
+                                : 'bg-[#22C59B] text-[#070B14]'
+                            }`}
                           >
-                            <CheckCircle2 className="w-4 h-4" /> Approve &amp; Unlock Pro
+                            <CheckCircle2 className="w-4 h-4" />
+                            {gemPack
+                              ? `Approve & Credit +${gemPack.gems.toLocaleString('en-US')} Gems`
+                              : 'Approve & Unlock Pro'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleReview(p.order_code, 'reject')}
+                            onClick={() => handleReview(p.order_code, 'reject', p.plan_id)}
                             className="px-4 py-2 rounded-xl bg-[#E64860]/20 border border-[#E64860] text-[#ff8fa0] font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                           >
                             <XCircle className="w-4 h-4" /> Reject
@@ -542,7 +582,8 @@ export default function AdminApp() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -622,20 +663,51 @@ export default function AdminApp() {
 
               <div className="space-y-2">
                 {filteredStudents.map((s) => (
-                  <div key={s.phone} className="p-3 rounded-xl bg-[#070B14] border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div>
-                      <div className="font-bold text-white">
-                        {s.name} <span className="text-slate-400 font-normal">({s.phone})</span>
+                  <div key={s.phone} className="p-3 rounded-xl bg-[#070B14] border border-slate-800 flex flex-col gap-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                          <span>{s.name} <span className="text-slate-400 font-normal">({s.phone})</span></span>
+                          <span className="px-2 py-0.5 rounded bg-[#0E2A3A] text-[#38BDF8] font-bold inline-flex items-center gap-1">
+                            <Gem className="w-3 h-3" /> {(s.gems ?? 0).toLocaleString('en-US')} Gems
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#1E1A10] text-[#EAB354] font-semibold">
+                            {(s.coins ?? 500).toLocaleString('en-US')} ¥
+                          </span>
+                        </div>
+                        <div className="text-slate-400 mt-0.5">
+                          Plan: <strong className={s.is_pro ? 'text-[#22C59B]' : 'text-slate-300'}>{s.plan.toUpperCase()}</strong>
+                          {s.plan_expires_at ? ` until ${s.plan_expires_at.slice(0, 10)}` : ''} | Exams: {s.total_exams} | Best: {s.best_score}% | XP: {(s.xp ?? 0).toLocaleString('en-US')} | Duels: {s.duel_wins ?? 0}
+                        </div>
                       </div>
-                      <div className="text-slate-400 mt-0.5">
-                        Plan: <strong className={s.is_pro ? 'text-[#22C59B]' : 'text-slate-300'}>{s.plan.toUpperCase()}</strong>
-                        {s.plan_expires_at ? ` until ${s.plan_expires_at.slice(0, 10)}` : ''} | Exams: {s.total_exams} | Best: {s.best_score}%
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button type="button" onClick={() => handleGrantStudent(s.phone, 'monthly', 30)} className="px-2.5 py-1 rounded bg-[#22C59B]/20 text-[#22C59B] font-semibold cursor-pointer">+30d Pro</button>
+                        <button type="button" onClick={() => handleGrantStudent(s.phone, 'exam60', 60)} className="px-2.5 py-1 rounded bg-[#EAB354]/20 text-[#EAB354] font-semibold cursor-pointer">+60d</button>
+                        <button type="button" onClick={() => handleGrantStudent(s.phone, 'free', 0)} className="px-2.5 py-1 rounded bg-slate-800 text-slate-400 cursor-pointer">Revoke</button>
+                        <button
+                          type="button"
+                          onClick={() => handleGrantGems(s.phone, 500, 'admin_quick_500')}
+                          className="px-2.5 py-1 rounded bg-[#38BDF8]/20 border border-[#38BDF8]/40 text-[#38BDF8] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Gem className="w-3 h-3" /> +500 Gems
+                        </button>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            value={customGemsByPhone[s.phone] ?? ''}
+                            onChange={(e) => setCustomGemsByPhone({ ...customGemsByPhone, [s.phone]: e.target.value })}
+                            placeholder="+/- Gems"
+                            className="w-20 px-2 py-1 rounded bg-[#0E1525] border border-slate-700 text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleGrantGems(s.phone, Number(customGemsByPhone[s.phone] || 0), 'admin_custom_grant')}
+                            className="px-2 py-1 rounded bg-[#151F35] hover:bg-[#1E2B48] text-white font-semibold cursor-pointer"
+                          >
+                            Apply
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <button type="button" onClick={() => handleGrantStudent(s.phone, 'monthly', 30)} className="px-2.5 py-1 rounded bg-[#22C59B]/20 text-[#22C59B] font-semibold cursor-pointer">+30d Pro</button>
-                      <button type="button" onClick={() => handleGrantStudent(s.phone, 'exam60', 60)} className="px-2.5 py-1 rounded bg-[#EAB354]/20 text-[#EAB354] font-semibold cursor-pointer">+60d</button>
-                      <button type="button" onClick={() => handleGrantStudent(s.phone, 'free', 0)} className="px-2.5 py-1 rounded bg-slate-800 text-slate-400 cursor-pointer">Revoke</button>
                     </div>
                   </div>
                 ))}

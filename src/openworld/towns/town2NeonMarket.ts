@@ -19,6 +19,7 @@ import {
   type ParcelBox,
   type TownBuildResult,
 } from '../worldTypes';
+import { mountTown2Expansion } from './town2Expansion';
 
 function seededRand(seed: number): () => number {
   let s = seed | 0;
@@ -1075,7 +1076,7 @@ function buildNightPartyTerrace(
 /**
  * Main Lazy Chunk Builder for PRO Town 2 — Neon Ramen Alley & Night Market.
  */
-export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit): TownBuildResult {
+export function buildTown2NeonMarket(mats: WorldMaterialPack, toonKit: ToonKit): TownBuildResult {
   const res = createResourceTracker();
   const group = new THREE.Group();
   group.name = 'town2_neon_market';
@@ -1103,12 +1104,14 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
   const roadRects: Array<{ id: string; kind: 'road' | 'plaza'; minX: number; maxX: number; minZ: number; maxZ: number }> = [
     { id: 't2_road_ew_west', kind: 'road', minX: 61, maxX: 114, minZ: 73, maxZ: 83 },
     { id: 't2_road_cross', kind: 'plaza', minX: 114, maxX: 124, minZ: 73, maxZ: 83 },
-    { id: 't2_road_ew_east', kind: 'road', minX: 124, maxX: 170, minZ: 73, maxZ: 83 },
+    { id: 't2_road_ew_east', kind: 'road', minX: 124, maxX: 176, minZ: 73, maxZ: 83 },
     { id: 't2_road_ns_n_lo', kind: 'road', minX: 114, maxX: 124, minZ: 52, maxZ: 73 },
     { id: 't2_road_ns_n_x', kind: 'plaza', minX: 114, maxX: 124, minZ: 44, maxZ: 52 },
-    { id: 't2_road_ns_n_hi', kind: 'road', minX: 114, maxX: 124, minZ: 24, maxZ: 44 },
+    { id: 't2_road_ns_n_hi', kind: 'road', minX: 114, maxX: 124, minZ: 21, maxZ: 44 },
     { id: 't2_road_lane_nw', kind: 'road', minX: 78, maxX: 114, minZ: 44, maxZ: 52 },
-    { id: 't2_road_lane_ne', kind: 'road', minX: 124, maxX: 160, minZ: 44, maxZ: 52 },
+    { id: 't2_road_lane_ne', kind: 'road', minX: 124, maxX: 164, minZ: 44, maxZ: 52 },
+    { id: 't2_road_matsuri_s', kind: 'road', minX: 154, maxX: 164, minZ: 52, maxZ: 73 },
+    { id: 't2_road_matsuri_n', kind: 'road', minX: 154, maxX: 164, minZ: 21, maxZ: 44 },
     { id: 't2_road_ns_south', kind: 'road', minX: 114, maxX: 124, minZ: 83, maxZ: 137 },
     { id: 't2_road_party_spur', kind: 'road', minX: 124, maxX: 134, minZ: 110, maxZ: 120 },
     { id: 't2_plaza_party', kind: 'plaza', minX: 134, maxX: 166, minZ: 104, maxZ: 128 },
@@ -1135,17 +1138,17 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
   // Subtle glowing amber stone runner inlay along center of Ramen Alley at OW_Y.ROAD_MARKING (0.028)
   const drainStripMat = res.trackMat(new THREE.MeshStandardMaterial({ color: '#4B5060', roughness: 0.72 }));
   group.add(makeSlab(64, 113, 77.7, 78.3, OW_Y.ROAD_MARKING, 0.012, drainStripMat, res, false));
-  group.add(makeSlab(125, 168, 77.7, 78.3, OW_Y.ROAD_MARKING, 0.012, drainStripMat, res, false));
+  group.add(makeSlab(125, 175.5, 77.7, 78.3, OW_Y.ROAD_MARKING, 0.012, drainStripMat, res, false));
   group.add(makeSlab(118.7, 119.3, 84, 135, OW_Y.ROAD_MARKING, 0.012, drainStripMat, res, false));
 
   // 3. Disjoint Raised Granite Sidewalks at OW_Y.SIDEWALK (0.14) — ZERO overlap with roads or buildings!
   const sidewalkRects: Array<{ id: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
     { id: 't2_sw_nw', minX: 68, maxX: 114, minZ: 67.2, maxZ: 73 },
-    { id: 't2_sw_ne', minX: 124, maxX: 164, minZ: 67.2, maxZ: 73 },
+    { id: 't2_sw_ne', minX: 124, maxX: 154, minZ: 67.2, maxZ: 73 },
     { id: 't2_sw_sw', minX: 68, maxX: 114, minZ: 83, maxZ: 88.8 },
     { id: 't2_sw_se', minX: 124, maxX: 164, minZ: 83, maxZ: 88.8 },
     { id: 't2_sw_lane_nw', minX: 82, maxX: 114, minZ: 40.2, maxZ: 44 },
-    { id: 't2_sw_lane_ne', minX: 124, maxX: 156, minZ: 40.2, maxZ: 44 },
+    { id: 't2_sw_lane_ne', minX: 124, maxX: 154, minZ: 40.2, maxZ: 44 },
     { id: 't2_sw_inn', minX: 99.2, maxX: 102, minZ: 112.5, maxZ: 123.5 },
   ];
 
@@ -1396,7 +1399,7 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
     [72, 72.2],
     [102, 72.2],
     [136, 72.2],
-    [158, 72.2],
+    [153.2, 72.2],
     [72, 83.8],
     [102, 83.8],
     [136, 83.8],
@@ -1443,7 +1446,7 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
     [76, 26, 1.0],
     [106, 28, 1.1],
     [132, 28, 1.05],
-    [164, 28, 1.2],
+    [168, 28, 1.15],
     [169, 42, 1.1],
     [169, 58, 1.05],
     [170, 92, 1.15],
@@ -1462,7 +1465,7 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
     [133, 58, 0.95],
     [105, 102, 0.95],
     [133, 100, 0.9],
-    [163, 66, 0.95],
+    [167, 66, 0.95],
     [163, 96, 1.0],
     [76, 105, 0.95],
     [129, 127, 0.95],
@@ -1493,6 +1496,9 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
   // Strict zero-overlap verification on all Town 2 parcels!
   assertNoParcelOverlaps(parcels, { label: 'town2NeonMarket', throwOnOverlap: true });
 
+  // Mount Town 2 Expansion (East Harbor Wharf, Giant Rotating Ferris Wheel, Matsuri Grounds & 2 Stamps!)
+  const exp = mountTown2Expansion(group, mats, toonKit, colliders);
+
   // Reusable scratch objects for 60fps zero-GC animation updates
   const animDummy = new THREE.Object3D();
 
@@ -1506,6 +1512,9 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
     blockadeGate: gateBuild.handle,
     update(t: number, lamps: number, dt = 0.016) {
       const clampedLamps = Math.max(0.15, Math.min(1.4, lamps));
+
+      // 0. Update Town 2 Expansion (Ferris Wheel, Delivery Kei-Truck & Discovery Stamps)
+      exp.update(t, lamps);
 
       // 1. Update Pro Blockade Gate animation
       gateBuild.handle.update(dt, t);
@@ -1566,6 +1575,7 @@ export function buildTown2NeonMarket(mats: WorldMaterialPack, _toonKit: ToonKit)
       }
     },
     dispose() {
+      exp.dispose();
       res.dispose();
     },
   };

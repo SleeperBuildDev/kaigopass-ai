@@ -30,13 +30,40 @@ import {
 } from './kaigoNpcs';
 import {
   type BuildingDoorDef,
+  type DiscoveryLandmarkDef,
   type PopupEventDef,
   type ProBlockadeDef,
   type TownId,
+  type WorldEdgeId,
   type WorldNpcDef,
 } from '../openworld/worldTypes';
+import {
+  detectHardwareTier,
+  resolveQualityProfile,
+  type DeviceQualityProfile,
+  type DeviceQualityTier,
+  type GraphicsQualityMode,
+} from '../openworld/deviceTier';
 import { OpenWorldManager } from '../openworld/openWorldManager';
 import { InteriorEngine, type InteriorScrollDef } from '../openworld/interiorEngine';
+import { DEFAULT_EQUIPPED_OUTFIT } from '../openworld/cosmeticsCatalog';
+import type { LeaderboardEntry } from '../openworld/leaderboardSeed';
+import {
+  DEFAULT_ROOM_CODE,
+  type DuelEvent,
+  type MultiplayerStatus,
+} from '../openworld/multiplayerClient';
+import {
+  createAvatarCosmeticController,
+  type AvatarCosmeticController,
+} from '../openworld/avatarEffects';
+import {
+  SocialMultiplayerWorld,
+  type JoinableDancePrompt,
+  type OnlineMultiplayerState,
+  type SocialPlayerIdentity,
+  type SocialPlayerTarget,
+} from '../openworld/ambientCompanions';
 import type {
   ActiveInteriorState,
   CameraViewMode,
@@ -44,7 +71,37 @@ import type {
   TravelSpeedMode,
 } from './OpenWorldHud';
 
-export type { BuildingId, DayPeriodMode, ResolvedDayPeriod, NpcProfile, NpcDialogueLine };
+export type {
+  BuildingId,
+  DayPeriodMode,
+  ResolvedDayPeriod,
+  NpcProfile,
+  NpcDialogueLine,
+  SocialPlayerIdentity,
+  OnlineMultiplayerState,
+  SocialPlayerTarget,
+  JoinableDancePrompt,
+  MultiplayerStatus,
+};
+
+export interface EmoteCommand {
+  seq: number;
+  emoteId: string;
+}
+
+export interface TrophyCommand {
+  seq: number;
+}
+
+export interface DuelOutboundCommand {
+  seq: number;
+  kind: 'invite' | 'accept' | 'score';
+  targetId?: string;
+  duelId: string;
+  seed?: number;
+  score?: number;
+  done?: boolean;
+}
 export type WorldStation = 'home' | BuildingId;
 
 export interface WorldEffectSignal {
@@ -97,6 +154,7 @@ export interface KaigoWorld3DProps {
   isPro?: boolean;
   cameraMode?: CameraViewMode;
   speedMode?: TravelSpeedMode;
+  graphicsMode?: GraphicsQualityMode;
   collectedScrollIds?: ReadonlySet<string>;
   effectSignal: WorldEffectSignal | null;
   walkCommand?: WalkTargetCommand | null;
@@ -120,6 +178,24 @@ export interface KaigoWorld3DProps {
   onHitProBlockade?: (blockade: ProBlockadeDef) => void;
   onLiveEventUpdate?: (live: LivePopupEventState | null) => void;
   onOpenEventChallenge?: (event: PopupEventDef) => void;
+  onResolvedQualityTier?: (tier: DeviceQualityTier) => void;
+  onHitWorldBoundary?: (edge: WorldEdgeId) => void;
+  onNearbyLandmarkChange?: (landmark: DiscoveryLandmarkDef | null) => void;
+  // Phase 2 Multiplayer, Cosmetics, Emotes, Boutique, Sky Leaderboard & 1v1 Quiz Duel
+  playerIdentity?: SocialPlayerIdentity;
+  equippedOutfitId?: string;
+  previewOutfitId?: string | null;
+  emoteCommand?: EmoteCommand | null;
+  trophyCommand?: TrophyCommand | null;
+  roomCode?: string;
+  duelOutbound?: DuelOutboundCommand | null;
+  leaderboardEntries?: readonly LeaderboardEntry[];
+  onOnlineStateChange?: (state: OnlineMultiplayerState) => void;
+  onNearbyBoutiqueChange?: (near: boolean) => void;
+  onNearbyLeaderboardChange?: (near: boolean) => void;
+  onNearbyJoinableDanceChange?: (dance: JoinableDancePrompt | null) => void;
+  onTapSocialPlayer?: (player: SocialPlayerTarget) => void;
+  onIncomingDuelEvent?: (evt: DuelEvent) => void;
 }
 
 // ============================================================================
@@ -552,6 +628,7 @@ export function KaigoWorld3D({
   isPro = false,
   cameraMode = 'auto',
   speedMode = 'walk',
+  graphicsMode = 'auto',
   collectedScrollIds,
   effectSignal,
   walkCommand,
@@ -574,6 +651,23 @@ export function KaigoWorld3D({
   onHitProBlockade,
   onLiveEventUpdate,
   onOpenEventChallenge,
+  onResolvedQualityTier,
+  onHitWorldBoundary,
+  onNearbyLandmarkChange,
+  playerIdentity,
+  equippedOutfitId = DEFAULT_EQUIPPED_OUTFIT,
+  previewOutfitId = null,
+  emoteCommand = null,
+  trophyCommand = null,
+  roomCode = DEFAULT_ROOM_CODE,
+  duelOutbound = null,
+  leaderboardEntries,
+  onOnlineStateChange,
+  onNearbyBoutiqueChange,
+  onNearbyLeaderboardChange,
+  onNearbyJoinableDanceChange,
+  onTapSocialPlayer,
+  onIncomingDuelEvent,
 }: KaigoWorld3DProps) {
   const rootWrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -593,7 +687,14 @@ export function KaigoWorld3D({
   const isProRef = useRef<boolean>(isPro);
   const cameraModeRef = useRef<CameraViewMode>(cameraMode);
   const speedModeRef = useRef<TravelSpeedMode>(speedMode);
+  const graphicsModeRef = useRef<GraphicsQualityMode>(graphicsMode);
   const collectedScrollIdsRef = useRef<ReadonlySet<string>>(collectedScrollIds ?? new Set());
+  const levelRef = useRef<number>(level);
+  const playerIdentityRef = useRef<SocialPlayerIdentity | undefined>(playerIdentity);
+  const equippedOutfitIdRef = useRef<string>(equippedOutfitId);
+  const previewOutfitIdRef = useRef<string | null>(previewOutfitId);
+  const roomCodeRef = useRef<string>(roomCode);
+  const leaderboardEntriesRef = useRef<readonly LeaderboardEntry[] | undefined>(leaderboardEntries);
 
   const onEnterRef = useRef<typeof onEnterBuilding>(onEnterBuilding);
   const onNearbyRef = useRef<typeof onNearbyBuildingChange>(onNearbyBuildingChange);
@@ -612,10 +713,22 @@ export function KaigoWorld3D({
   const onHitProBlockadeRef = useRef<typeof onHitProBlockade>(onHitProBlockade);
   const onLiveEventUpdateRef = useRef<typeof onLiveEventUpdate>(onLiveEventUpdate);
   const onOpenEventChallengeRef = useRef<typeof onOpenEventChallenge>(onOpenEventChallenge);
+  const onResolvedQualityTierRef = useRef<typeof onResolvedQualityTier>(onResolvedQualityTier);
+  const onHitWorldBoundaryRef = useRef<typeof onHitWorldBoundary>(onHitWorldBoundary);
+  const onNearbyLandmarkChangeRef = useRef<typeof onNearbyLandmarkChange>(onNearbyLandmarkChange);
+  const onOnlineStateChangeRef = useRef<typeof onOnlineStateChange>(onOnlineStateChange);
+  const onNearbyBoutiqueChangeRef = useRef<typeof onNearbyBoutiqueChange>(onNearbyBoutiqueChange);
+  const onNearbyLeaderboardChangeRef = useRef<typeof onNearbyLeaderboardChange>(onNearbyLeaderboardChange);
+  const onNearbyJoinableDanceChangeRef = useRef<typeof onNearbyJoinableDanceChange>(onNearbyJoinableDanceChange);
+  const onTapSocialPlayerRef = useRef<typeof onTapSocialPlayer>(onTapSocialPlayer);
+  const onIncomingDuelEventRef = useRef<typeof onIncomingDuelEvent>(onIncomingDuelEvent);
 
   const lastEffectSeqRef = useRef<number>(-1);
   const lastWalkSeqRef = useRef<number>(-1);
   const lastOwCmdSeqRef = useRef<number>(-1);
+  const lastEmoteSeqRef = useRef<number>(-1);
+  const lastTrophySeqRef = useRef<number>(-1);
+  const lastDuelSeqRef = useRef<number>(-1);
   const triggerEffectRef = useRef<((type: WorldEffectSignal['type']) => void) | null>(null);
   const triggerWalkRef = useRef<((cmd: WalkTargetCommand) => void) | null>(null);
   const triggerOwCmdRef = useRef<((cmd: OpenWorldCommand) => void) | null>(null);
@@ -625,6 +738,14 @@ export function KaigoWorld3D({
   const syncTalkingNpcRef = useRef<((id: string | null) => void) | null>(null);
   const syncTalkingOpenNpcRef = useRef<((id: string | null) => void) | null>(null);
   const syncProStatusRef = useRef<((pro: boolean) => void) | null>(null);
+  const syncGraphicsModeRef = useRef<(() => void) | null>(null);
+  const syncOutfitRef = useRef<(() => void) | null>(null);
+  const syncPlayerIdentityRef = useRef<(() => void) | null>(null);
+  const syncRoomCodeRef = useRef<((code: string) => void) | null>(null);
+  const syncLeaderboardRef = useRef<((entries: readonly LeaderboardEntry[]) => void) | null>(null);
+  const triggerEmoteRef = useRef<((emoteId: string) => void) | null>(null);
+  const triggerTrophyRef = useRef<(() => void) | null>(null);
+  const triggerDuelOutboundRef = useRef<((cmd: DuelOutboundCommand) => void) | null>(null);
 
   // Locked Joystick shared stick ref (multi-touch isolated from canvas orbit!)
   const lockedStickRef = useRef<{ x: number; y: number; pointerId: number | null }>({
@@ -660,6 +781,8 @@ export function KaigoWorld3D({
 
   useEffect(() => {
     litLanternsRef.current = clampLit(litLanterns, level);
+    levelRef.current = level;
+    syncPlayerIdentityRef.current?.();
   }, [litLanterns, level]);
 
   useEffect(() => {
@@ -684,6 +807,7 @@ export function KaigoWorld3D({
   useEffect(() => {
     isProRef.current = isPro;
     syncProStatusRef.current?.(isPro);
+    syncPlayerIdentityRef.current?.();
   }, [isPro]);
 
   useEffect(() => {
@@ -693,6 +817,11 @@ export function KaigoWorld3D({
   useEffect(() => {
     speedModeRef.current = speedMode;
   }, [speedMode]);
+
+  useEffect(() => {
+    graphicsModeRef.current = graphicsMode;
+    syncGraphicsModeRef.current?.();
+  }, [graphicsMode]);
 
   useEffect(() => {
     if (collectedScrollIds) {
@@ -767,6 +896,83 @@ export function KaigoWorld3D({
   useEffect(() => {
     onOpenEventChallengeRef.current = onOpenEventChallenge;
   }, [onOpenEventChallenge]);
+
+  useEffect(() => {
+    onResolvedQualityTierRef.current = onResolvedQualityTier;
+  }, [onResolvedQualityTier]);
+
+  useEffect(() => {
+    onHitWorldBoundaryRef.current = onHitWorldBoundary;
+  }, [onHitWorldBoundary]);
+
+  useEffect(() => {
+    onNearbyLandmarkChangeRef.current = onNearbyLandmarkChange;
+  }, [onNearbyLandmarkChange]);
+
+  useEffect(() => {
+    onOnlineStateChangeRef.current = onOnlineStateChange;
+  }, [onOnlineStateChange]);
+
+  useEffect(() => {
+    onNearbyBoutiqueChangeRef.current = onNearbyBoutiqueChange;
+  }, [onNearbyBoutiqueChange]);
+
+  useEffect(() => {
+    onNearbyLeaderboardChangeRef.current = onNearbyLeaderboardChange;
+  }, [onNearbyLeaderboardChange]);
+
+  useEffect(() => {
+    onNearbyJoinableDanceChangeRef.current = onNearbyJoinableDanceChange;
+  }, [onNearbyJoinableDanceChange]);
+
+  useEffect(() => {
+    onTapSocialPlayerRef.current = onTapSocialPlayer;
+  }, [onTapSocialPlayer]);
+
+  useEffect(() => {
+    onIncomingDuelEventRef.current = onIncomingDuelEvent;
+  }, [onIncomingDuelEvent]);
+
+  useEffect(() => {
+    playerIdentityRef.current = playerIdentity;
+    syncPlayerIdentityRef.current?.();
+  }, [playerIdentity]);
+
+  useEffect(() => {
+    equippedOutfitIdRef.current = equippedOutfitId;
+    previewOutfitIdRef.current = previewOutfitId;
+    syncOutfitRef.current?.();
+  }, [equippedOutfitId, previewOutfitId]);
+
+  useEffect(() => {
+    roomCodeRef.current = roomCode;
+    syncRoomCodeRef.current?.(roomCode);
+  }, [roomCode]);
+
+  useEffect(() => {
+    leaderboardEntriesRef.current = leaderboardEntries;
+    if (leaderboardEntries && leaderboardEntries.length > 0) {
+      syncLeaderboardRef.current?.(leaderboardEntries);
+    }
+  }, [leaderboardEntries]);
+
+  useEffect(() => {
+    if (!emoteCommand || emoteCommand.seq === lastEmoteSeqRef.current) return;
+    lastEmoteSeqRef.current = emoteCommand.seq;
+    triggerEmoteRef.current?.(emoteCommand.emoteId);
+  }, [emoteCommand]);
+
+  useEffect(() => {
+    if (!trophyCommand || trophyCommand.seq === lastTrophySeqRef.current) return;
+    lastTrophySeqRef.current = trophyCommand.seq;
+    triggerTrophyRef.current?.();
+  }, [trophyCommand]);
+
+  useEffect(() => {
+    if (!duelOutbound || duelOutbound.seq === lastDuelSeqRef.current) return;
+    lastDuelSeqRef.current = duelOutbound.seq;
+    triggerDuelOutboundRef.current?.(duelOutbound);
+  }, [duelOutbound]);
 
   useEffect(() => {
     if (!effectSignal || effectSignal.seq === lastEffectSeqRef.current) return;
@@ -859,6 +1065,8 @@ export function KaigoWorld3D({
     let npcsBundle: TownNpcsBundle | null = null;
     let owManager: OpenWorldManager | null = null;
     let interiorEngine: InteriorEngine | null = null;
+    let localCosmetics: AvatarCosmeticController | null = null;
+    let socialWorld: SocialMultiplayerWorld | null = null;
     let disposed = false;
 
     const cleanupListeners: Array<() => void> = [];
@@ -868,13 +1076,21 @@ export function KaigoWorld3D({
     try {
       const initW = Math.max(container.clientWidth, 320);
       const initH = Math.max(container.clientHeight, 320);
-      const initDpr = Math.min(window.devicePixelRatio || 1, 2.25);
 
       renderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
         powerPreference: 'high-performance',
       });
+
+      const detectedTier: DeviceQualityTier = detectHardwareTier(renderer);
+      let activeQualityProfile: DeviceQualityProfile = resolveQualityProfile(
+        graphicsModeRef.current,
+        detectedTier,
+      );
+      let lastEmittedQualityTier: DeviceQualityTier | null = null;
+      const initDpr = Math.min(window.devicePixelRatio || 1, activeQualityProfile.pixelRatioCap);
+
       renderer.setPixelRatio(initDpr);
       renderer.setSize(initW, initH, false);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -921,22 +1137,28 @@ export function KaigoWorld3D({
       sun.position.set(...currentPalette.sunDir).normalize().multiplyScalar(28);
       sun.target.position.set(0, 0, 2);
       sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.left = -28;
-      sun.shadow.camera.right = 28;
-      sun.shadow.camera.top = 28;
-      sun.shadow.camera.bottom = -28;
+      sun.shadow.mapSize.set(activeQualityProfile.shadowMapSize, activeQualityProfile.shadowMapSize);
+      sun.shadow.camera.left = -activeQualityProfile.shadowFrustum;
+      sun.shadow.camera.right = activeQualityProfile.shadowFrustum;
+      sun.shadow.camera.top = activeQualityProfile.shadowFrustum;
+      sun.shadow.camera.bottom = -activeQualityProfile.shadowFrustum;
       sun.shadow.camera.near = 2.0;
-      sun.shadow.camera.far = 96;
+      sun.shadow.camera.far = Math.max(96, activeQualityProfile.shadowFrustum * 2.6);
       sun.shadow.bias = -0.0006;
       sun.shadow.normalBias = 0.04;
       scene.add(hemi, sun, sun.target);
 
       const backdrop = createTwilightBackdrop();
-      // Expand sky dome cleanly so 6-town Open World never clips sky horizon
+      const backdropFuji = backdrop.group.children[4] ?? null;
+      const backdropFarHill = backdrop.group.children[5] ?? null;
+      const backdropNearHill = backdrop.group.children[6] ?? null;
+      // Scale sky dome & stars dynamically to activeQualityProfile.skyRadius so distant mountains/ocean NEVER clip!
+      const initSkyScale = activeQualityProfile.skyRadius / 105;
       if (backdrop.group.children[0]) {
-        backdrop.group.children[0].scale.setScalar(2.1);
+        backdrop.group.children[0].scale.setScalar(initSkyScale);
       }
+      backdrop.starsMesh.scale.setScalar(initSkyScale);
+      backdrop.starsMat.size = 0.56 * initSkyScale;
       scene.add(backdrop.group);
       extraTextures.push(...backdrop.textures);
 
@@ -974,7 +1196,7 @@ export function KaigoWorld3D({
       grassTex.colorSpace = THREE.SRGBColorSpace;
       grassTex.wrapS = THREE.RepeatWrapping;
       grassTex.wrapT = THREE.RepeatWrapping;
-      grassTex.repeat.set(20, 15);
+      grassTex.repeat.set(10, 10);
       grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       extraTextures.push(grassTex);
 
@@ -983,19 +1205,20 @@ export function KaigoWorld3D({
         map: grassTex,
         gradientMap: toonKit.gradientTex,
       });
-      // Trimmed flush at z = +20.40 so ZERO overlap with Town 1 meadow starting at z = +20.42!
-      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(88, 64.4), groundMat);
+      // Trimmed cleanly to x: -22..22, z: -22..20.4 so ZERO z-fighting with Town 1's NW Park, NE Market & Mirror Lake!
+      const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(44, 42.4), groundMat);
       groundMesh.rotation.x = -Math.PI / 2;
-      groundMesh.position.set(0, -0.02, -11.8);
+      groundMesh.position.set(0, -0.02, -0.8);
       groundMesh.receiveShadow = true;
       town0Group.add(groundMesh);
 
-      // Temporary distant southern apron ONLY visible before Town 1 lazily streams in (zero Z-fighting!)
-      const southPlaceholderMeadow = new THREE.Mesh(new THREE.PlaneGeometry(88, 36), groundMat);
+      // Permanently hidden: worldHorizon + Town 1 proxy LOD already cover south cleanly with zero z-fighting!
+      const southPlaceholderMeadow = new THREE.Mesh(new THREE.PlaneGeometry(44, 24), groundMat);
       southPlaceholderMeadow.rotation.x = -Math.PI / 2;
-      southPlaceholderMeadow.position.set(0, -0.1, 38.42);
+      southPlaceholderMeadow.position.set(0, -0.1, 32.42);
       southPlaceholderMeadow.receiveShadow = true;
       southPlaceholderMeadow.raycast = () => {};
+      southPlaceholderMeadow.visible = false;
       town0Group.add(southPlaceholderMeadow);
 
       const townFlat = new VoxelBuilder();
@@ -1209,13 +1432,11 @@ export function KaigoWorld3D({
       owManager = new OpenWorldManager(toonKit, {
         maxAnisotropy: Math.min(4, maxAniso),
         isPro: isProRef.current,
+        qualityProfile: activeQualityProfile,
         callbacks: {
           onTownChange: (newTown, prevTown) => {
             currentOpenTown = newTown;
             onTownChangeRef.current?.(newTown, prevTown);
-          },
-          onLoadedTownsChange: (loaded) => {
-            southPlaceholderMeadow.visible = !loaded.includes('town1');
           },
           onNearbyDoorChange: (door) => {
             currentNearbyOpenDoor = door;
@@ -1227,6 +1448,24 @@ export function KaigoWorld3D({
               onNearbyOpenNpcRef.current?.(npc);
             }
           },
+          onNearbyLandmarkChange: (landmark) => {
+            if (!interiorEngine?.isActive()) {
+              onNearbyLandmarkChangeRef.current?.(landmark);
+            }
+          },
+          onNearbyBoutiqueChange: (near) => {
+            if (!interiorEngine?.isActive()) {
+              onNearbyBoutiqueChangeRef.current?.(near);
+            }
+          },
+          onNearbyLeaderboardChange: (near) => {
+            if (!interiorEngine?.isActive()) {
+              onNearbyLeaderboardChangeRef.current?.(near);
+            }
+          },
+          onHitWorldBoundary: (edge) => {
+            onHitWorldBoundaryRef.current?.(edge);
+          },
           onHitProBlockade: (blockade) => {
             onHitProBlockadeRef.current?.(blockade);
           },
@@ -1236,6 +1475,57 @@ export function KaigoWorld3D({
         },
       });
       scene.add(owManager.rootGroup);
+      if (leaderboardEntriesRef.current && leaderboardEntriesRef.current.length > 0) {
+        owManager.updateLeaderboardEntries(leaderboardEntriesRef.current);
+      }
+
+      const resolveSelfIdentity = (): SocialPlayerIdentity => {
+        const p = playerIdentityRef.current;
+        if (p) return p;
+        return {
+          id: 'local_trainee',
+          name: 'Kyoto Trainee',
+          level: Math.max(1, levelRef.current),
+          isPro: isProRef.current,
+        };
+      };
+
+      socialWorld = new SocialMultiplayerWorld(
+        toonKit,
+        (x, z) => owManager?.getGroundY(x, z) ?? 0,
+        {
+          onOnlineStateChange: (st) => onOnlineStateChangeRef.current?.(st),
+          onJoinableDanceChange: (dance) => {
+            if (!interiorEngine?.isActive()) {
+              onNearbyJoinableDanceChangeRef.current?.(dance);
+            }
+          },
+          onDuelEvent: (evt) => onIncomingDuelEventRef.current?.(evt),
+        },
+        roomCodeRef.current,
+      );
+      socialWorld.setSelfIdentity(resolveSelfIdentity(), equippedOutfitIdRef.current);
+      scene.add(socialWorld.rootGroup);
+
+      syncLeaderboardRef.current = (entries) => {
+        owManager?.updateLeaderboardEntries(entries);
+      };
+      syncRoomCodeRef.current = (code) => {
+        socialWorld?.setRoomCode(code);
+      };
+      syncPlayerIdentityRef.current = () => {
+        socialWorld?.setSelfIdentity(resolveSelfIdentity(), equippedOutfitIdRef.current);
+      };
+      triggerDuelOutboundRef.current = (cmd) => {
+        if (!socialWorld) return;
+        if (cmd.kind === 'invite' && cmd.targetId) {
+          socialWorld.sendDuelInvite(cmd.targetId, cmd.duelId, cmd.seed ?? 1);
+        } else if (cmd.kind === 'accept') {
+          socialWorld.sendDuelAccept(cmd.duelId);
+        } else if (cmd.kind === 'score') {
+          socialWorld.sendDuelScore(cmd.duelId, cmd.score ?? 0, Boolean(cmd.done));
+        }
+      };
 
       interiorEngine = new InteriorEngine(owManager.mats, toonKit, {
         onCollectScroll: (scroll) => {
@@ -1358,7 +1648,28 @@ export function KaigoWorld3D({
       enableSolidShadows(avatar.root);
       const mamachariBike = createMamachariBikeMesh(toonKit);
       avatar.root.add(mamachariBike);
+      localCosmetics = createAvatarCosmeticController(avatar.root, toonKit, {
+        bubbleOffsetY: 2.02,
+        initialOutfitId: previewOutfitIdRef.current ?? equippedOutfitIdRef.current,
+      });
       scene.add(avatar.root);
+
+      syncOutfitRef.current = () => {
+        const displayOutfit = previewOutfitIdRef.current ?? equippedOutfitIdRef.current;
+        localCosmetics?.applyOutfit(displayOutfit);
+        socialWorld?.setSelfOutfit(equippedOutfitIdRef.current);
+      };
+      triggerEmoteRef.current = (emoteId) => {
+        localCosmetics?.triggerEmote(emoteId);
+        if (!previewOutfitIdRef.current) {
+          socialWorld?.sendEmote(emoteId);
+        }
+      };
+      triggerTrophyRef.current = () => {
+        localCosmetics?.triggerVictoryTrophy();
+        fireCelebration('levelup');
+        socialWorld?.sendTrophy(resolveSelfIdentity().id);
+      };
 
       const obstacles: Obstacle[] = [
         ...BUILDING_SPECS.map<Obstacle>((b) => ({
@@ -1492,6 +1803,10 @@ export function KaigoWorld3D({
       };
       triggerEffectRef.current = fireCelebration;
 
+      // Strict Town 0 local coordinate box helper (prevents Town 1's NW/NE parks & Mirror Lake from hitting Town 0 logic!)
+      const isInTown0Box = (x: number, z: number): boolean =>
+        Math.abs(x) <= 21.2 && z >= -20.5 && z <= 20.4;
+
       // ------------------------------------------------------------------
       // 9. Apply 4-Cycle Daytime Palette smoothly to Outdoor & Interior Scenes
       // ------------------------------------------------------------------
@@ -1509,18 +1824,22 @@ export function KaigoWorld3D({
           return;
         }
 
+        const inOpenWorld = currentOpenTown !== 'town0' || !isInTown0Box(playerPos.x, playerPos.z);
+
         scene.background = new THREE.Color(p.fogColor);
         sceneFog.color.set(p.fogColor);
-        sceneFog.density = p.fogDensity * (playerPos.z > 19.5 ? 0.68 : 1.0);
+        // Scale open-world atmospheric fog dynamically by device quality tier while keeping Town 0 cozy!
+        sceneFog.density = p.fogDensity * (inOpenWorld ? activeQualityProfile.fogDensityScale : 1.0);
 
         sun.color.set(p.sunColor);
         sun.intensity = p.sunIntensity;
-        if (playerPos.z > 16.5) {
+        if (inOpenWorld || playerPos.z > 16.5) {
+          const sunDist = Math.max(36, activeQualityProfile.shadowFrustum * 1.15);
           sun.target.position.set(playerPos.x, playerPos.y, playerPos.z);
           sun.position
             .set(...p.sunDir)
             .normalize()
-            .multiplyScalar(36)
+            .multiplyScalar(sunDist)
             .add(sun.target.position);
         } else {
           sun.target.position.set(0, 0, 2);
@@ -1539,6 +1858,12 @@ export function KaigoWorld3D({
         backdrop.skyMat.uniforms.uAmber.value.set(p.skyGlow);
         backdrop.skyMat.uniforms.uBelow.value.set(p.skyBelow);
 
+        // Keep Town 0's miniature Fuji & misty hills ONLY in Town 0 so they never slice Town 1's northern parks!
+        const showTown0MiniBackdrop = !inOpenWorld;
+        if (backdropFuji) backdropFuji.visible = showTown0MiniBackdrop;
+        if (backdropFarHill) backdropFarHill.visible = showTown0MiniBackdrop;
+        if (backdropNearHill) backdropNearHill.visible = showTown0MiniBackdrop;
+
         backdrop.fujiMat.uniforms.uSlopeDark.value.set(p.fujiSlopeDark);
         backdrop.fujiMat.uniforms.uSlopeLit.value.set(p.fujiSlopeLit);
         backdrop.fujiMat.uniforms.uSnowShadow.value.set(p.fujiSnowShadow);
@@ -1552,13 +1877,18 @@ export function KaigoWorld3D({
         backdrop.starsMat.opacity = p.stars * 0.92;
         backdrop.starsMesh.visible = p.stars > 0.02;
 
+        // Place Sun & Moon on the distant sky dome in Open World so they sit behind all mountains & buildings!
+        const celestialScale = inOpenWorld ? Math.max(1, (activeQualityProfile.skyRadius * 0.72) / 58) : 1;
+        backdrop.moonGroup.position.set(-14 * celestialScale, 12.2 * celestialScale, -56 * celestialScale);
+        backdrop.moonGroup.scale.setScalar(celestialScale);
         backdrop.moonGroup.visible = p.moon > 0.02;
         backdrop.moonDiscMat.opacity = p.moon;
         backdrop.moonHaloMat.opacity = p.moon * (0.82 + Math.sin(elapsed * 0.7) * 0.06);
 
         const sunX = (p.glareXPercent - 50) * 0.56;
         const sunY = p.period === 'afternoon' ? 14.5 : p.period === 'morning' ? 11.2 : 9.4;
-        backdrop.sunGroup.position.set(sunX, sunY, -56);
+        backdrop.sunGroup.position.set(sunX * celestialScale, sunY * celestialScale, -56 * celestialScale);
+        backdrop.sunGroup.scale.setScalar(celestialScale);
         backdrop.sunGroup.visible = p.sunDisc > 0.02;
         backdrop.sunDiscMat.opacity = p.sunDisc;
         backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
@@ -1582,7 +1912,12 @@ export function KaigoWorld3D({
       // 10. Dual Camera Engine: Bird's-Eye Diorama <-> GTA Third-Person Over-the-Shoulder
       // ------------------------------------------------------------------
       const initPortrait = initW / initH < 1;
-      const camera = new THREE.PerspectiveCamera(initPortrait ? 43 : 47, initW / initH, 1.1, 250);
+      const camera = new THREE.PerspectiveCamera(
+        initPortrait ? 43 : 47,
+        initW / initH,
+        1.1,
+        activeQualityProfile.cameraFar,
+      );
       const camCurPos = new THREE.Vector3();
       const camCurLook = new THREE.Vector3();
       const camDesPos = new THREE.Vector3();
@@ -1594,15 +1929,109 @@ export function KaigoWorld3D({
       let gtaYaw = Math.PI;
       let gtaPitch = 0.28; // clamped 0.14..0.72 rad -> ~2.8m height at 6.2m distance!
 
+      // Continuous-Input Movement Basis Latch (eliminates perspective direction-flip across Town 0 <-> Town 1!)
+      const latchedBasis: {
+        active: boolean;
+        sourceCam: 'birdseye' | 'gta';
+        fwdX: number;
+        fwdZ: number;
+        rightX: number;
+        rightZ: number;
+      } = {
+        active: false,
+        sourceCam: 'birdseye',
+        fwdX: 0,
+        fwdZ: -1,
+        rightX: 1,
+        rightZ: 0,
+      };
+
+      const setBasisFromCam = (cam: 'birdseye' | 'gta') => {
+        latchedBasis.sourceCam = cam;
+        if (cam === 'gta') {
+          latchedBasis.fwdX = -Math.sin(gtaYaw);
+          latchedBasis.fwdZ = -Math.cos(gtaYaw);
+          latchedBasis.rightX = Math.cos(gtaYaw);
+          latchedBasis.rightZ = -Math.sin(gtaYaw);
+        } else {
+          latchedBasis.fwdX = 0;
+          latchedBasis.fwdZ = -1;
+          latchedBasis.rightX = 1;
+          latchedBasis.rightZ = 0;
+        }
+      };
+
+      const applyQualityProfile = (profile: DeviceQualityProfile) => {
+        activeQualityProfile = profile;
+        if (renderer && container) {
+          const w = Math.max(container.clientWidth, 240);
+          const h = Math.max(container.clientHeight, 180);
+          const dpr = Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
+          renderer.setPixelRatio(dpr);
+          renderer.setSize(w, h, false);
+          toonKit.setOutlineResolution(w * dpr, h * dpr);
+        }
+
+        const skyScale = profile.skyRadius / 105;
+        if (backdrop.group.children[0]) {
+          backdrop.group.children[0].scale.setScalar(skyScale);
+        }
+        backdrop.starsMesh.scale.setScalar(skyScale);
+        backdrop.starsMat.size = 0.56 * skyScale;
+
+        sun.shadow.camera.left = -profile.shadowFrustum;
+        sun.shadow.camera.right = profile.shadowFrustum;
+        sun.shadow.camera.top = profile.shadowFrustum;
+        sun.shadow.camera.bottom = -profile.shadowFrustum;
+        sun.shadow.camera.far = Math.max(96, profile.shadowFrustum * 2.6);
+        sun.shadow.camera.updateProjectionMatrix();
+        if (sun.shadow.mapSize.x !== profile.shadowMapSize) {
+          sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+          if (sun.shadow.map) {
+            sun.shadow.map.dispose();
+            sun.shadow.map = null;
+          }
+        }
+
+        const inInt = Boolean(interiorEngine?.isActive());
+        const nextFar = inInt ? 80 : profile.cameraFar;
+        if (Math.abs(camera.far - nextFar) > 1) {
+          camera.far = nextFar;
+          camera.updateProjectionMatrix();
+        }
+
+        owManager?.setQualityProfile(profile);
+
+        if (rootWrapRef.current) {
+          rootWrapRef.current.dataset.graphicsTier = profile.tier;
+          rootWrapRef.current.dataset.cameraFar = String(Math.round(camera.far));
+        }
+
+        if (profile.tier !== lastEmittedQualityTier) {
+          lastEmittedQualityTier = profile.tier;
+          onResolvedQualityTierRef.current?.(profile.tier);
+        }
+      };
+
+      syncGraphicsModeRef.current = () => {
+        applyQualityProfile(resolveQualityProfile(graphicsModeRef.current, detectedTier));
+      };
+      applyQualityProfile(activeQualityProfile);
+
       const resolveEffectiveCamera = (): 'birdseye' | 'gta' => {
         if (interiorEngine?.isActive()) return 'gta';
         const mode = cameraModeRef.current;
         if (mode === 'gta') return 'gta';
         if (mode === 'birdseye') return 'birdseye';
-        // Smooth hysteresis across Town 0 <-> Town 1 South Road border
-        if (effectiveCamera === 'birdseye' && playerPos.z > 19.5) return 'gta';
-        if (effectiveCamera === 'gta' && playerPos.z < 18.2) return 'birdseye';
-        return effectiveCamera;
+        // Clean 6m hysteresis ONLY inside Town 0 corridor (|x| < 22.0, z >= -21.5):
+        // Exploring Town 1's NW/NE parks (|x| >= 22) or Mirror Lake (z < -21.5) stays in GTA!
+        const inTown0Corridor = Math.abs(playerPos.x) < 22.0 && playerPos.z >= -21.5;
+        if (effectiveCamera === 'birdseye') {
+          if (!inTown0Corridor || playerPos.z > 22.0) return 'gta';
+          return 'birdseye';
+        }
+        if (inTown0Corridor && playerPos.z < 16.5) return 'birdseye';
+        return 'gta';
       };
 
       const computeDesiredCamera = (snapInstant: boolean) => {
@@ -1615,7 +2044,13 @@ export function KaigoWorld3D({
           setShowLockedJoy(effectiveCamera === 'gta' || inInt);
           onEffectiveCameraRef.current?.(effectiveCamera);
           // When entering GTA from Town 0 Bird's-Eye, align camera cleanly behind avatar facing south!
-          if (effectiveCamera === 'gta' && prevCam === 'birdseye' && !inInt && playerPos.z > 19.0) {
+          if (
+            effectiveCamera === 'gta' &&
+            prevCam === 'birdseye' &&
+            !inInt &&
+            playerPos.z > 21.5 &&
+            Math.abs(playerPos.x) < 22.0
+          ) {
             gtaYaw = Math.PI;
             gtaPitch = 0.28;
           }
@@ -1627,7 +2062,7 @@ export function KaigoWorld3D({
         const targetFov =
           effectiveCamera === 'gta' ? (inInt ? (portrait ? 56 : 50) : portrait ? 52 : 50) : portrait ? 43 : 47;
         const targetNear = effectiveCamera === 'gta' || inInt ? 0.45 : 1.1;
-        const targetFar = inInt ? 80 : 260;
+        const targetFar = inInt ? 80 : activeQualityProfile.cameraFar;
 
         if (
           Math.abs(camera.fov - targetFov) > 0.1 ||
@@ -1641,38 +2076,52 @@ export function KaigoWorld3D({
         }
 
         if (effectiveCamera === 'gta') {
-          const dist = inInt ? (portrait ? 5.5 : 4.9) : portrait ? 6.6 : 6.1;
-          const horiz = Math.cos(gtaPitch) * dist;
-          const vert = Math.sin(gtaPitch) * dist;
+          const isBoutiquePreview = !inInt && Boolean(previewOutfitIdRef.current);
+          if (isBoutiquePreview) {
+            // Live 3D Try-On Dressing Room camera: frames full avatar + Legendary Aura in upper 42% viewport above drawer!
+            const pDist = portrait ? 4.85 : 4.65;
+            const frontX = Math.sin(playerHeading);
+            const frontZ = Math.cos(playerHeading);
+            camDesPos.set(
+              playerPos.x + frontX * pDist,
+              playerPos.y + (portrait ? 1.9 : 1.85),
+              playerPos.z + frontZ * pDist,
+            );
+            camDesLook.set(playerPos.x, playerPos.y - 0.35, playerPos.z);
+          } else {
+            const dist = inInt ? (portrait ? 5.5 : 4.9) : portrait ? 6.6 : 6.1;
+            const horiz = Math.cos(gtaPitch) * dist;
+            const vert = Math.sin(gtaPitch) * dist;
 
-          // Camera offset behind the avatar along gtaYaw
-          const offX = Math.sin(gtaYaw) * horiz;
-          const offZ = Math.cos(gtaYaw) * horiz;
-          // Slight over-the-shoulder right offset + forward look-ahead
-          const fwdX = -Math.sin(gtaYaw);
-          const fwdZ = -Math.cos(gtaYaw);
-          const rightX = Math.cos(gtaYaw);
-          const rightZ = -Math.sin(gtaYaw);
-          const shoulder = inInt ? 0.22 : 0.36;
-          const lookAhead = inInt ? 2.1 : 1.75;
+            // Camera offset behind the avatar along gtaYaw
+            const offX = Math.sin(gtaYaw) * horiz;
+            const offZ = Math.cos(gtaYaw) * horiz;
+            // Slight over-the-shoulder right offset + forward look-ahead
+            const fwdX = -Math.sin(gtaYaw);
+            const fwdZ = -Math.cos(gtaYaw);
+            const rightX = Math.cos(gtaYaw);
+            const rightZ = -Math.sin(gtaYaw);
+            const shoulder = inInt ? 0.22 : 0.36;
+            const lookAhead = inInt ? 2.1 : 1.75;
 
-          camDesPos.set(
-            playerPos.x + offX + rightX * shoulder,
-            playerPos.y + 1.12 + vert,
-            playerPos.z + offZ + rightZ * shoulder,
-          );
-          camDesLook.set(
-            playerPos.x + fwdX * lookAhead + rightX * (shoulder * 0.45),
-            playerPos.y + (inInt ? 1.32 : 1.52),
-            playerPos.z + fwdZ * lookAhead + rightZ * (shoulder * 0.45),
-          );
+            camDesPos.set(
+              playerPos.x + offX + rightX * shoulder,
+              playerPos.y + 1.12 + vert,
+              playerPos.z + offZ + rightZ * shoulder,
+            );
+            camDesLook.set(
+              playerPos.x + fwdX * lookAhead + rightX * (shoulder * 0.45),
+              playerPos.y + (inInt ? 1.32 : 1.52),
+              playerPos.z + fwdZ * lookAhead + rightZ * (shoulder * 0.45),
+            );
 
-          // Inside a 3D building interior, keep camera cleanly below ceiling while allowing pullback past single-sided walls
-          if (inInt && interiorEngine) {
-            const rb = interiorEngine.getRoomBounds();
-            camDesPos.x = THREE.MathUtils.clamp(camDesPos.x, rb.minX - 1.8, rb.maxX + 1.8);
-            camDesPos.z = THREE.MathUtils.clamp(camDesPos.z, rb.minZ - 2.4, rb.maxZ + 2.4);
-            camDesPos.y = THREE.MathUtils.clamp(camDesPos.y, 1.05, rb.ceilingY - 0.25);
+            // Inside a 3D building interior, keep camera cleanly below ceiling while allowing pullback past single-sided walls
+            if (inInt && interiorEngine) {
+              const rb = interiorEngine.getRoomBounds();
+              camDesPos.x = THREE.MathUtils.clamp(camDesPos.x, rb.minX - 1.8, rb.maxX + 1.8);
+              camDesPos.z = THREE.MathUtils.clamp(camDesPos.z, rb.minZ - 2.4, rb.maxZ + 2.4);
+              camDesPos.y = THREE.MathUtils.clamp(camDesPos.y, 1.05, rb.ceilingY - 0.25);
+            }
           }
         } else {
           // Familiar Crisp Town 0 Bird's-Eye View (also works if toggled manually in Open World!)
@@ -1687,7 +2136,7 @@ export function KaigoWorld3D({
           const leadX = THREE.MathUtils.clamp(playerVel.x * 0.28, -1.1, 1.1);
           const leadZ = THREE.MathUtils.clamp(playerVel.y * 0.26, -1.1, 1.1);
 
-          const inTown0 = playerPos.z <= 20.4;
+          const inTown0 = isInTown0Box(playerPos.x, playerPos.z);
           const lookX = inTown0
             ? THREE.MathUtils.clamp(playerPos.x + leadX, -10.8, 10.8)
             : playerPos.x + leadX;
@@ -1718,12 +2167,17 @@ export function KaigoWorld3D({
       const enterOpenWorldDoor = (door: BuildingDoorDef) => {
         if (!interiorEngine || !owManager) return;
         navigator.stop();
+        latchedBasis.active = false;
         owAutoWaypoints = [];
         owAutoOnArrive = null;
         currentNearbyOpenDoor = null;
         onNearbyOpenDoorRef.current?.(null);
         currentNearbyOpenNpc = null;
         onNearbyOpenNpcRef.current?.(null);
+        onNearbyLandmarkChangeRef.current?.(null);
+        onNearbyBoutiqueChangeRef.current?.(false);
+        onNearbyLeaderboardChangeRef.current?.(false);
+        onNearbyJoinableDanceChangeRef.current?.(null);
         const { spawnPos, spawnYaw } = interiorEngine.enterBuilding(
           door,
           1,
@@ -1731,6 +2185,7 @@ export function KaigoWorld3D({
         );
         town0Group.visible = false;
         owManager.setPausedForInterior(true);
+        socialWorld?.setPaused(true);
         backdrop.group.visible = false;
         petalInst.visible = false;
         mamachariBike.visible = false;
@@ -1750,8 +2205,10 @@ export function KaigoWorld3D({
       const exitOpenWorldInterior = () => {
         if (!interiorEngine || !owManager || !interiorEngine.isActive()) return;
         const res = interiorEngine.exitBuilding();
+        latchedBasis.active = false;
         town0Group.visible = true;
         owManager.setPausedForInterior(false);
+        socialWorld?.setPaused(false);
         backdrop.group.visible = true;
         petalInst.visible = true;
         currentNearbyOpenDoor = null;
@@ -1807,6 +2264,7 @@ export function KaigoWorld3D({
           owAutoOnArrive = null;
           void owManager.teleportToTown(targetTownId).then((res) => {
             if (disposed || res.blockedBy) return;
+            latchedBasis.active = false;
             playerPos.set(res.pos[0], res.pos[1], res.pos[2]);
             playerVel.set(0, 0);
             playerHeading = res.yaw;
@@ -1912,8 +2370,9 @@ export function KaigoWorld3D({
         owAutoWaypoints = [];
         const spec = BUILDING_SPECS.find((b) => b.id === id);
         if (!spec) return;
-        // If player is deep in Open World, smoothly return them to Town 0 South Gate first
-        if (playerPos.z > 20.4) {
+        // If player is deep in Open World (including Town 1 NW/NE parks!), return to Town 0 South Gate first
+        if (!isInTown0Box(playerPos.x, playerPos.z)) {
+          latchedBasis.active = false;
           playerPos.set(0, 0, 14.0);
           navigator.pos.set(0, 14.0);
           avatar.root.position.copy(playerPos);
@@ -2015,8 +2474,23 @@ export function KaigoWorld3D({
           return;
         }
 
+        // Open-World Social Player / Ambient Companion Tap Hits (1v1 SSW Quiz Battle!)
+        if (socialWorld && (!isInTown0Box(playerPos.x, playerPos.z) || currentOpenTown !== 'town0')) {
+          const socialHits = raycaster.intersectObjects(socialWorld.getHitMeshes(), false);
+          for (const hit of socialHits) {
+            const socialId = hit.object.userData?.socialPlayerId as string | undefined;
+            if (socialId) {
+              const target = socialWorld.getSocialTargetById(socialId);
+              if (target) {
+                onTapSocialPlayerRef.current?.(target);
+                return;
+              }
+            }
+          }
+        }
+
         // Open-World Outdoor NPC Tap Hits
-        if (owManager && playerPos.z > 16.0) {
+        if (owManager && (!isInTown0Box(playerPos.x, playerPos.z) || playerPos.z > 16.0)) {
           const owHits = raycaster.intersectObjects(owManager.getHitMeshes(), true);
           for (const hit of owHits) {
             let obj: THREE.Object3D | null = hit.object;
@@ -2036,7 +2510,7 @@ export function KaigoWorld3D({
         }
 
         // Town 0 Tap Hits (NPCs -> Buildings -> Ground A* Walk)
-        if (playerPos.z <= 20.4) {
+        if (isInTown0Box(playerPos.x, playerPos.z)) {
           if (npcsBundle && npcsBundle.hitMeshes.length > 0) {
             const npcHits = raycaster.intersectObjects(npcsBundle.hitMeshes, true);
             for (const hit of npcHits) {
@@ -2113,6 +2587,8 @@ export function KaigoWorld3D({
             const stepY = e.clientY - lastOrbitY;
             gtaYaw -= stepX * 0.0068;
             gtaPitch = THREE.MathUtils.clamp(gtaPitch + stepY * 0.0048, 0.14, 0.72);
+            // Active GTA orbit unlatches any prior cross-camera basis so steering tracks the new view!
+            latchedBasis.active = false;
           }
           lastOrbitX = e.clientX;
           lastOrbitY = e.clientY;
@@ -2253,7 +2729,7 @@ export function KaigoWorld3D({
         if (!renderer || !container) return;
         const nextW = Math.max(container.clientWidth, 240);
         const nextH = Math.max(container.clientHeight, 180);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.25);
+        const dpr = Math.min(window.devicePixelRatio || 1, activeQualityProfile.pixelRatioCap);
         camera.aspect = nextW / nextH;
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(dpr);
@@ -2336,7 +2812,25 @@ export function KaigoWorld3D({
               ? SPRINT_SPEED
               : WALK_SPEED;
 
-        mamachariBike.visible = !inInterior && speedModeRef.current === 'bike' && playerPos.z > 19.0;
+        mamachariBike.visible =
+          !inInterior &&
+          speedModeRef.current === 'bike' &&
+          (!isInTown0Box(playerPos.x, playerPos.z) || playerPos.z > 19.0);
+
+        // Update Continuous-Input Movement Basis Latch
+        if (!hasManualInput || inInterior) {
+          latchedBasis.active = false;
+        } else if (!latchedBasis.active) {
+          // Rising edge (false -> true) or unlatched by active GTA orbit: latch active camera basis
+          latchedBasis.active = true;
+          setBasisFromCam(effectiveCamera);
+        } else if (effectiveCamera === latchedBasis.sourceCam) {
+          // Same camera as latched source: live-update GTA yaw so orbiting while walking steers smoothly
+          if (effectiveCamera === 'gta') {
+            setBasisFromCam('gta');
+          }
+        }
+        // Else: camera switched mid-stride (Town 0 <-> Town 1) -> KEEP latched fwd/right with ZERO flip!
 
         if (inInterior && interiorEngine) {
           let desX = 0;
@@ -2387,7 +2881,7 @@ export function KaigoWorld3D({
             }
           }
           emitInteriorState(playerPos.x, playerPos.z);
-        } else if (playerPos.z <= 20.4 && navigator.isAutoWalking && !hasManualInput) {
+        } else if (isInTown0Box(playerPos.x, playerPos.z) && navigator.isAutoWalking && !hasManualInput) {
           // Town 0 A* Auto-Walk (e.g. tapping a building, NPC, or bottom dock)
           playerSpeed = navigator.update(dt, null);
           playerPos.set(navigator.pos.x, 0, navigator.pos.y);
@@ -2399,17 +2893,8 @@ export function KaigoWorld3D({
           let desZ = 0;
 
           if (hasManualInput) {
-            if (effectiveCamera === 'gta') {
-              const fwdX = -Math.sin(gtaYaw);
-              const fwdZ = -Math.cos(gtaYaw);
-              const rightX = Math.cos(gtaYaw);
-              const rightZ = -Math.sin(gtaYaw);
-              desX = (fwdX * combinedStick.y + rightX * combinedStick.x) * activeTravelSpeed;
-              desZ = (fwdZ * combinedStick.y + rightZ * combinedStick.x) * activeTravelSpeed;
-            } else {
-              desX = combinedStick.x * activeTravelSpeed;
-              desZ = -combinedStick.y * activeTravelSpeed;
-            }
+            desX = (latchedBasis.fwdX * combinedStick.y + latchedBasis.rightX * combinedStick.x) * activeTravelSpeed;
+            desZ = (latchedBasis.fwdZ * combinedStick.y + latchedBasis.rightZ * combinedStick.x) * activeTravelSpeed;
           } else if (owAutoWaypoints.length > 0) {
             const [wx, wz] = owAutoWaypoints[0];
             const dx = wx - playerPos.x;
@@ -2438,8 +2923,8 @@ export function KaigoWorld3D({
           const candX = curX + playerVel.x * dt;
           const candZ = curZ + playerVel.y * dt;
 
-          if (curZ <= 20.4 && candZ <= 20.4) {
-            // Inside Town 0 with open South Road corridor (|x| <= 1.85)
+          if (isInTown0Box(curX, curZ) && isInTown0Box(candX, candZ)) {
+            // Inside Town 0 ONLY (|x| <= 21.2, -20.5 <= z <= 20.4) with open South Road corridor (|x| <= 1.85)
             let nx = THREE.MathUtils.clamp(candX, TOWN_BOUNDS.minX, TOWN_BOUNDS.maxX);
             let nz = THREE.MathUtils.clamp(candZ, TOWN_BOUNDS.minZ, 20.4);
             if (hitsObstacle(obstacles, nx, curZ, PLAYER_RADIUS)) {
@@ -2453,11 +2938,11 @@ export function KaigoWorld3D({
             playerPos.set(nx, 0, nz);
             navigator.pos.set(nx, nz);
           } else if (owManager) {
-            // Seamless crossing into/across 6-Town Open World (and cleanly back into Town 0!)
+            // Seamless crossing into/across 6-Town Open World (including Town 1 NW/NE parks & Mirror Lake!)
             let safeCandZ = candZ;
-            if (curZ > 20.4 && candZ <= 20.4 && Math.abs(candX) > 2.05) {
-              // Keep Town 0 return aligned to the Grand Stone South Gateway!
-              safeCandZ = 20.6;
+            if (curZ > 20.6 && candZ <= 20.72 && Math.abs(candX) > 2.05 && Math.abs(candX) <= 21.2) {
+              // Keep Town 0 return aligned to the Grand Stone South Gateway & strictly > 20.6 (Town 0 border) without blocking NW/NE park avenues!
+              safeCandZ = 20.72;
             }
             const res = owManager.resolveOutdoorMovement(curX, curZ, candX, safeCandZ, PLAYER_RADIUS);
             if (res.hitBlockade) {
@@ -2465,7 +2950,7 @@ export function KaigoWorld3D({
               owAutoOnArrive = null;
             }
             playerPos.set(res.x, res.y, res.z);
-            if (res.z <= 20.4) {
+            if (isInTown0Box(res.x, res.z)) {
               navigator.pos.set(res.x, res.z);
             }
           }
@@ -2488,6 +2973,7 @@ export function KaigoWorld3D({
         );
         avatar.root.rotation.y = playerHeading;
         avatar.update(dt, mamachariBike.visible ? playerSpeed * 0.45 : playerSpeed, elapsed);
+        localCosmetics?.update(dt, elapsed, playerSpeed);
 
         if (playerSpeed > 0.28) {
           stepDistAccum += playerSpeed * dt;
@@ -2502,12 +2988,31 @@ export function KaigoWorld3D({
 
         // 4) Update Outdoor Town 0 Props/NPCs + Streamed 6-Town OpenWorldManager
         if (!inInterior) {
-          if (playerPos.z < 46) {
+          if (Math.abs(playerPos.x) < 42 && playerPos.z > -42 && playerPos.z < 46) {
             propsBundle?.update(dt, elapsed, playerPos.x, playerPos.z, currentPalette.lamps);
             npcsBundle?.update(dt, elapsed, playerPos.x, playerPos.z);
           }
 
-          const owState = owManager?.update(dt, elapsed, playerPos.x, playerPos.z, currentPalette.lamps);
+          const owState = owManager?.update(
+            dt,
+            elapsed,
+            playerPos.x,
+            playerPos.z,
+            currentPalette.lamps,
+            currentPalette.fogColor,
+          );
+
+          socialWorld?.update(
+            dt,
+            elapsed,
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            playerHeading,
+            playerSpeed,
+            mamachariBike.visible,
+            currentOpenTown,
+          );
 
           // Live Pop-Up Event HUD banner & compass updates (~6Hz to avoid React render thrash)
           eventEmitCooldown -= dt;
@@ -2533,8 +3038,9 @@ export function KaigoWorld3D({
           }
 
           // Town 0 Nearby NPC & Doorway detection (only when inside Town 0!)
-          const nearTown0Npc =
-            playerPos.z <= 20.4 ? (npcsBundle?.findNearbyNpc(playerPos.x, playerPos.z, 2.35) ?? null) : null;
+          const nearTown0Npc = isInTown0Box(playerPos.x, playerPos.z)
+            ? (npcsBundle?.findNearbyNpc(playerPos.x, playerPos.z, 2.35) ?? null)
+            : null;
           const nearTown0NpcId = nearTown0Npc?.id ?? null;
           if (nearTown0NpcId !== currentNearbyNpcId) {
             currentNearbyNpcId = nearTown0NpcId;
@@ -2543,7 +3049,7 @@ export function KaigoWorld3D({
           }
 
           let nearestBuilding: BuildingId | null = null;
-          if (playerPos.z <= 19.0) {
+          if (isInTown0Box(playerPos.x, playerPos.z) && playerPos.z <= 19.0) {
             let nearestDist = 2.15;
             for (let i = 0; i < BUILDING_SPECS.length; i++) {
               const b = BUILDING_SPECS[i];
@@ -2559,9 +3065,9 @@ export function KaigoWorld3D({
             onNearbyRef.current?.(nearestBuilding);
           }
 
-          // Move Backdrop Dome smoothly when deep in Open World (100% locked at 0,0,0 in Town 0!)
-          if (playerPos.z > 18.0) {
-            backdrop.group.position.set(playerPos.x, 0, playerPos.z - 18.0);
+          // Center Sky Dome cleanly on player in Open World (100% locked at 0,0,0 in Town 0!)
+          if (currentOpenTown !== 'town0' || !isInTown0Box(playerPos.x, playerPos.z)) {
+            backdrop.group.position.set(playerPos.x, 0, playerPos.z);
           } else {
             backdrop.group.position.set(0, 0, 0);
           }
@@ -2624,6 +3130,15 @@ export function KaigoWorld3D({
           el.dataset.interiorActive = inInterior ? '1' : '0';
           el.dataset.interiorFloor = inInterior ? String(interiorEngine?.getCurrentFloor() ?? 1) : '0';
           el.dataset.loadedTowns = (owManager?.getLoadedTowns() ?? []).join(',');
+          el.dataset.graphicsTier = activeQualityProfile.tier;
+          el.dataset.cameraFar = String(Math.round(camera.far));
+          el.dataset.moveBasisLatched =
+            latchedBasis.active && effectiveCamera !== latchedBasis.sourceCam ? '1' : '0';
+          const socialSnap = socialWorld?.getOnlineState();
+          el.dataset.onlineStatus = socialSnap?.status ?? 'offline';
+          el.dataset.onlineCount = String(socialSnap?.totalVisibleCount ?? 0);
+          el.dataset.equippedOutfit = localCosmetics?.getOutfitId() ?? DEFAULT_EQUIPPED_OUTFIT;
+          el.dataset.activeEmote = localCosmetics?.getActiveEmoteId() ?? '';
         }
 
         // 6) Animate Sky Drift, Stars, Town 0 Door Pads, Toro Lanterns & Petals (when outdoors)
@@ -2640,7 +3155,7 @@ export function KaigoWorld3D({
             backdrop.starColorAttr.needsUpdate = true;
           }
 
-          if (playerPos.z < 42) {
+          if (Math.abs(playerPos.x) < 42 && playerPos.z > -42 && playerPos.z < 42) {
             const recId = recommendedRef.current;
             for (const b of builtBuildings) {
               const isNear = currentNearbyBuilding === b.spec.id;
@@ -2681,8 +3196,9 @@ export function KaigoWorld3D({
 
           // 260 Swirling 3D Pink Sakura Petals anchored softly around player's current district
           const gust = Math.sin(elapsed * 0.55) * 0.25;
-          const petalCenterX = playerPos.z > 20 ? playerPos.x : 0;
-          const petalCenterZ = playerPos.z > 20 ? playerPos.z : 2;
+          const petalInOpenWorld = !isInTown0Box(playerPos.x, playerPos.z);
+          const petalCenterX = petalInOpenWorld ? playerPos.x : 0;
+          const petalCenterZ = petalInOpenWorld ? playerPos.z : 2;
           for (let i = 0; i < petalCount; i++) {
             const p = petals[i];
             p.x += (p.vx + gust + Math.sin(elapsed * 1.3 + p.phase) * 0.22) * dt;
@@ -2772,6 +3288,14 @@ export function KaigoWorld3D({
       syncTalkingNpcRef.current = null;
       syncTalkingOpenNpcRef.current = null;
       syncProStatusRef.current = null;
+      syncGraphicsModeRef.current = null;
+      syncOutfitRef.current = null;
+      syncPlayerIdentityRef.current = null;
+      syncRoomCodeRef.current = null;
+      syncLeaderboardRef.current = null;
+      triggerEmoteRef.current = null;
+      triggerTrophyRef.current = null;
+      triggerDuelOutboundRef.current = null;
 
       cleanupListeners.forEach((fn) => fn());
       resizeObserver?.disconnect();
@@ -2782,6 +3306,8 @@ export function KaigoWorld3D({
         timer.dispose();
       }
 
+      localCosmetics?.dispose();
+      socialWorld?.dispose();
       interiorEngine?.dispose();
       owManager?.dispose();
       propsBundle?.dispose();
@@ -2842,6 +3368,9 @@ export function KaigoWorld3D({
       data-testid="kaigo-world-3d"
       data-camera-mode="birdseye"
       data-current-town="town0"
+      data-graphics-tier="high"
+      data-camera-far="2400"
+      data-move-basis-latched="0"
       className="relative w-full h-full overflow-hidden select-none"
       style={{
         background: `linear-gradient(180deg, ${overlayLook.skyZenith} 0%, ${overlayLook.skyMid} 44%, ${overlayLook.skyHorizon} 74%, #1A1E29 100%)`,

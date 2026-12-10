@@ -53,6 +53,33 @@ export type InteriorArchetype =
 // Exact World Coordinate Map (ZERO overlap between towns!)
 // Town 0 sits at x: -18..18, z: -18..20.4; South Road connects at x: -1.6..1.6, z = 20.4
 // ============================================================================
+export const WORLD_PLAYABLE_BOUNDS = {
+  minX: -350,
+  maxX: 350,
+  minZ: -75,
+  maxZ: 420,
+} as const;
+
+export type WorldEdgeId = 'north' | 'south' | 'east' | 'west';
+
+export interface DiscoveryLandmarkDef {
+  id: string;
+  townId: OpenWorldTownId;
+  pos: readonly [number, number, number];
+  nameMy: string;
+  nameEn: string;
+  nameJp: string;
+  vocabJp: string;
+  vocabReading: string;
+  vocabMy: string;
+  vocabEn: string;
+  cultureTipMy: string;
+  cultureTipEn: string;
+  accentHex: string;
+  xpReward: number;
+  yenReward: number;
+}
+
 export interface TownBounds {
   minX: number;
   maxX: number;
@@ -106,7 +133,7 @@ export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
     subtitleEn: 'FREE — Daily Japan Life, Konbini, Clinic & Tea House',
     isPro: false,
     accentHex: '#28C295',
-    bounds: { minX: -60, maxX: 60, minZ: 21, maxZ: 136, center: [0, 78] },
+    bounds: { minX: -60, maxX: 60, minZ: -75, maxZ: 136, center: [0, 62] },
     neighbors: ['town0', 'town2', 'town3', 'town4'],
     busStopPos: [20, 0, 111.5],
     arrivalClipId: 'ow_town_town1',
@@ -123,7 +150,7 @@ export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
     subtitleEn: 'PRO — Food Service HACCP, Allergens & Night Market',
     isPro: true,
     accentHex: '#FF7058',
-    bounds: { minX: 62, maxX: 176, minZ: 21, maxZ: 136, center: [119, 78] },
+    bounds: { minX: 62, maxX: 350, minZ: -75, maxZ: 136, center: [195, 58] },
     neighbors: ['town1', 'town5'],
     busStopPos: [82, 0, 81.5],
     arrivalClipId: 'ow_town_town2',
@@ -140,8 +167,8 @@ export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
     subtitleEn: 'PRO — 3-Floor Nursing Home, Dementia Care & Rehab Wards',
     isPro: true,
     accentHex: '#4FA8D8',
-    bounds: { minX: -176, maxX: -62, minZ: 21, maxZ: 136, center: [-119, 78] },
-    neighbors: ['town1'],
+    bounds: { minX: -350, maxX: -62, minZ: -75, maxZ: 258, center: [-198, 92] },
+    neighbors: ['town1', 'town4'],
     busStopPos: [-82, 0, 81.5],
     arrivalClipId: 'ow_town_town3',
     arrivalJa: 'さくら介護村へようこそ。3階建て介護施設で実践ケアを学びましょう。',
@@ -157,8 +184,8 @@ export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
     subtitleEn: 'PRO — 6-Story KYOTO GRAND HQ, Live Interviews & Food Factory',
     isPro: true,
     accentHex: '#6C8CE8',
-    bounds: { minX: -60, maxX: 60, minZ: 138, maxZ: 258, center: [0, 198] },
-    neighbors: ['town1', 'town5'],
+    bounds: { minX: -350, maxX: 60, minZ: 138, maxZ: 420, center: [-40, 275] },
+    neighbors: ['town1', 'town3', 'town5'],
     busStopPos: [16, 0, 165.0],
     arrivalClipId: 'ow_town_town4',
     arrivalJa: '京都グランド都心へようこそ！面接本部と食品工場でプロの実力を試そう。',
@@ -174,7 +201,7 @@ export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
     subtitleEn: 'PRO — 5-Story Prometric Boss Pagoda, Senbon-Torii & Dojo',
     isPro: true,
     accentHex: '#E06060',
-    bounds: { minX: 62, maxX: 176, minZ: 138, maxZ: 258, center: [119, 198] },
+    bounds: { minX: 62, maxX: 350, minZ: 138, maxZ: 420, center: [195, 275] },
     neighbors: ['town4', 'town2'],
     busStopPos: [84, 0, 198.0],
     arrivalClipId: 'ow_town_town5',
@@ -305,13 +332,14 @@ export function assertNoParcelOverlaps(
 }
 
 export function getTownAtPosition(x: number, z: number): TownId {
-  if (z <= 20.6 && x >= -22 && x <= 22) return 'town0';
+  if (z >= -20.5 && z <= 20.6 && x >= -21.0 && x <= 21.0) return 'town0';
   if (z < 137) {
     if (x < -61) return 'town3';
     if (x > 61) return 'town2';
     return 'town1';
   }
   if (x > 61) return 'town5';
+  if (x < -61 && z < 259) return 'town3';
   return 'town4';
 }
 
@@ -336,24 +364,51 @@ export function getTownGroundY(townId: TownId, x: number, z: number): number {
   }
 
   if (townId === 'town5') {
-    // Terraced Arashiyama Mountain rising eastward toward the 5-Story Boss Pagoda!
-    if (z < 170) return 0;
-    if (x >= 156) return OW_Y.TERRACE_3;
-    if (x >= 150) {
+    // C0-continuous terraced Arashiyama Mountain rising eastward to the 5-Story Boss Pagoda
+    // and descending smoothly east into Bamboo Waterfall Canyon & south into Crimson Maple Valley!
+    // 100% identical to original core heights inside x: 62..176, z: 170..258!
+    let hX = 0;
+    if (x >= 288) {
+      hX = 1.2;
+    } else if (x >= 275) {
+      const t = (x - 275) / 13;
+      hX = 4.2 + (1.2 - 4.2) * t;
+    } else if (x >= 210) {
+      hX = 4.2;
+    } else if (x >= 196) {
+      const t = (x - 196) / 14;
+      hX = OW_Y.TERRACE_3 + (4.2 - OW_Y.TERRACE_3) * t;
+    } else if (x >= 156) {
+      hX = OW_Y.TERRACE_3;
+    } else if (x >= 150) {
       const t = (x - 150) / 6;
-      return OW_Y.TERRACE_2 + (OW_Y.TERRACE_3 - OW_Y.TERRACE_2) * t;
-    }
-    if (x >= 134) return OW_Y.TERRACE_2;
-    if (x >= 128) {
+      hX = OW_Y.TERRACE_2 + (OW_Y.TERRACE_3 - OW_Y.TERRACE_2) * t;
+    } else if (x >= 134) {
+      hX = OW_Y.TERRACE_2;
+    } else if (x >= 128) {
       const t = (x - 128) / 6;
-      return OW_Y.TERRACE_1 + (OW_Y.TERRACE_2 - OW_Y.TERRACE_1) * t;
-    }
-    if (x >= 96) return OW_Y.TERRACE_1;
-    if (x >= 90) {
+      hX = OW_Y.TERRACE_1 + (OW_Y.TERRACE_2 - OW_Y.TERRACE_1) * t;
+    } else if (x >= 96) {
+      hX = OW_Y.TERRACE_1;
+    } else if (x >= 90) {
       const t = (x - 90) / 6;
-      return OW_Y.TERRACE_1 * t;
+      hX = OW_Y.TERRACE_1 * t;
     }
-    return 0;
+
+    let zMask = 1;
+    if (z <= 162) {
+      zMask = 0;
+    } else if (z < 170) {
+      zMask = (z - 162) / 8;
+    } else if (z <= 268) {
+      zMask = 1;
+    } else if (z < 284) {
+      const t = (z - 268) / 16;
+      zMask = 1 + (0.28 - 1) * t;
+    } else {
+      zMask = 0.28;
+    }
+    return hX * zMask;
   }
 
   return 0;

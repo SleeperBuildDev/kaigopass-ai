@@ -1,0 +1,23 @@
+# KaigoPass AI — Cloudflare Worker + D1 + Free-Plan SQLite Durable Object Config
+name = "kaigopass-api"
+main = "kaigopass-worker.js"
+compatibility_date = "2025-05-01"
+
+# Free-Plan SQLite-backed Durable Object for Kyoto Open-World Multiplayer Rooms (Hibernation API)
+[[durable_objects.bindings]]
+name = "KYOTO_ROOM"
+class_name = "KyotoRoomDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["KyotoRoomDO"]
+
+# Existing D1 binding (keep existing production database_id when deploying via wrangler / Cloudflare MCP)
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "kaigopass-db"
+# database_id = "<existing-production-d1-id>"
+
+# Optional Workers AI binding for Japanese Whisper voice transcription
+# [ai]
+# binding = "AI"

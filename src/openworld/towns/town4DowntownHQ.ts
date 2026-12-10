@@ -20,6 +20,7 @@ import {
   type ParcelBox,
   type TownBuildResult,
 } from '../worldTypes';
+import { mountTown4Expansion } from './town4Expansion';
 
 interface OwnedResources {
   geometries: THREE.BufferGeometry[];
@@ -1022,7 +1023,7 @@ function buildTrafficLight(
 /**
  * Main Lazy Chunk Builder for PRO Town 4 — Kyoto Grand Downtown & Industrial Hub.
  */
-export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit): TownBuildResult {
+export function buildTown4DowntownHQ(mats: WorldMaterialPack, toonKit: ToonKit): TownBuildResult {
   const res = createResourceTracker();
   const group = new THREE.Group();
   group.name = 'town4_downtown_hq';
@@ -1058,6 +1059,10 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
     { id: 't4_road_cross_w', kind: 'road', minX: -54, maxX: -6, minZ: 193, maxZ: 203 },
     { id: 't4_road_cross_e', kind: 'road', minX: 6, maxX: 61, minZ: 193, maxZ: 203 },
     { id: 't4_plaza_hq', kind: 'plaza', minX: -19, maxX: 19, minZ: 203, maxZ: 224, granite: true },
+    // Open Twin Flanking Boulevards past KYOTO GRAND HQ leading seamlessly South across z=258!
+    { id: 't4_road_hq_flank_w', kind: 'road', minX: -19, maxX: -12, minZ: 224, maxZ: 244 },
+    { id: 't4_road_hq_flank_e', kind: 'road', minX: 12, maxX: 19, minZ: 224, maxZ: 244 },
+    { id: 't4_road_south_collect', kind: 'road', minX: -19, maxX: 19, minZ: 244, maxZ: 258 },
   ];
 
   for (const r of roadRects) {
@@ -1110,6 +1115,14 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
   for (let x = 11; x <= 56; x += 5) {
     if (x <= 50) yellowMarks.push([x, 164, 2.6, 0.2]);
     yellowMarks.push([x, 198, 2.6, 0.22]);
+  }
+  // Lane dashes & crosswalk along South Metropolis Approach past KYOTO GRAND HQ!
+  for (let z = 226; z <= 242; z += 4.5) {
+    yellowMarks.push([-15.5, z, 0.2, 2.2]);
+    yellowMarks.push([15.5, z, 0.2, 2.2]);
+  }
+  for (let i = -7; i <= 7; i += 1) {
+    whiteMarks.push([i * 1.25, 256.4, 0.52, 2.0]);
   }
 
   const unitMarkGeo = res.trackGeo(new THREE.BoxGeometry(1, 0.012, 1));
@@ -1407,9 +1420,9 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
     [-52, 228, 1.2],
     [-44, 236, 1.15],
     [-28, 238, 1.2],
-    [-18, 244, 1.15],
-    [0, 248, 1.25],
-    [18, 244, 1.15],
+    [-24, 246, 1.15],
+    [-24, 254, 1.2],
+    [24, 246, 1.15],
     [32, 238, 1.2],
     [46, 232, 1.15],
     [50, 216, 1.15],
@@ -1451,6 +1464,9 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
   // Strict zero-overlap verification on all Town 4 parcels!
   assertNoParcelOverlaps(parcels, { label: 'town4DowntownHQ', throwOnOverlap: true });
 
+  // Mount Town 4 Expansion (Shinkansen Bullet-Train Viaduct, Twin 42m Skyscrapers, SW Solar Hub & 2 Stamps!)
+  const exp = mountTown4Expansion(group, mats, toonKit, colliders);
+
   return {
     townId: 'town4',
     group,
@@ -1461,6 +1477,9 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
     blockadeGate: gateBuild.handle,
     update(t: number, lamps: number, dt = 0.016) {
       const clampedLamps = Math.max(0.15, Math.min(1.4, lamps));
+
+      // 0. Update Town 4 Expansion (Live Shinkansen, Kyoto Taxis & Discovery Stamps)
+      exp.update(t, lamps);
 
       // 1. Update Officer Kato's Boom Gate
       gateBuild.handle.update(dt, t);
@@ -1507,6 +1526,7 @@ export function buildTown4DowntownHQ(mats: WorldMaterialPack, _toonKit: ToonKit)
       }
     },
     dispose() {
+      exp.dispose();
       res.dispose();
     },
   };

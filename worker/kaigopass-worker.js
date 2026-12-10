@@ -96,18 +96,132 @@ function isPlanActive(student) {
   return new Date(student.plan_expires_at) > new Date();
 }
 
+const DEFAULT_OWNED_OUTFITS = ["starter_trainee", "myanmar_longyi", "kyoto_student"];
+const DEFAULT_OWNED_EMOTES = ["wave", "bow", "cheer", "study_sit", "thumbs_up"];
+const PRO_BONUS_GEMS = 300;
+
+const GEM_PACK_AMOUNTS = {
+  gems_500: 500,
+  gems_1200: 1200,
+  gems_2800: 2800,
+};
+
+const COSMETIC_OUTFIT_RULES = {
+  starter_trainee: { tier: "free", coins: 0, gems: 0 },
+  myanmar_longyi: { tier: "free", coins: 0, gems: 0 },
+  kyoto_student: { tier: "free", coins: 0, gems: 0 },
+  konbini_clerk: { tier: "coins", coins: 450, gems: 0 },
+  sakura_yukata: { tier: "coins", coins: 800, gems: 0 },
+  kaigo_scrubs: { tier: "coins", coins: 950, gems: 0 },
+  ramen_happi: { tier: "coins", coins: 1200, gems: 0 },
+  sakura_shogun: { tier: "gems", coins: 0, gems: 450 },
+  cyber_neon_ramen: { tier: "gems", coins: 0, gems: 500 },
+  celestial_kitsune: { tier: "gems", coins: 0, gems: 600 },
+  golden_sensei: { tier: "pro_exclusive", coins: 0, gems: 550, proIncluded: true },
+  mochi_vip_suit: { tier: "gems", coins: 0, gems: 750 },
+};
+
+const COSMETIC_EMOTE_RULES = {
+  wave: { tier: "free", coins: 0, gems: 0 },
+  bow: { tier: "free", coins: 0, gems: 0 },
+  cheer: { tier: "free", coins: 0, gems: 0 },
+  study_sit: { tier: "free", coins: 0, gems: 0 },
+  thumbs_up: { tier: "free", coins: 0, gems: 0 },
+  ganbatte_pump: { tier: "coins", coins: 350, gems: 0 },
+  tea_sip: { tier: "coins", coins: 500, gems: 0 },
+  kanji_spin: { tier: "coins", coins: 700, gems: 0 },
+  huss_grind_flame: { tier: "gems", coins: 0, gems: 350 },
+  sakura_tornado: { tier: "gems", coins: 0, gems: 450 },
+  golden_torii: { tier: "pro_exclusive", coins: 0, gems: 450, proIncluded: true },
+  neon_boombox_dance: { tier: "gems", coins: 0, gems: 500 },
+  giant_mochi_summon: { tier: "gems", coins: 0, gems: 600 },
+  lightning_kanji_slash: { tier: "gems", coins: 0, gems: 650 },
+};
+
+let rpgSchemaMigrated = false;
+
+async function ensureRpgSchema(db) {
+  if (rpgSchemaMigrated || !db) return;
+  const alterStatements = [
+    "ALTER TABLE students ADD COLUMN gems INTEGER DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN coins INTEGER DEFAULT 500",
+    "ALTER TABLE students ADD COLUMN xp INTEGER DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN duel_wins INTEGER DEFAULT 0",
+    "ALTER TABLE students ADD COLUMN equipped_outfit TEXT DEFAULT 'starter_trainee'",
+    `ALTER TABLE students ADD COLUMN owned_outfits TEXT DEFAULT '["starter_trainee","myanmar_longyi","kyoto_student"]'`,
+    `ALTER TABLE students ADD COLUMN owned_emotes TEXT DEFAULT '["wave","bow","cheer","study_sit","thumbs_up"]'`,
+  ];
+  for (const sql of alterStatements) {
+    try {
+      await db.prepare(sql).run();
+    } catch (_) {
+      // Column already exists — safe idempotent migration
+    }
+  }
+  try {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS gem_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        student_phone TEXT NOT NULL,
+        delta_gems INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        ref_code TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+      )`
+    ).run();
+  } catch (_) {
+    // Table already exists
+  }
+  rpgSchemaMigrated = true;
+}
+
+function makePublicId(phone) {
+  const str = "kp-lb-v1:" + normalizePhone(phone);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return "kp_" + h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0").slice(0, 4);
+}
+
+function safeJsonArray(raw, fallback) {
+  try {
+    const parsed = JSON.parse(String(raw || ""));
+    if (Array.isArray(parsed)) {
+      const merged = new Set([...fallback, ...parsed.filter((x) => typeof x === "string")]);
+      return Array.from(merged);
+    }
+  } catch (_) {}
+  return [...fallback];
+}
+
 function formatStudentPublic(s) {
   const active = isPlanActive(s);
+  const ownedOutfits = safeJsonArray(s.owned_outfits, DEFAULT_OWNED_OUTFITS);
+  const ownedEmotes = safeJsonArray(s.owned_emotes, DEFAULT_OWNED_EMOTES);
+  if (active && !ownedOutfits.includes("golden_sensei")) ownedOutfits.push("golden_sensei");
+  if (active && !ownedEmotes.includes("golden_torii")) ownedEmotes.push("golden_torii");
   return {
     phone: s.phone,
+    public_id: makePublicId(s.phone),
     name: s.name,
     sector: s.sector,
     plan: active ? s.plan : "free",
     is_pro: active,
     plan_expires_at: s.plan_expires_at,
-    total_exams: s.total_exams,
-    best_score: s.best_score,
-    streak_days: s.streak_days,
+    total_exams: Number(s.total_exams ?? 0),
+    best_score: Number(s.best_score ?? 0),
+    streak_days: Number(s.streak_days ?? 1),
+    gems: Math.max(0, Number(s.gems ?? 0)),
+    coins: Math.max(0, Number(s.coins ?? 500)),
+    xp: Math.max(0, Number(s.xp ?? 0)),
+    duel_wins: Math.max(0, Number(s.duel_wins ?? 0)),
+    equipped_outfit: String(s.equipped_outfit || "starter_trainee"),
+    owned_outfits: ownedOutfits,
+    owned_emotes: ownedEmotes,
     created_at: s.created_at,
     last_active_at: s.last_active_at,
   };
@@ -913,6 +1027,317 @@ function stripEmojis(str) {
   return String(str || "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").trim();
 }
 
+// ===== FREE-PLAN SQLITE DURABLE OBJECT: KYOTO MULTIPLAYER ROOM (HIBERNATION API) =====
+const MAX_ROOM_PLAYERS = 24;
+
+function clampNum(val, min, max, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+
+export class KyotoRoomDO {
+  constructor(state, env) {
+    this.state = state;
+    this.ctx = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket upgrade", { status: 426, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const rawRoom = decodeURIComponent(url.pathname.slice("/ws/room/".length).split("/")[0] || "KYOTO-01");
+    const roomId = rawRoom.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24) || "KYOTO-01";
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+
+    const existingSockets = this.ctx.getWebSockets();
+    if (existingSockets.length >= MAX_ROOM_PLAYERS) {
+      server.accept();
+      try {
+        server.send(JSON.stringify({ t: "room_full", maxPlayers: MAX_ROOM_PLAYERS, roomId }));
+        server.close(4029, "room_full");
+      } catch (_) {}
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({
+      roomId,
+      joined: false,
+      id: "",
+      name: "Kyoto Trainee",
+      level: 1,
+      isPro: false,
+      outfitId: "starter_trainee",
+      x: 0,
+      y: 0,
+      z: 24,
+      yaw: 0,
+      spd: 0,
+      bike: false,
+      town: "town1",
+    });
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  broadcast(senderWs, payload, targetId = "") {
+    const encoded = JSON.stringify(payload);
+    for (const sock of this.ctx.getWebSockets()) {
+      if (sock === senderWs) continue;
+      let peer;
+      try {
+        peer = sock.deserializeAttachment();
+      } catch (_) {
+        continue;
+      }
+      if (!peer || !peer.joined || !peer.id) continue;
+      if (targetId && peer.id !== targetId) continue;
+      try {
+        sock.send(encoded);
+      } catch (_) {
+        // Stale socket cleaned up on close/error
+      }
+    }
+  }
+
+  async webSocketMessage(ws, message) {
+    if (typeof message !== "string" || message.length > 2048) return;
+    let msg;
+    try {
+      msg = JSON.parse(message);
+    } catch (_) {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+
+    const meta = ws.deserializeAttachment() || {
+      roomId: "KYOTO-01",
+      joined: false,
+      id: "",
+      name: "Kyoto Trainee",
+      level: 1,
+      isPro: false,
+      outfitId: "starter_trainee",
+      x: 0,
+      y: 0,
+      z: 24,
+      yaw: 0,
+      spd: 0,
+      bike: false,
+      town: "town1",
+    };
+
+    const type = String(msg.t || "");
+
+    if (type === "hello") {
+      const cleanId = String(msg.id || "").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 48) || randomCode("P", 6);
+      const cleanName = stripEmojis(String(msg.name || "Kyoto Trainee")).slice(0, 32) || "Kyoto Trainee";
+      const cleanOutfit = String(msg.outfitId || "starter_trainee").slice(0, 40);
+      const cleanTown = String(msg.town || "town1").slice(0, 16);
+
+      // Evict duplicate socket with same player ID (e.g. page reload)
+      for (const sock of this.ctx.getWebSockets()) {
+        if (sock === ws) continue;
+        try {
+          const other = sock.deserializeAttachment();
+          if (other && other.id === cleanId) {
+            sock.serializeAttachment({ ...other, joined: false, id: "" });
+            sock.close(1000, "replaced_session");
+          }
+        } catch (_) {}
+      }
+
+      const nextMeta = {
+        roomId: meta.roomId || "KYOTO-01",
+        joined: true,
+        id: cleanId,
+        name: cleanName,
+        level: Math.max(1, Math.min(60, Math.round(Number(msg.level || 1)))),
+        isPro: Boolean(msg.isPro),
+        outfitId: COSMETIC_OUTFIT_RULES[cleanOutfit] ? cleanOutfit : "starter_trainee",
+        x: clampNum(msg.x, -420, 420, 0),
+        y: clampNum(msg.y, -10, 80, 0),
+        z: clampNum(msg.z, -120, 480, 24),
+        yaw: clampNum(msg.yaw, -10, 10, 0),
+        spd: 0,
+        bike: Boolean(msg.bike),
+        town: cleanTown,
+      };
+      ws.serializeAttachment(nextMeta);
+
+      const peers = [];
+      for (const sock of this.ctx.getWebSockets()) {
+        if (sock === ws) continue;
+        try {
+          const p = sock.deserializeAttachment();
+          if (p && p.joined && p.id && p.id !== cleanId) {
+            peers.push({
+              id: p.id,
+              name: p.name,
+              level: p.level,
+              isPro: p.isPro,
+              outfitId: p.outfitId,
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              yaw: p.yaw,
+              spd: p.spd,
+              bike: p.bike,
+              town: p.town,
+            });
+          }
+        } catch (_) {}
+      }
+
+      try {
+        ws.send(JSON.stringify({ t: "welcome", roomId: nextMeta.roomId, selfId: cleanId, peers }));
+      } catch (_) {}
+
+      this.broadcast(ws, {
+        t: "join",
+        player: {
+          id: nextMeta.id,
+          name: nextMeta.name,
+          level: nextMeta.level,
+          isPro: nextMeta.isPro,
+          outfitId: nextMeta.outfitId,
+          x: nextMeta.x,
+          y: nextMeta.y,
+          z: nextMeta.z,
+          yaw: nextMeta.yaw,
+          spd: nextMeta.spd,
+          bike: nextMeta.bike,
+          town: nextMeta.town,
+        },
+      });
+      return;
+    }
+
+    if (!meta.joined || !meta.id) return;
+
+    if (type === "move") {
+      meta.x = clampNum(msg.x, -420, 420, meta.x);
+      meta.y = clampNum(msg.y, -10, 80, meta.y);
+      meta.z = clampNum(msg.z, -120, 480, meta.z);
+      meta.yaw = clampNum(msg.yaw, -10, 10, meta.yaw);
+      meta.spd = clampNum(msg.spd, 0, 40, 0);
+      meta.bike = Boolean(msg.bike);
+      if (msg.town) meta.town = String(msg.town).slice(0, 16);
+      ws.serializeAttachment(meta);
+
+      this.broadcast(ws, {
+        t: "move",
+        id: meta.id,
+        x: meta.x,
+        y: meta.y,
+        z: meta.z,
+        yaw: meta.yaw,
+        spd: meta.spd,
+        bike: meta.bike,
+        town: meta.town,
+      });
+      return;
+    }
+
+    if (type === "emote") {
+      const emoteId = String(msg.emoteId || "").slice(0, 40);
+      if (!emoteId || !COSMETIC_EMOTE_RULES[emoteId]) return;
+      this.broadcast(ws, { t: "emote", id: meta.id, emoteId });
+      return;
+    }
+
+    if (type === "outfit") {
+      const outfitId = String(msg.outfitId || "").slice(0, 40);
+      if (!outfitId || !COSMETIC_OUTFIT_RULES[outfitId]) return;
+      meta.outfitId = outfitId;
+      ws.serializeAttachment(meta);
+      this.broadcast(ws, { t: "outfit", id: meta.id, outfitId });
+      return;
+    }
+
+    if (type === "duel_invite") {
+      const targetId = String(msg.targetId || "").slice(0, 48);
+      const duelId = String(msg.duelId || "").slice(0, 48);
+      const seed = Math.round(Number(msg.seed || 1));
+      if (!duelId) return;
+      this.broadcast(
+        ws,
+        {
+          t: "duel_invite",
+          fromId: meta.id,
+          fromName: meta.name,
+          fromLevel: meta.level,
+          fromOutfitId: meta.outfitId,
+          targetId,
+          duelId,
+          seed,
+        },
+        targetId
+      );
+      return;
+    }
+
+    if (type === "duel_accept") {
+      const duelId = String(msg.duelId || "").slice(0, 48);
+      if (!duelId) return;
+      this.broadcast(ws, { t: "duel_accept", fromId: meta.id, fromName: meta.name, duelId });
+      return;
+    }
+
+    if (type === "duel_score") {
+      const duelId = String(msg.duelId || "").slice(0, 48);
+      if (!duelId) return;
+      this.broadcast(ws, {
+        t: "duel_score",
+        fromId: meta.id,
+        duelId,
+        score: Math.max(0, Math.min(10000, Math.round(Number(msg.score || 0)))),
+        done: Boolean(msg.done),
+      });
+      return;
+    }
+
+    if (type === "trophy") {
+      const winnerId = String(msg.winnerId || meta.id).slice(0, 48);
+      this.broadcast(ws, { t: "trophy", fromId: meta.id, winnerId });
+    }
+  }
+
+  handleLeave(ws) {
+    let meta = null;
+    try {
+      meta = ws.deserializeAttachment();
+    } catch (_) {}
+    if (meta && meta.joined && meta.id) {
+      try {
+        ws.serializeAttachment({ ...meta, joined: false });
+      } catch (_) {}
+      this.broadcast(ws, { t: "leave", id: meta.id });
+    }
+  }
+
+  async webSocketClose(ws, code, reason) {
+    this.handleLeave(ws);
+    try {
+      ws.close(code || 1000, reason || "closed");
+    } catch (_) {}
+  }
+
+  async webSocketError(ws) {
+    this.handleLeave(ws);
+    try {
+      ws.close(1011, "error");
+    } catch (_) {}
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -924,6 +1349,21 @@ export default {
     const db = env.DB;
 
     try {
+      // 0. Free-Plan WebSocket Multiplayer Room Routing (/ws/room/:roomId)
+      if (path.startsWith("/ws/room/")) {
+        if (!env.KYOTO_ROOM) {
+          return json({ ok: false, error: "Multiplayer room binding not configured" }, 503);
+        }
+        const rawRoom = decodeURIComponent(path.slice("/ws/room/".length).split("/")[0] || "KYOTO-01");
+        const roomId = rawRoom.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 24) || "KYOTO-01";
+        const id = env.KYOTO_ROOM.idFromName(roomId);
+        const stub = env.KYOTO_ROOM.get(id);
+        return stub.fetch(request);
+      }
+
+      // Ensure RPG/Gems/Cosmetics D1 schema columns exist (runs once per cold isolate)
+      await ensureRpgSchema(db);
+
       // 1. Health Check
       if (path === "/api/health" && request.method === "GET") {
         const ping = await db.prepare("SELECT 1 AS ok").first();
@@ -933,7 +1373,9 @@ export default {
           region: "APAC",
           db_ok: Boolean(ping?.ok),
           grader_version: "rubric-engine-v2",
+          multiplayer_version: "kyoto-do-v1",
           has_ai_binding: Boolean(env.AI),
+          has_kyoto_room: Boolean(env.KYOTO_ROOM),
           ts: nowIso(),
         });
       }
@@ -1042,6 +1484,179 @@ export default {
         });
       }
 
+      // 4b. Public Top-100 Leaderboard (Real Students from D1, zero phone PII exposed)
+      if (path === "/api/leaderboard" && request.method === "GET") {
+        const rows = await db.prepare(
+          "SELECT phone, name, sector, plan, plan_expires_at, COALESCE(xp, 0) AS xp, COALESCE(duel_wins, 0) AS duel_wins, COALESCE(equipped_outfit, 'starter_trainee') AS equipped_outfit FROM students ORDER BY COALESCE(xp, 0) DESC, COALESCE(duel_wins, 0) DESC LIMIT 100"
+        ).all();
+        const entries = (rows.results || []).map((r) => ({
+          id: makePublicId(r.phone),
+          name: stripEmojis(r.name || "Kyoto Trainee") || "Kyoto Trainee",
+          sector: String(r.sector || "kaigo_skills"),
+          xp: Math.max(0, Number(r.xp || 0)),
+          duel_wins: Math.max(0, Number(r.duel_wins || 0)),
+          equipped_outfit: String(r.equipped_outfit || "starter_trainee"),
+          is_pro: isPlanActive(r),
+        }));
+        return json({ ok: true, entries });
+      }
+
+      // 4c. Student RPG Sync (XP, Coins, Duel Wins, Outfit & Free/Coin Inventory)
+      if (path === "/api/student/sync-rpg" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const tok = request.headers.get("X-Student-Token") || "";
+        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+        const expected = await makeStudentToken(phone, stu.pin_hash);
+        if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
+
+        const activePro = isPlanActive(stu);
+        const nextXp = Math.max(
+          Number(stu.xp || 0),
+          Math.min(500000, Math.round(Number(body.xp ?? stu.xp ?? 0)))
+        );
+        const nextDuelWins = Math.max(
+          Number(stu.duel_wins || 0),
+          Math.min(10000, Math.round(Number(body.duel_wins ?? stu.duel_wins ?? 0)))
+        );
+        const nextCoins = body.coins !== undefined && Number.isFinite(Number(body.coins))
+          ? Math.max(0, Math.min(1000000, Math.round(Number(body.coins))))
+          : Number(stu.coins ?? 500);
+
+        const serverOutfits = new Set(safeJsonArray(stu.owned_outfits, DEFAULT_OWNED_OUTFITS));
+        if (Array.isArray(body.owned_outfits)) {
+          for (const oid of body.owned_outfits) {
+            const rule = COSMETIC_OUTFIT_RULES[oid];
+            if (rule && (rule.tier === "free" || rule.tier === "coins" || (rule.proIncluded && activePro))) {
+              serverOutfits.add(oid);
+            }
+          }
+        }
+
+        const serverEmotes = new Set(safeJsonArray(stu.owned_emotes, DEFAULT_OWNED_EMOTES));
+        if (Array.isArray(body.owned_emotes)) {
+          for (const eid of body.owned_emotes) {
+            const rule = COSMETIC_EMOTE_RULES[eid];
+            if (rule && (rule.tier === "free" || rule.tier === "coins" || (rule.proIncluded && activePro))) {
+              serverEmotes.add(eid);
+            }
+          }
+        }
+
+        const reqOutfit = String(body.equipped_outfit || stu.equipped_outfit || "starter_trainee");
+        const reqOutfitRule = COSMETIC_OUTFIT_RULES[reqOutfit];
+        const canEquip = Boolean(
+          reqOutfitRule &&
+          (serverOutfits.has(reqOutfit) || reqOutfitRule.tier === "free" || (reqOutfitRule.proIncluded && activePro))
+        );
+        const nextEquipped = canEquip ? reqOutfit : String(stu.equipped_outfit || "starter_trainee");
+
+        await db.prepare(
+          "UPDATE students SET xp = ?, coins = ?, duel_wins = ?, equipped_outfit = ?, owned_outfits = ?, owned_emotes = ?, last_active_at = ? WHERE phone = ?"
+        ).bind(
+          nextXp,
+          nextCoins,
+          nextDuelWins,
+          nextEquipped,
+          JSON.stringify(Array.from(serverOutfits)),
+          JSON.stringify(Array.from(serverEmotes)),
+          nowIso(),
+          phone
+        ).run();
+
+        const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        return json({ ok: true, student: formatStudentPublic(updated) });
+      }
+
+      // 4d. Server-Authoritative Cosmetic Purchase (Atomic Coins / KP Gems Deduction)
+      if (path === "/api/student/buy-cosmetic" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone);
+        const kind = body.kind === "emote" ? "emote" : "outfit";
+        const itemId = String(body.item_id || "").trim();
+        const tok = request.headers.get("X-Student-Token") || "";
+
+        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+        const expected = await makeStudentToken(phone, stu.pin_hash);
+        if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
+
+        const rulesMap = kind === "emote" ? COSMETIC_EMOTE_RULES : COSMETIC_OUTFIT_RULES;
+        const rule = rulesMap[itemId];
+        if (!rule) return json({ ok: false, error: "Cosmetic item not found" }, 404);
+
+        const activePro = isPlanActive(stu);
+        const ownedList = kind === "emote"
+          ? safeJsonArray(stu.owned_emotes, DEFAULT_OWNED_EMOTES)
+          : safeJsonArray(stu.owned_outfits, DEFAULT_OWNED_OUTFITS);
+
+        const alreadyOwned =
+          ownedList.includes(itemId) ||
+          rule.tier === "free" ||
+          Boolean(rule.proIncluded && activePro);
+
+        if (alreadyOwned) {
+          if (kind === "outfit" && body.auto_equip !== false) {
+            await db.prepare("UPDATE students SET equipped_outfit = ?, last_active_at = ? WHERE phone = ?")
+              .bind(itemId, nowIso(), phone).run();
+          }
+          const latest = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+          const pub = formatStudentPublic(latest);
+          return json({
+            ok: true,
+            already_owned: true,
+            student: pub,
+            gems: pub.gems,
+            coins: pub.coins,
+            owned_outfits: pub.owned_outfits,
+            owned_emotes: pub.owned_emotes,
+          });
+        }
+
+        const nextOwned = [...ownedList, itemId];
+        const colName = kind === "emote" ? "owned_emotes" : "owned_outfits";
+        const ts = nowIso();
+
+        if (rule.gems > 0) {
+          const sql = kind === "outfit" && body.auto_equip !== false
+            ? `UPDATE students SET gems = COALESCE(gems, 0) - ?, ${colName} = ?, equipped_outfit = ?, last_active_at = ? WHERE phone = ? AND COALESCE(gems, 0) >= ?`
+            : `UPDATE students SET gems = COALESCE(gems, 0) - ?, ${colName} = ?, last_active_at = ? WHERE phone = ? AND COALESCE(gems, 0) >= ?`;
+          const binds = kind === "outfit" && body.auto_equip !== false
+            ? [rule.gems, JSON.stringify(nextOwned), itemId, ts, phone, rule.gems]
+            : [rule.gems, JSON.stringify(nextOwned), ts, phone, rule.gems];
+          const res = await db.prepare(sql).bind(...binds).run();
+          if (!res?.meta?.changes) {
+            return json({ ok: false, error: "KP Gems မလုံလောက်သေးပါ။ KBZPay ဖြင့် Gems ဖြည့်သွင်းနိုင်ပါသည်။" }, 402);
+          }
+          await db.prepare(
+            "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
+          ).bind(phone, -rule.gems, `buy_${kind}`, itemId, ts).run();
+        } else if (rule.coins > 0) {
+          const sql = kind === "outfit" && body.auto_equip !== false
+            ? `UPDATE students SET coins = COALESCE(coins, 0) - ?, ${colName} = ?, equipped_outfit = ?, last_active_at = ? WHERE phone = ? AND COALESCE(coins, 0) >= ?`
+            : `UPDATE students SET coins = COALESCE(coins, 0) - ?, ${colName} = ?, last_active_at = ? WHERE phone = ? AND COALESCE(coins, 0) >= ?`;
+          const binds = kind === "outfit" && body.auto_equip !== false
+            ? [rule.coins, JSON.stringify(nextOwned), itemId, ts, phone, rule.coins]
+            : [rule.coins, JSON.stringify(nextOwned), ts, phone, rule.coins];
+          const res = await db.prepare(sql).bind(...binds).run();
+          if (!res?.meta?.changes) {
+            return json({ ok: false, error: "ဒင်္ဂါး (¥) မလုံလောက်သေးပါ။ 1v1 Quiz Battle သို့မဟုတ် Quest များကစား၍ စုဆောင်းပါ။" }, 402);
+          }
+        }
+
+        const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const pub = formatStudentPublic(updated);
+        return json({
+          ok: true,
+          student: pub,
+          gems: pub.gems,
+          coins: pub.coins,
+          owned_outfits: pub.owned_outfits,
+          owned_emotes: pub.owned_emotes,
+        });
+      }
+
       // 5. Save Exam Attempt
       if (path === "/api/exams/attempt" && request.method === "POST") {
         const body = await request.json();
@@ -1092,12 +1707,15 @@ export default {
           "INSERT INTO payments (order_code, student_phone, student_name, plan_id, amount_mmk, kpay_tx_id, sender_name, slip_image, is_duplicate_tx, status, admin_note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)"
         ).bind(orderCode, phone, name, planId, amountMmk, kpayTxId, senderName, slipImage, isDup, ts).run();
 
+        const isGemPack = Boolean(GEM_PACK_AMOUNTS[planId]);
         return json({
           ok: true,
           order_code: orderCode,
           status: "pending",
           is_duplicate_tx: Boolean(isDup),
-          message_my: "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး Pro အကောင့် ဖွင့်ပေးပါမည်။",
+          message_my: isGemPack
+            ? "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး KP Gems များ ထည့်သွင်းပေးပါမည်။"
+            : "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး Pro အကောင့် ဖွင့်ပေးပါမည်။",
         });
       }
 
@@ -1386,7 +2004,7 @@ Student answer: ${userText}`
           });
         }
 
-        // Approve / Reject Payment Slip
+        // Approve / Reject Payment Slip (Supports BOTH Pro Passes +300 Bonus Gems AND KP Gem Packs!)
         if (path === "/api/admin/payments/review" && request.method === "POST") {
           const body = await request.json();
           const orderCode = String(body.order_code || "");
@@ -1395,26 +2013,76 @@ Student answer: ${userText}`
           const pay = await db.prepare("SELECT * FROM payments WHERE order_code = ?").bind(orderCode).first();
           if (!pay) return json({ ok: false, error: "Order not found" }, 404);
 
+          const wasAlreadyApproved = pay.status === "approved";
           const ts = nowIso();
           await db.prepare("UPDATE payments SET status = ?, admin_note = ?, reviewed_at = ? WHERE order_code = ?")
             .bind(action, adminNote, ts, orderCode).run();
 
-          if (action === "approved") {
-            const days = planDays(pay.plan_id);
+          let gemsAwarded = 0;
+          if (action === "approved" && !wasAlreadyApproved) {
+            const gemPackAmount = GEM_PACK_AMOUNTS[pay.plan_id] || 0;
             const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(pay.student_phone).first();
-            if (stu) {
-              const newExp = addDaysIso(days, stu.plan_expires_at);
-              await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
-                .bind(pay.plan_id, newExp, ts, pay.student_phone).run();
-            } else {
-              const pinHash = await sha256("stu-pin:" + pay.student_phone + ":1234");
-              const newExp = addDaysIso(days);
+
+            if (gemPackAmount > 0) {
+              gemsAwarded = gemPackAmount;
+              if (stu) {
+                await db.prepare("UPDATE students SET gems = COALESCE(gems, 0) + ?, last_active_at = ? WHERE phone = ?")
+                  .bind(gemPackAmount, ts, pay.student_phone).run();
+              } else {
+                const pinHash = await sha256("stu-pin:" + pay.student_phone + ":1234");
+                await db.prepare(
+                  "INSERT INTO students (phone, name, pin_hash, sector, plan, plan_expires_at, total_exams, best_score, streak_days, gems, created_at, last_active_at) VALUES (?, ?, ?, 'kaigo_skills', 'free', NULL, 0, 0, 1, ?, ?, ?)"
+                ).bind(pay.student_phone, pay.student_name, pinHash, gemPackAmount, ts, ts).run();
+              }
               await db.prepare(
-                "INSERT INTO students (phone, name, pin_hash, sector, plan, plan_expires_at, total_exams, best_score, streak_days, created_at, last_active_at) VALUES (?, ?, ?, 'kaigo_skills', ?, ?, 0, 0, 1, ?, ?)"
-              ).bind(pay.student_phone, pay.student_name, pinHash, pay.plan_id, newExp, ts, ts).run();
+                "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
+              ).bind(pay.student_phone, gemPackAmount, `kpay_${pay.plan_id}`, orderCode, ts).run();
+            } else {
+              // Pro Pass approval ALSO awards +300 bonus KP Gems automatically!
+              const days = planDays(pay.plan_id);
+              gemsAwarded = PRO_BONUS_GEMS;
+              if (stu) {
+                const newExp = addDaysIso(days, stu.plan_expires_at);
+                await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, gems = COALESCE(gems, 0) + ?, last_active_at = ? WHERE phone = ?")
+                  .bind(pay.plan_id, newExp, PRO_BONUS_GEMS, ts, pay.student_phone).run();
+              } else {
+                const pinHash = await sha256("stu-pin:" + pay.student_phone + ":1234");
+                const newExp = addDaysIso(days);
+                await db.prepare(
+                  "INSERT INTO students (phone, name, pin_hash, sector, plan, plan_expires_at, total_exams, best_score, streak_days, gems, created_at, last_active_at) VALUES (?, ?, ?, 'kaigo_skills', ?, ?, 0, 0, 1, ?, ?, ?)"
+                ).bind(pay.student_phone, pay.student_name, pinHash, pay.plan_id, newExp, PRO_BONUS_GEMS, ts, ts).run();
+              }
+              await db.prepare(
+                "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
+              ).bind(pay.student_phone, PRO_BONUS_GEMS, `pro_bonus_${pay.plan_id}`, orderCode, ts).run();
             }
           }
-          return json({ ok: true, order_code: orderCode, status: action });
+          return json({ ok: true, order_code: orderCode, status: action, gems_awarded: gemsAwarded });
+        }
+
+        // Admin 1-Tap Grant / Adjust Student KP Gems
+        if (path === "/api/admin/grant-gems" && request.method === "POST") {
+          const body = await request.json();
+          const phone = normalizePhone(body.phone);
+          const delta = Math.max(-100000, Math.min(100000, Math.round(Number(body.delta_gems || 0))));
+          const reason = stripEmojis(String(body.reason || "admin_grant")).slice(0, 64) || "admin_grant";
+          if (phone.length < 7 || delta === 0) {
+            return json({ ok: false, error: "Valid student phone and non-zero delta_gems required" }, 400);
+          }
+          const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+          if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+
+          const ts = nowIso();
+          await db.prepare(
+            "UPDATE students SET gems = MAX(0, COALESCE(gems, 0) + ?), last_active_at = ? WHERE phone = ?"
+          ).bind(delta, ts, phone).run();
+          await db.prepare(
+            "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, 'admin', ?)"
+          ).bind(phone, delta, reason, ts).run();
+
+          const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+          const pub = formatStudentPublic(updated);
+          return json({ ok: true, phone, gems: pub.gems, student: pub });
         }
 
         // Manual Student Plan Grant / Revoke

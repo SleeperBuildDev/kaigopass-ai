@@ -18,6 +18,8 @@ import {
   type TownBuildResult,
   type TownChunkModule,
 } from '../worldTypes';
+import { mountTown1Expansion } from './town1Expansion';
+import { mountTown1Landmarks } from '../town1Landmarks';
 
 // ============================================================================
 // Geometry & Transform Helpers
@@ -1440,6 +1442,10 @@ function buildTown1RoadsAndStreetscape(ctx: Town1Context): PetalAnimState {
   addRoad('road_north_w', -55.0, -4.2, 44.0, 51.0);
   addRoad('road_north_e', 4.2, 55.0, 44.0, 51.0);
 
+  // Open North Park & Morning Market Connector Avenues (z: 20.42..44.0, ZERO overlap with buildings/aprons!)
+  addRoad('road_park_nw_link', -36.0, -30.0, 20.42, 44.0, 'road', ctx.mats.wetCobblestone);
+  addRoad('road_market_ne_link', 30.0, 36.0, 20.42, 44.0, 'road', ctx.mats.wetCobblestone);
+
   // North & South Riverside Wet-Cobblestone Promenades
   addRoad('plaza_prom_nw', -56.0, -4.2, 51.0, 55.3, 'plaza', ctx.mats.wetCobblestone);
   addRoad('plaza_prom_ne', 4.2, 56.0, 51.0, 55.3, 'plaza', ctx.mats.wetCobblestone);
@@ -1511,6 +1517,12 @@ function buildTown1RoadsAndStreetscape(ctx: Town1Context): PetalAnimState {
       }
     }
   }
+  // White Zebra Crosswalks highlighting the North Park (x=-33) & Morning Market (x=+33) avenues!
+  for (const ax of [-33.0, 33.0]) {
+    for (let sx = ax - 2.3; sx <= ax + 2.3; sx += 0.92) {
+      markVox.box(sx, OW_Y.ROAD_MARKING - 0.004, 43.1, 0.46, 0.01, 1.45, '#E7E4DC');
+    }
+  }
   const markMesh = markVox.mesh(ctx.toonKit, { outline: false });
   markMesh.receiveShadow = true;
   ctx.ownedGeos.push(markMesh.geometry);
@@ -1520,11 +1532,11 @@ function buildTown1RoadsAndStreetscape(ctx: Town1Context): PetalAnimState {
   // 4. Instanced Sakura & Weeping Willow Trees (Lush Riverside Canopy!)
   // --------------------------------------------------------------------------
   const sakuraPositions: ReadonlyArray<[number, number, number]> = [
-    // North Gateway pocket grove
-    [-9.2, 24.0, 1.15],
-    [9.4, 24.2, 1.12],
-    [-31.5, 25.5, 1.2],
-    [31.5, 25.5, 1.18],
+    // North Gateway pocket grove (clear of NW/NE Park Avenues AND Boutique/Sky Leaderboard Entrance Plazas!)
+    [-8.6, 28.6, 1.1],
+    [8.6, 28.6, 1.1],
+    [-27.2, 25.5, 1.16],
+    [27.2, 25.5, 1.16],
     [-55.5, 29.0, 1.15],
     [55.0, 29.5, 1.15],
     // North & South Kamo Riverside overhanging cherry trees!
@@ -1738,10 +1750,10 @@ function buildTown1RoadsAndStreetscape(ctx: Town1Context): PetalAnimState {
   const poleLines: ReadonlyArray<ReadonlyArray<[number, number]>> = [
     [
       [-55.5, 42.8],
-      [-31.0, 42.8],
+      [-37.2, 42.8],
       [-6.2, 42.8],
       [6.2, 42.8],
-      [31.0, 42.8],
+      [37.2, 42.8],
       [55.5, 42.8],
     ],
     [
@@ -1973,8 +1985,15 @@ export function buildTown1Riverside(mats: WorldMaterialPack, toonKit: ToonKit): 
   // Strict Zero-Overlap Parcel Audit!
   assertNoParcelOverlaps(ctx.parcels, { label: 'town1', throwOnOverlap: true });
 
+  // Mount Town 1 Expansion (NW Sakura Lake Park, NE Morning Market, Mirror Lake, 4 FREE Stamps & street craft!)
+  const exp = mountTown1Expansion(group, mats, toonKit, ctx.colliders);
+  // Mount Iconic Town 1 Entrance Landmarks (Style & Emote Boutique + 36m Sky-High 3D Leaderboard Monument!)
+  const entranceLandmarks = mountTown1Landmarks(group, mats, toonKit, ctx.colliders);
+
   const update = (t: number, lamps: number) => {
     mats.updateWater(t, lamps);
+    exp.update(t, lamps);
+    entranceLandmarks.update(t, lamps);
 
     // Smooth lamp halo intensity matching day/night cycle
     const haloOpacity = 0.16 + Math.max(0, Math.min(1, lamps)) * 0.58;
@@ -2058,6 +2077,8 @@ export function buildTown1Riverside(mats: WorldMaterialPack, toonKit: ToonKit): 
   update(0, 0.35);
 
   const dispose = () => {
+    entranceLandmarks.dispose();
+    exp.dispose();
     for (const s of ctx.signs) s.dispose();
     for (const g of ctx.ownedGeos) g.dispose();
     for (const m of ctx.ownedMats) m.dispose();

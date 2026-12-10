@@ -23,6 +23,7 @@ import {
   type ParcelBox,
   type TownBuildResult,
 } from '../worldTypes';
+import { mountTown5Expansion } from './town5Expansion';
 
 function seededRand(seed: number): () => number {
   let s = seed | 0;
@@ -948,7 +949,7 @@ function buildMountainStaircase(
 /**
  * Main Lazy Chunk Builder for PRO Town 5 — Arashiyama Pagoda Mountain & Shrine.
  */
-export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: ToonKit): TownBuildResult {
+export function buildTown5PagodaMountain(mats: WorldMaterialPack, toonKit: ToonKit): TownBuildResult {
   const res = createResourceTracker();
   const group = new THREE.Group();
   group.name = 'town5_pagoda_mountain';
@@ -977,39 +978,39 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
   // Exact match to getTownGroundY('town5', x, z)!
   const wallTexMat = makeScaledMat(mats.mossyCanalWall, 10, 2, res);
 
-  // Terrace 1 plateau (x: 96..134, z: 170..256, earth top at 2.32 = TERRACE_1 - 0.08)
-  group.add(makeSlab(96, 134, 170, 256, OW_Y.TERRACE_1 - 0.08, 2.52, mountainMat, res, true));
+  // Terrace 1 plateau (x: 96..134, z: 170..258, earth top at 2.32 = TERRACE_1 - 0.08 — flush to z=258 expansion!)
+  group.add(makeSlab(96, 134, 170, 258, OW_Y.TERRACE_1 - 0.08, 2.52, mountainMat, res, true));
   // West mossy retaining walls for Terrace 1 (split cleanly around Stairway 1 z=194..202!)
   group.add(makeSlab(95.2, 96.2, 170, 194, OW_Y.TERRACE_1 + 0.12, 2.7, wallTexMat, res, true));
-  group.add(makeSlab(95.2, 96.2, 202, 256, OW_Y.TERRACE_1 + 0.12, 2.7, wallTexMat, res, true));
+  group.add(makeSlab(95.2, 96.2, 202, 258, OW_Y.TERRACE_1 + 0.12, 2.7, wallTexMat, res, true));
   group.add(makeSlab(95.2, 134, 169.4, 170.4, OW_Y.TERRACE_1 + 0.12, 2.7, wallTexMat, res, true));
   colliders.push(
     { id: 't5_ret_t1_wn', type: 'box', minX: 94.8, maxX: 96.3, minZ: 169.5, maxZ: 193.6 },
-    { id: 't5_ret_t1_ws', type: 'box', minX: 94.8, maxX: 96.3, minZ: 202.4, maxZ: 256.0 },
+    { id: 't5_ret_t1_ws', type: 'box', minX: 94.8, maxX: 96.3, minZ: 202.4, maxZ: 258.0 },
     { id: 't5_ret_t1_n', type: 'box', minX: 94.8, maxX: 134.0, minZ: 169.0, maxZ: 170.6 },
   );
 
-  // Terrace 2 plateau (x: 134..156, z: 170..256, earth top at 5.12 = TERRACE_2 - 0.08)
-  group.add(makeSlab(134, 156, 170, 256, OW_Y.TERRACE_2 - 0.08, 2.95, mountainMat, res, true));
+  // Terrace 2 plateau (x: 134..156, z: 170..258, earth top at 5.12 = TERRACE_2 - 0.08 — flush to z=258 expansion!)
+  group.add(makeSlab(134, 156, 170, 258, OW_Y.TERRACE_2 - 0.08, 2.95, mountainMat, res, true));
   // West mossy retaining walls for Terrace 2 (split cleanly around Stairway 2 z=194..202!)
   group.add(makeSlab(133.2, 134.2, 170, 194, OW_Y.TERRACE_2 + 0.12, 3.1, wallTexMat, res, true));
-  group.add(makeSlab(133.2, 134.2, 202, 256, OW_Y.TERRACE_2 + 0.12, 3.1, wallTexMat, res, true));
+  group.add(makeSlab(133.2, 134.2, 202, 258, OW_Y.TERRACE_2 + 0.12, 3.1, wallTexMat, res, true));
   group.add(makeSlab(133.2, 156, 169.4, 170.4, OW_Y.TERRACE_2 + 0.12, 5.5, wallTexMat, res, true));
   colliders.push(
     { id: 't5_ret_t2_wn', type: 'box', minX: 132.8, maxX: 134.3, minZ: 169.5, maxZ: 193.6 },
-    { id: 't5_ret_t2_ws', type: 'box', minX: 132.8, maxX: 134.3, minZ: 202.4, maxZ: 256.0 },
+    { id: 't5_ret_t2_ws', type: 'box', minX: 132.8, maxX: 134.3, minZ: 202.4, maxZ: 258.0 },
     { id: 't5_ret_t2_n', type: 'box', minX: 132.8, maxX: 156.0, minZ: 169.0, maxZ: 170.6 },
   );
 
-  // Terrace 3 Summit plateau (x: 156..176, z: 170..256, earth top at 8.32 = TERRACE_3 - 0.08)
-  group.add(makeSlab(156, 176, 170, 256, OW_Y.TERRACE_3 - 0.08, 3.4, mountainMat, res, true));
+  // Terrace 3 Summit plateau (x: 156..176, z: 170..258, earth top at 8.32 = TERRACE_3 - 0.08 — flush to x=176 & z=258!)
+  group.add(makeSlab(156, 176, 170, 258, OW_Y.TERRACE_3 - 0.08, 3.4, mountainMat, res, true));
   // Dramatic West Fortress Retaining Walls for Summit (split around Stairway 3 z=194..202!)
   group.add(makeSlab(155.2, 156.2, 170, 194, OW_Y.TERRACE_3 + 0.14, 3.55, wallTexMat, res, true));
-  group.add(makeSlab(155.2, 156.2, 202, 256, OW_Y.TERRACE_3 + 0.14, 3.55, wallTexMat, res, true));
+  group.add(makeSlab(155.2, 156.2, 202, 258, OW_Y.TERRACE_3 + 0.14, 3.55, wallTexMat, res, true));
   group.add(makeSlab(155.2, 176, 169.4, 170.4, OW_Y.TERRACE_3 + 0.14, 8.7, wallTexMat, res, true));
   colliders.push(
     { id: 't5_ret_t3_wn', type: 'box', minX: 154.8, maxX: 156.3, minZ: 169.5, maxZ: 193.6 },
-    { id: 't5_ret_t3_ws', type: 'box', minX: 154.8, maxX: 156.3, minZ: 202.4, maxZ: 256.0 },
+    { id: 't5_ret_t3_ws', type: 'box', minX: 154.8, maxX: 156.3, minZ: 202.4, maxZ: 258.0 },
     { id: 't5_ret_t3_n', type: 'box', minX: 154.8, maxX: 176.0, minZ: 169.0, maxZ: 170.6 },
   );
 
@@ -1029,11 +1030,12 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
     y: number;
     zen?: boolean;
   }> = [
-    // Level 0 Base Valley Paths (y = 0.00, exact edge-to-edge seams x=61 & z=137)
+    // Level 0 Base Valley Paths (y = 0.00, exact edge-to-edge seams x=61, z=137 & South Maple Valley z=258!)
     { id: 't5_road_west_entry', kind: 'road', minX: 61, maxX: 90, minZ: 193, maxZ: 203, y: OW_Y.ROAD_BED },
     { id: 't5_road_north_entry', kind: 'road', minX: 115, maxX: 123, minZ: 137, maxZ: 162, y: OW_Y.ROAD_BED },
     { id: 't5_road_valley_ew', kind: 'road', minX: 66, maxX: 115, minZ: 154, maxZ: 162, y: OW_Y.ROAD_BED },
     { id: 't5_road_valley_ns', kind: 'road', minX: 66, maxX: 74, minZ: 162, maxZ: 193, y: OW_Y.ROAD_BED },
+    { id: 't5_road_south_maple', kind: 'road', minX: 69, maxX: 75, minZ: 203, maxZ: 258, y: OW_Y.ROAD_BED },
     // Level 0 Building Entry Aprons (y = OW_Y.SIDEWALK = 0.14)
     { id: 't5_sw_lodge', kind: 'plaza', minX: 75.5, maxX: 88.5, minZ: 185.3, maxZ: 193, y: OW_Y.SIDEWALK },
     { id: 't5_sw_watch', kind: 'plaza', minX: 77, maxX: 87, minZ: 203, maxZ: 213.2, y: OW_Y.SIDEWALK },
@@ -1041,16 +1043,18 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
     { id: 't5_path_t1_main', kind: 'road', minX: 96, maxX: 128, minZ: 194, maxZ: 202, y: OW_Y.TERRACE_1 },
     { id: 't5_path_t1_tea', kind: 'plaza', minX: 111, maxX: 119, minZ: 188.8, maxZ: 194, y: OW_Y.TERRACE_1 },
     { id: 't5_path_t1_dojo', kind: 'plaza', minX: 111, maxX: 119, minZ: 202, maxZ: 210.2, y: OW_Y.TERRACE_1 },
-    // Level 2 Shrine & 3 AM Secret Clearing Paths (y = TERRACE_2 = 5.20)
+    // Level 2 Shrine & 3 AM Secret Clearing Paths (y = TERRACE_2 = 5.20, continues South to Zen Temple!)
     { id: 't5_path_t2_main', kind: 'road', minX: 134, maxX: 150, minZ: 194, maxZ: 202, y: OW_Y.TERRACE_2 },
     { id: 't5_path_t2_shrine', kind: 'plaza', minX: 141, maxX: 149, minZ: 188.8, maxZ: 194, y: OW_Y.TERRACE_2 },
     { id: 't5_path_t2_secret_link', kind: 'road', minX: 141, maxX: 147, minZ: 202, maxZ: 207, y: OW_Y.TERRACE_2 },
     { id: 't5_plaza_secret_clearing', kind: 'plaza', minX: 136, maxX: 150, minZ: 207, maxZ: 223, y: OW_Y.TERRACE_2, zen: true },
-    // Level 3 Summit Boss Pagoda Courtyard (y = TERRACE_3 = 8.40, disjoint around pagoda footprint x:159..171, z:192..204!)
+    { id: 't5_path_t2_south_zen', kind: 'road', minX: 138, maxX: 144, minZ: 223, maxZ: 258, y: OW_Y.TERRACE_2 },
+    // Level 3 Summit Boss Pagoda Courtyard (y = TERRACE_3 = 8.40, connects East to Bamboo Gorge at x=176, z=212!)
     { id: 't5_plaza_summit_w', kind: 'plaza', minX: 156, maxX: 158.9, minZ: 189, maxZ: 207, y: OW_Y.TERRACE_3 },
     { id: 't5_plaza_summit_n', kind: 'plaza', minX: 158.9, maxX: 173, minZ: 189, maxZ: 191.9, y: OW_Y.TERRACE_3 },
     { id: 't5_plaza_summit_s', kind: 'plaza', minX: 158.9, maxX: 173, minZ: 204.1, maxZ: 207, y: OW_Y.TERRACE_3 },
     { id: 't5_plaza_summit_e', kind: 'plaza', minX: 171.1, maxX: 173, minZ: 191.9, maxZ: 204.1, y: OW_Y.TERRACE_3 },
+    { id: 't5_plaza_summit_east_trail', kind: 'road', minX: 165, maxX: 176, minZ: 207, maxZ: 215, y: OW_Y.TERRACE_3 },
   ];
 
   for (const p of pathSpecs) {
@@ -1351,20 +1355,20 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
     [68, 184, 1.1],
     [68, 212, 1.2],
     [68, 228, 1.2],
-    [72, 242, 1.25],
+    [66, 242, 1.2],
     [86, 232, 1.15],
     [90, 174, 1.1],
     [90, 212, 1.1],
     [90, 242, 1.2],
     [136, 174, 1.1],
     [152, 174, 1.15],
-    [136, 230, 1.2],
-    [146, 234, 1.25],
+    [135.5, 232, 1.2],
+    [148.5, 234, 1.25],
     [152, 244, 1.2],
     [158, 176, 1.2],
     [166, 175, 1.25],
     [173, 182, 1.2],
-    [173, 214, 1.25],
+    [172, 222, 1.2],
     [164, 218, 1.2],
     [158, 224, 1.15],
     [168, 234, 1.25],
@@ -1384,7 +1388,7 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
     [172, 152, 1.15],
     [98, 250, 1.2],
     [116, 250, 1.2],
-    [134, 250, 1.25],
+    [135.5, 250, 1.25],
     [148, 252, 1.2],
     [78, 250, 1.15],
     [160, 184, 1.05],
@@ -1444,6 +1448,9 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
   // Strict zero-overlap verification on all Town 5 parcels!
   assertNoParcelOverlaps(parcels, { label: 'town5PagodaMountain', throwOnOverlap: true });
 
+  // Mount Town 5 Expansion (East Bamboo Gorge, Live 16m Cliff Waterfall, South Zen Garden & Coastal Observatory!)
+  const exp = mountTown5Expansion(group, mats, toonKit, colliders);
+
   return {
     townId: 'town5',
     group,
@@ -1457,6 +1464,9 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
     },
     update(t: number, lamps: number, dt = 0.016) {
       const clampedLamps = Math.max(0.15, Math.min(1.4, lamps));
+
+      // 0. Update Town 5 Expansion (Cascading Waterfall, Plunge Mist & Discovery Stamps)
+      exp.update(t, lamps);
 
       // 1. Animate Dual Shimenawa Shrine Rope Barriers
       blockadeGate.update(dt, t);
@@ -1481,6 +1491,7 @@ export function buildTown5PagodaMountain(mats: WorldMaterialPack, _toonKit: Toon
       }
     },
     dispose() {
+      exp.dispose();
       res.dispose();
     },
   };
