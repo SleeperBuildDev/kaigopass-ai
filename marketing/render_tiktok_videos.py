@@ -561,7 +561,7 @@ def build_hook_html(spec: QuizVideoSpec, css: str, crest_b64: str) -> str:
     <div class="footer-bar">
       <div class="footer-left">
         <img class="crest-sm" style="width:42px;height:42px;border-radius:10px;" src="data:image/png;base64,{crest_b64}" />
-        <div class="footer-url">sleeperbuilddev.github.io/kaigopass-ai</div>
+        <div class="footer-url">kaigopassai.com</div>
       </div>
       <div class="footer-tag">FREE DIAGNOSTIC</div>
     </div>
@@ -830,7 +830,7 @@ def build_question_html(spec: QuizVideoSpec, css: str, crest_b64: str, reveal: b
     <div class="footer-bar">
       <div class="footer-left">
         <img class="crest-sm" style="width:42px;height:42px;border-radius:10px;" src="data:image/png;base64,{crest_b64}" />
-        <div class="footer-url">sleeperbuilddev.github.io/kaigopass-ai</div>
+        <div class="footer-url">kaigopassai.com</div>
       </div>
       <div class="footer-tag">PROMETRIC SIM</div>
     </div>
@@ -941,7 +941,7 @@ def build_cta_html(spec: QuizVideoSpec, css: str, crest_b64: str) -> str:
           <span class="pill">AI Keigo Dojo</span>
           <span class="pill">Offline PWA</span>
         </div>
-        <div class="url-box">sleeperbuilddev.github.io/kaigopass-ai</div>
+        <div class="url-box">kaigopassai.com</div>
         <div class="my-body cta-note">Bio Link မှတစ်ဆင့် ဖုန်းဖြင့် ချက်ချင်းစမ်းဖြေနိုင်ပါသည်</div>
       </div>
     </div>

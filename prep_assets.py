@@ -84,7 +84,7 @@ fd.text((112, 420), "Nursing Care (Kaigo)  |  Food Service  |  Food Mfg  |  JFT-
 # Thin crimson accent rule
 fd.rectangle([112, 492, 340, 498], fill=(230, 72, 96, 255))
 fd.text((112, 530), "Free 15-Minute Diagnostic  |  Burmese Explanations  |  Android & iOS App", fill=(242, 245, 250, 235), font=f_tag)
-fd.text((112, 600), "sleeperbuilddev.github.io/kaigopass-ai", fill=(34, 197, 155, 255), font=f_tag)
+fd.text((112, 600), "kaigopassai.com", fill=(34, 197, 155, 255), font=f_tag)
 
 fb_rgba.convert("RGB").save(mkt_assets / "fb-cover-kaigopass.png", "PNG", optimize=True)
 print("ALL_ASSETS_GENERATED_OK")

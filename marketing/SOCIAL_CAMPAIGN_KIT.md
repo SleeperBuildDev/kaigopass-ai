@@ -1,6 +1,6 @@
 # KaigoPass AI — Social Media Campaign Kit & 30-Day Faceless Content Playbook
 
-> **Live App URL:** https://sleeperbuilddev.github.io/kaigopass-ai/
+> **Live App URL:** https://kaigopassai.com/
 > **Positioning:** Myanmar's mobile-first, Burmese-explained Japan SSW (Tokutei Ginou) Prometric CBT Exam Simulator, AI Keigo Interview Dojo, 150-Card Workplace Vocab Vault, and JIS Rirekisho Builder.
 > **Compliance Rule:** Strictly an exam-preparation, Japanese language, and career-readiness software platform. Never promise guaranteed visas, job placement, or agency brokerage.
 > **Visual & Copy Rule:** Strictly ZERO Unicode emojis across all posts, bios, captions, and video overlays.
@@ -27,10 +27,10 @@
 
   မှတ်ချက် — KaigoPass AI သည် စာမေးပွဲနှင့် ဘာသာစကားလေ့ကျင့်ရေး Software ဝန်ဆောင်မှုသာဖြစ်ပြီး ဗီဇာအာမခံခြင်း သို့မဟုတ် အလုပ်အကိုင်ရှာဖွေရေး အေဂျင်စီဝန်ဆောင်မှု မဟုတ်ပါ။
 
-  ၁၅ မိနစ် အခမဲ့ Diagnostic စမ်းဖြေရန် — https://sleeperbuilddev.github.io/kaigopass-ai/
+  ၁၅ မိနစ် အခမဲ့ Diagnostic စမ်းဖြေရန် — https://kaigopassai.com/
   ```
-- **Website URL:** `https://sleeperbuilddev.github.io/kaigopass-ai/`
-- **Action Button:** `Learn More` or `Use App` -> `https://sleeperbuilddev.github.io/kaigopass-ai/`
+- **Website URL:** `https://kaigopassai.com/`
+- **Action Button:** `Learn More` or `Use App` -> `https://kaigopassai.com/`
 
 ### 1.2 Telegram Channel Setup
 - **Channel Name:** `KaigoPass AI | Japan SSW Exam & Keigo Myanmar`
@@ -39,7 +39,7 @@
   2. `@kaigopass_ai`
   3. `@kaigopass_ssw`
 - **Channel Bio / Description:**
-  `Japan SSW (Kaigo / Food / JFT) နေ့စဉ် Prometric Quiz များ၊ Kanji မှတ်စုများနှင့် AI Keigo အင်တာဗျူးလေ့ကျင့်ခန်းများ။ ၁၅ မိနစ် အခမဲ့စစ်ဆေးရန် — https://sleeperbuilddev.github.io/kaigopass-ai/`
+  `Japan SSW (Kaigo / Food / JFT) နေ့စဉ် Prometric Quiz များ၊ Kanji မှတ်စုများနှင့် AI Keigo အင်တာဗျူးလေ့ကျင့်ခန်းများ။ ၁၅ မိနစ် အခမဲ့စစ်ဆေးရန် — https://kaigopassai.com/`
 - **Pinned Welcome Message:** *(Full ready-to-publish copy included in Section 3, Telegram Post 1 below.)*
 
 ### 1.3 TikTok Account Setup
@@ -53,7 +53,7 @@
   Japan SSW Kaigo / Food CBT Quiz (Burmese)
   Free 15-min Exam Diagnostic below
   ```
-- **Link-in-Bio URL:** `https://sleeperbuilddev.github.io/kaigopass-ai/`
+- **Link-in-Bio URL:** `https://kaigopassai.com/`
 - **Link-in-Bio Landing Subtitle (if using a link card):**
   `KaigoPass AI — ၁၅ မိနစ် အခမဲ့ SSW Prometric Diagnostic ဖြေဆိုရန် (Android / iPhone Offline App)`
 
@@ -86,7 +86,7 @@ KaigoPass AI မှာ ဘာတွေပါဝင်သလဲ —
 ငွေတစ်ပြားမှ မကုန်ဘဲ အရင်စမ်းကြည့်နိုင်ပါတယ်။
 Link ကိုနှိပ်ပြီး ၁၅ မိနစ် အခမဲ့ Prometric Diagnostic ကို အခုပဲ စမ်းဖြေကြည့်လိုက်ပါ — မိမိအားနည်းတဲ့ ကဏ္ဍနဲ့ အောင်မြင်နိုင်ခြေရာခိုင်နှုန်းကို ချက်ချင်းသိရပါမယ်။
 
-အခမဲ့စမ်းဖြေရန် — https://sleeperbuilddev.github.io/kaigopass-ai/
+အခမဲ့စမ်းဖြေရန် — https://kaigopassai.com/
 
 (မှတ်ချက် — KaigoPass AI သည် စာမေးပွဲနှင့် ဘာသာစကားလေ့ကျင့်ရေး Software သာဖြစ်ပြီး ဗီဇာ သို့မဟုတ် အလုပ်အကိုင်အေဂျင်စီ ဝန်ဆောင်မှုမဟုတ်ပါ။)
 
@@ -123,7 +123,7 @@ D) 「そんなことを言わないでください」と注意し、話題を�
 အဖြေမှန်နဲ့ ဂျပန် MHLW စည်းမျဉ်းအရ ကျန်တဲ့ရွေးချယ်စရာတွေ ဘာကြောင့် ဥပဒေနဲ့ပါ ငြိစွန်းနေသလဲဆိုတဲ့ အသေးစိတ်ရှင်းလင်းချက်ကို ပထမဆုံး Comment မှာ ဖော်ပြထားပါတယ်။
 
 ဒီလို တကယ့် Prometric ပုံစံ မေးခွန်းတွေနဲ့ ၁၅ မိနစ် အခမဲ့စစ်ဆေးချင်ရင် ဒီမှာစမ်းဖြေပါ —
-https://sleeperbuilddev.github.io/kaigopass-ai/
+https://kaigopassai.com/
 
 ---
 [Pinned First Comment to Post Immediately Below]
@@ -136,7 +136,7 @@ https://sleeperbuilddev.github.io/kaigopass-ai/
 - (B) မှားရခြင်း — အတင်းအကျပ် အမှန်တရားပြောပြီး ငြင်းဆိုခြင်းသည် စိုးရိမ်စိတ်နှင့် ဒေါသ (BPSD) ကို ပိုမိုပြင်းထန်စေပါတယ်။
 - (C) မှားရခြင်း — အခန်းသော့ခတ်ပိတ်ထားခြင်းသည် ဂျပန်ဥပဒေအရ တရားမဝင် ခန္ဓာကိုယ်ချုပ်နှောင်ကန့်သတ်မှု (身体拘束) မြောက်ပါတယ်။
 
-အလားတူ Kaigo နှင့် Food Service မေးခွန်း ၁၂၀ ကျော်ကို မြန်မာရှင်းလင်းချက်အပြည့်အစုံနဲ့ လေ့ကျင့်ရန် — https://sleeperbuilddev.github.io/kaigopass-ai/
+အလားတူ Kaigo နှင့် Food Service မေးခွန်း ၁၂၀ ကျော်ကို မြန်မာရှင်းလင်းချက်အပြည့်အစုံနဲ့ လေ့ကျင့်ရန် — https://kaigopassai.com/
 
 #KaigoExam #KaigoSkills #JapanSSW #KaigoPassAI #PrometricQuiz #MyanmarCaregiver
 ```
@@ -177,7 +177,7 @@ JFT-Basic နဲ့ SSW စာမေးပွဲအောင်ပြီးမ�
 KaigoPass AI ရဲ့ AI Keigo Interview Dojo မှာ တကယ့် SSW အင်တာဗျူးအခြေအနေ ၁၂ မျိုးကို ဂျပန်အသံထွက် (ပုံမှန် 1.0x နဲ့ နှေးနှုန်း 0.7x) နားထောင်ပြီး ကိုယ်တိုင်အသံသွင်း သို့မဟုတ် စာရိုက်ဖြေဆိုကာ ယဉ်ကျေးမှုအမှတ် (Teineigo / Sonkeigo / Kenjougo) ကို ချက်ချင်းစစ်ဆေးနိုင်ပါတယ်။
 
 အခမဲ့ Keigo Drill ၂ ခုကို အခုပဲ စမ်းလေ့ကျင့်ကြည့်ပါ —
-https://sleeperbuilddev.github.io/kaigopass-ai/
+https://kaigopassai.com/
 
 #JapanInterview #Keigo #SSWInterview #KaigoPassAI #JapaneseForMyanmar #TokuteiGinou
 ```
@@ -207,7 +207,7 @@ KaigoPass AI ကို Offline-first PWA အဖြစ် တည်ဆောက�
 Android (Chrome -> Add to Home Screen) ရော iPhone (Safari -> Share -> Add to Home Screen) မှာပါ App Store / Play Store ဒေါင်းစရာမလိုဘဲ ၁၀ စက္ကန့်အတွင်း ဖုန်းထဲထည့်သွင်းနိုင်ပါတယ်။
 
 ဒီညပဲ ဖုန်းထဲထည့်ပြီး ၁၅ မိနစ် အခမဲ့ Diagnostic စမ်းဖြေထားလိုက်ပါ —
-https://sleeperbuilddev.github.io/kaigopass-ai/
+https://kaigopassai.com/
 
 #KaigoPassAI #OfflineStudy #SSWMyanmar #YangonStudents #KaigoPrep #JFTBasic
 ```
@@ -240,7 +240,7 @@ KaigoPass AI Pro — KBZPay ဖြင့် လွယ်ကူစွာ ဝယ�
 KBZPay ငွေလွှဲပြီး နောက်ဆုံး Transaction ID ဂဏန်း ၆ လုံးနှင့် ပြေစာပုံတင်လိုက်ရုံဖြင့် မနက် ၉:၀၀ မှ ည ၁၁:၀၀ အတွင်း ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး Pro ချက်ချင်းဖွင့်ပေးပါတယ်။
 
 အရင်ဆုံး အခမဲ့စမ်းသုံးကြည့်ပြီးမှ ဆုံးဖြတ်ပါ —
-https://sleeperbuilddev.github.io/kaigopass-ai/
+https://kaigopassai.com/
 
 #Rirekisho #JapanSSW #KaigoPassAI #KBZPay #KaigoMyanmar #SSWExamPrep
 ```
@@ -262,18 +262,18 @@ KaigoPass AI Official Telegram Channel မှ ကြိုဆိုပါတယ�
 - အထူး Promo Code နှင့် App Update သတင်းများကို နေ့စဉ် မျှဝေပေးနေပါသည်။
 
 [အဆင့် ၁ — ၁၅ မိနစ် အခမဲ့ Diagnostic စမ်းဖြေရန်]
-App Link -> https://sleeperbuilddev.github.io/kaigopass-ai/
+App Link -> https://kaigopassai.com/
 
 [အဆင့် ၂ — ဖုန်း Home Screen တွင် Offline App အဖြစ် ထည့်သွင်းနည်း]
 ရန်ကုန်မီးပျက်ချိန်နှင့် အင်တာနက်လိုင်းနှေးချိန်များတွင်ပါ ဆက်လက်လေ့ကျင့်နိုင်ရန် ဖုန်းတွင် Install လုပ်ထားပါ —
 
 Android ဖုန်းအတွက် (Chrome Browser) —
-1. Chrome ဖြင့် https://sleeperbuilddev.github.io/kaigopass-ai/ ကို ဖွင့်ပါ။
+1. Chrome ဖြင့် https://kaigopassai.com/ ကို ဖွင့်ပါ။
 2. ညာဘက်အပေါ်ထောင့်ရှိ အစက် ၃ စက် (Menu) ကို နှိပ်ပါ။
 3. "Add to Home screen" သို့မဟုတ် "Install app" ကို ရွေးပြီး Install နှိပ်ပါ။
 
 iPhone / iPad အတွက် (Safari Browser) —
-1. Safari ဖြင့် https://sleeperbuilddev.github.io/kaigopass-ai/ ကို ဖွင့်ပါ။
+1. Safari ဖြင့် https://kaigopassai.com/ ကို ဖွင့်ပါ။
 2. မျက်နှာပြင်အောက်ခြေ အလယ်ရှိ Share ခလုတ် (အပေါ်မြားပါ လေးထောင့်ကွက်) ကို နှိပ်ပါ။
 3. အောက်သို့ဆွဲချပြီး "Add to Home Screen" ကို ရွေးကာ "Add" နှိပ်ပါ။
 
@@ -315,7 +315,7 @@ Key Kanji မှတ်စု —
 - 重心 (じゅうしん) — ခန္ဓာကိုယ်၏ ဆွဲငင်အားဗဟိုချက်
 - 腰痛予防 (ようつうよぼう) — ခါးနာခြင်းမှ ကာကွယ်ခြင်း
 
-CBT အချိန်ကိုက်လေ့ကျင့်ရန် -> https://sleeperbuilddev.github.io/kaigopass-ai/
+CBT အချိန်ကိုက်လေ့ကျင့်ရန် -> https://kaigopassai.com/
 ```
 
 ---
@@ -353,7 +353,7 @@ Key Kanji မှတ်စု —
 - 中心温度 (ちゅうしんおんど) — အစားအစာ၏ အလယ်အပူချိန်
 - 次亜塩素酸ナトリウム (じあえんそさんなとりうむ) — ဆိုဒီယမ်ဟိုက်ပိုကလိုရိုက် ပိုးသတ်ဆေး
 
-Food Service & HACCP မေးခွန်းအပြည့်အစုံလေ့ကျင့်ရန် -> https://sleeperbuilddev.github.io/kaigopass-ai/
+Food Service & HACCP မေးခွန်းအပြည့်အစုံလေ့ကျင့်ရန် -> https://kaigopassai.com/
 ```
 
 ---
@@ -395,7 +395,7 @@ Save ထားပြီး ဘတ်စ်ကားစီးချိန်၊ �
 20. 申し送り (もうしおくり) — အလုပ်ချိန်အဆိုင်းပြောင်း လွှဲပြောင်းအစီရင်ခံခြင်း (Shift handover)
 
 ဒီဝေါဟာရတွေအပါအဝင် အသံထွက်ပါ Flashcard ၁၅၀ ကတ်ကို Offline လေ့ကျင့်ရန် ->
-https://sleeperbuilddev.github.io/kaigopass-ai/
+https://kaigopassai.com/
 ```
 
 ---
@@ -417,7 +417,7 @@ KAIGO7FREE ဖြင့် ၇ ရက်အတွင်း အပြည့်အ
 - JIS 履歴書 (Rirekisho) PDF Resume ထုတ်ယူနိုင်ခွင့်
 
 [Code အသုံးပြုနည်း — ၃၀ စက္ကန့်]
-1. https://sleeperbuilddev.github.io/kaigopass-ai/ ကို ဖွင့်ပြီး ဖုန်းနံပါတ် + PIN ၄ လုံးဖြင့် အကောင့်ဖွင့်ပါ။
+1. https://kaigopassai.com/ ကို ဖွင့်ပြီး ဖုန်းနံပါတ် + PIN ၄ လုံးဖြင့် အကောင့်ဖွင့်ပါ။
 2. "Upgrade / Pro" ကဏ္ဍထဲဝင်ပြီး Promo Code အကွက်တွင် KAIGO7FREE ဟု ရိုက်ထည့်ကာ Redeem နှိပ်ပါ။
 
 [စာမေးပွဲအောင်တဲ့အထိ ဆက်လက်လေ့ကျင့်လိုသူများအတွက် KBZPay Pro Plans]
@@ -428,7 +428,7 @@ KAIGO7FREE ဖြင့် ၇ ရက်အတွင်း အပြည့်အ
 
 KBZPay ငွေလွှဲပြီး နောက်ဆုံး 6-digit TxID နှင့် ပြေစာတင်ပေးရုံဖြင့် မနက် ၉:၀၀ မှ ည ၁၁:၀၀ အတွင်း ၁၅ မိနစ်အတွင်း Pro ဖွင့်ပေးပါသည်။
 
-အခုပဲ KAIGO7FREE ကို စမ်းသုံးကြည့်ပါ -> https://sleeperbuilddev.github.io/kaigopass-ai/
+အခုပဲ KAIGO7FREE ကို စမ်းသုံးကြည့်ပါ -> https://kaigopassai.com/
 ```
 
 ---
@@ -491,7 +491,7 @@ KBZPay ငွေလွှဲပြီး နောက်ဆုံး 6-digit TxI
   - *Visual:* Option A illuminates in Imperial Gold `#EAB354` border & badge `CORRECT ANSWER — A` (`「おうちが恋しいのですね」と気持ちを受け止め安心感を与える`). Concise Burmese takeaway card: `ခံစားချက်ကို မငြင်းဘဲ နားလည်လက်ခံ (受容) ပြီး စိတ်အေးချမ်းအောင် အာရုံပြောင်းပေးရမည်။ သော့ခတ်ခြင်းသည် တရားမဝင် 身体拘束 ဖြစ်သည်။`
   - *SFX + VO (Burmese `my-MM-NilarNeural`):* [Chime SFX] `အဖြေမှန်က A ဖြစ်ပါတယ်။ ခံစားချက်ကို မငြင်းပယ်ဘဲ နားလည်လက်ခံပေးပြီး စိတ်အေးချမ်းအောင် အာရုံပြောင်းပေးရပါမယ်။`
 - **Shot 5 (20.5s - 23.0s) | Brand CTA Card:**
-  - *Visual:* KaigoPass AI Torii crest, `၁၅ မိနစ် အခမဲ့ Prometric Diagnostic စမ်းဖြေပါ`, URL `sleeperbuilddev.github.io/kaigopass-ai`, tag `KaigoPass AI | Free in Bio`.
+  - *Visual:* KaigoPass AI Torii crest, `၁၅ မိနစ် အခမဲ့ Prometric Diagnostic စမ်းဖြေပါ`, URL `kaigopassai.com`, tag `KaigoPass AI | Free in Bio`.
   - *VO (Burmese `my-MM-NilarNeural`):* `Bio Link မှာ ၁၅ မိနစ် အခမဲ့ စမ်းဖြေကြည့်ပါ။`
 
 #### Script 2 — Kaigo Body Mechanics & Mobility (`tiktok_02_kaigo_mobility.mp4` | ~22s)
@@ -562,5 +562,5 @@ KBZPay ငွေလွှဲပြီး နောက်ဆုံး 6-digit TxI
   - *Visual:* Option D glows in Imperial Gold (`椅子に深く座り、両足の裏を床につけ、軽くあごを引く`). Burmese card: `ခြေဖဝါးနှစ်ဖက်လုံး ကြမ်းပြင်ထိပြီး မေးစေ့အနည်းငယ်ငုံ့ထားခြင်း (頸部前屈) သည် လေပြွန်ဝကို ကာကွယ်ပေးသည်။`
   - *VO (Burmese):* `အဖြေမှန်က D ဖြစ်ပါတယ်။ မေးစေ့မော့ထားရင် အစာသီးလွယ်လို့ ခြေဖဝါးကြမ်းထိပြီး မေးစေ့ကို အနည်းငယ်ငုံ့ထားပေးရပါမယ်။`
 - **Shot 5 (20.0s - 22.5s) | CTA:**
-  - *Visual:* KaigoPass AI crest + URL `sleeperbuilddev.github.io/kaigopass-ai`.
+  - *Visual:* KaigoPass AI crest + URL `kaigopassai.com`.
   - *VO (Burmese):* `Bio Link မှာ ၁၅ မိနစ် အခမဲ့ Diagnostic ဖြေကြည့်ပါ။`
