@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   BUILDING_SPECS,
@@ -995,15 +995,33 @@ export function KaigoWorld3D({
     refreshSignsRef.current?.();
   }, [lang]);
 
+  const resetLockedJoy = useCallback(() => {
+    lockedStickRef.current.x = 0;
+    lockedStickRef.current.y = 0;
+    lockedStickRef.current.pointerId = null;
+    if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
+  }, []);
+
   useEffect(() => {
     interactiveRef.current = interactive;
-    if (!interactive) {
-      lockedStickRef.current.x = 0;
-      lockedStickRef.current.y = 0;
-      lockedStickRef.current.pointerId = null;
-      if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
+    if (!interactive || !showLockedJoy || activeStation !== 'home') {
+      resetLockedJoy();
     }
-  }, [interactive]);
+  }, [interactive, showLockedJoy, activeStation, resetLockedJoy]);
+
+  useEffect(() => {
+    const onGlobalPointerEnd = (e: PointerEvent) => {
+      if (lockedStickRef.current.pointerId === e.pointerId) {
+        resetLockedJoy();
+      }
+    };
+    window.addEventListener('pointerup', onGlobalPointerEnd, true);
+    window.addEventListener('pointercancel', onGlobalPointerEnd, true);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd, true);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd, true);
+    };
+  }, [resetLockedJoy]);
 
   useEffect(() => {
     litLanternsRef.current = clampLit(litLanterns, level);
@@ -2401,7 +2419,17 @@ export function KaigoWorld3D({
 
         if (effectiveCamera !== lastEmittedEffectiveCamera) {
           lastEmittedEffectiveCamera = effectiveCamera;
-          setShowLockedJoy(effectiveCamera === 'gta' || inInt);
+          const nextShowLockedJoy = effectiveCamera === 'gta' || inInt;
+          if (!nextShowLockedJoy && (lockedStickRef.current.pointerId !== null || lockedStickRef.current.x !== 0 || lockedStickRef.current.y !== 0)) {
+            // Leaving GTA for Town 0 Bird's-Eye unmounts the locked joystick mid-touch:
+            // immediately release stick + latched basis so the avatar never keeps walking uncontrollably!
+            lockedStickRef.current.x = 0;
+            lockedStickRef.current.y = 0;
+            lockedStickRef.current.pointerId = null;
+            if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
+            latchedBasis.active = false;
+          }
+          setShowLockedJoy(nextShowLockedJoy);
           onEffectiveCameraRef.current?.(effectiveCamera);
           // When entering GTA from Town 0 Bird's-Eye, align camera cleanly behind avatar facing south!
           if (
@@ -3037,6 +3065,7 @@ export function KaigoWorld3D({
       canvas.addEventListener('pointermove', onPointerMove);
       canvas.addEventListener('pointerup', onPointerEnd);
       canvas.addEventListener('pointercancel', onPointerEnd);
+      canvas.addEventListener('lostpointercapture', onPointerEnd);
       canvas.addEventListener('touchmove', onTouchMovePrevent, { passive: false });
       canvas.addEventListener('contextmenu', onContextMenu);
       cleanupListeners.push(() => {
@@ -3044,6 +3073,7 @@ export function KaigoWorld3D({
         canvas.removeEventListener('pointermove', onPointerMove);
         canvas.removeEventListener('pointerup', onPointerEnd);
         canvas.removeEventListener('pointercancel', onPointerEnd);
+        canvas.removeEventListener('lostpointercapture', onPointerEnd);
         canvas.removeEventListener('touchmove', onTouchMovePrevent);
         canvas.removeEventListener('contextmenu', onContextMenu);
       });
@@ -4034,6 +4064,7 @@ export function KaigoWorld3D({
               onPointerMove={handleLockedJoyMove}
               onPointerUp={handleLockedJoyEnd}
               onPointerCancel={handleLockedJoyEnd}
+              onLostPointerCapture={handleLockedJoyEnd}
               aria-label={lang === 'my' ? 'လမ်းလျှောက်ရန် ဂျွိုင်းစတစ်' : 'Locked Movement Joystick'}
               style={{
                 position: 'fixed',
