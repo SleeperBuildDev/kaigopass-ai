@@ -801,6 +801,9 @@ export function createWorldHorizonSystem(
     openWorldFujiGroup.visible = inOpenWorld;
   };
 
+  let lastFogHex = '';
+  let lastLampBucket = -1;
+
   const update = (t: number, lamps: number, fogHex?: string) => {
     const clampedLamps = Math.max(0, Math.min(1, lamps));
 
@@ -808,9 +811,15 @@ export function createWorldHorizonSystem(
     lighthouseBeamGroup.rotation.y = t * 0.55;
     lighthouseBeamMat.opacity = 0.12 + clampedLamps * 0.3;
 
-    // Blink Expressway Tollgate Amber Beacons
+    // Blink Expressway Tollgate Amber Beacons (only mutate color when state flips!)
     const blinkOn = Math.sin(t * 4.6) > 0;
-    beaconAmberMat.color.set(blinkOn ? '#FFB833' : '#6A3F10');
+    const lampBucket = Math.round(clampedLamps * 20) + (blinkOn ? 100 : 0);
+    if (lampBucket !== lastLampBucket) {
+      lastLampBucket = lampBucket;
+      beaconAmberMat.color.set(blinkOn ? '#FFB833' : '#6A3F10');
+      oceanMat.emissiveIntensity = 0.14 + clampedLamps * 0.25;
+      fujiSlopeMat.color.set(clampedLamps > 0.6 ? '#2C2A4C' : '#45547A');
+    }
 
     // Spin Coastal Wind Turbine Blades
     for (let i = 0; i < turbineBlades.length; i += 1) {
@@ -825,13 +834,12 @@ export function createWorldHorizonSystem(
       b.mesh.rotation.y = dir;
     }
 
-    // Gently tint far mountain ridge toward current time-of-day atmospheric fog!
-    if (fogHex) {
+    // Gently tint far mountain ridge ONLY when fogHex actually changes (zero per-frame overhead!)
+    if (fogHex && fogHex !== lastFogHex) {
+      lastFogHex = fogHex;
       cTmp.set(fogHex);
       hillFarMat.color.set('#4E607A').lerp(cTmp, 0.45);
       hillMidMat.color.set('#3C5464').lerp(cTmp, 0.24);
-      oceanMat.emissiveIntensity = 0.14 + clampedLamps * 0.25;
-      fujiSlopeMat.color.set(clampedLamps > 0.6 ? '#2C2A4C' : '#45547A');
     }
   };
 

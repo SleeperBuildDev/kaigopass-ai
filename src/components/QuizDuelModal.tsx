@@ -298,7 +298,7 @@ export const QuizDuelModal: React.FC<QuizDuelModalProps> = ({
     <div
       data-testid="quiz-duel-modal"
       data-stage={stage}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 sm:backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
       onClick={(e) => {
         if (e.target === e.currentTarget && stage !== 'battle') {
           onClose();

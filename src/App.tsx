@@ -1572,6 +1572,18 @@ export default function App() {
             !leaderboardOpen &&
             !activeDuel
           }
+          renderPaused={Boolean(
+            installOpen ||
+            authOpen ||
+            profileOpen ||
+            busMapOpen ||
+            leaderboardOpen ||
+            activeDuel ||
+            activeEventChallenge ||
+            activeBlockade ||
+            activeLandmark ||
+            (boutiqueOpen && !previewOutfitId)
+          )}
           onEnterBuilding={handleEnterBuilding}
           onNearbyBuildingChange={setNearbyBuilding}
           onPlayerMove={handlePlayerMove}
@@ -1620,7 +1632,7 @@ export default function App() {
           className="fixed top-16 left-1/2 z-[65] pointer-events-none kp-toast-in max-w-[90vw] no-print"
         >
           {toast.kind === 'levelup' ? (
-            <div className="px-5 py-3 rounded-2xl bg-[#1B1E27]/95 border border-[#F0B44C]/70 shadow-2xl backdrop-blur-md flex items-center gap-3">
+            <div className="px-5 py-3 rounded-2xl bg-[#1B1E27]/95 border border-[#F0B44C]/70 shadow-2xl sm:backdrop-blur-md flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-[#F0B44C]/18 flex items-center justify-center shrink-0">
                 <Sparkles className="w-5 h-5 text-[#F0B44C]" strokeWidth={2.2} />
               </div>
@@ -1639,7 +1651,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="px-4 py-2 rounded-full bg-[#132A23]/95 border border-[#28C295]/60 shadow-xl backdrop-blur-md flex items-center gap-2">
+            <div className="px-4 py-2 rounded-full bg-[#132A23]/95 border border-[#28C295]/60 shadow-xl sm:backdrop-blur-md flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.2} />
               <span className="text-xs font-extrabold font-latin text-[#6EE7C8]">
                 +{toast.xp} XP
@@ -1661,7 +1673,7 @@ export default function App() {
                 playClick();
                 setProfileOpen(true);
               }}
-              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/90 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition shrink-0"
+              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/90 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition shrink-0"
             >
               <img
                 src="./icons/icon-192.png"
@@ -1684,7 +1696,7 @@ export default function App() {
             </button>
 
             {/* Right Pill: 4-Cycle Time Switcher + Mute + MY/EN + Install + Avatar */}
-            <div className="pointer-events-auto h-10 px-1 rounded-2xl bg-[#12141A]/88 backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-0.5 sm:gap-1 shrink-0">
+            <div className="pointer-events-auto h-10 px-1 rounded-2xl bg-[#12141A]/92 sm:backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-0.5 sm:gap-1 shrink-0">
               {/* Single-Tap Morning / Afternoon / Evening / Night Cycle Toggle */}
               <button
                 type="button"
@@ -1806,7 +1818,7 @@ export default function App() {
           {!activeInterior && !inOpenWorld && (
             <div
               aria-hidden="true"
-              className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/82 backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
+              className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/92 sm:backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
             >
               <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
                 {/* Orthogonal Kyoto Village Roads */}
@@ -1859,7 +1871,7 @@ export default function App() {
                   setBusMapOpen(true);
                 }}
                 aria-label="Open 6-Town Kyoto Radar Map"
-                className="fixed top-16 right-3 z-25 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/86 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/12 shadow-lg cursor-pointer no-print overflow-hidden transition"
+                className="fixed top-16 right-3 z-25 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/92 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/12 shadow-lg cursor-pointer no-print overflow-hidden transition"
               >
                 <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
                   {/* Northern Japanese Alps Mountain Rim */}
@@ -1972,7 +1984,7 @@ export default function App() {
           {/* 3A. Doorway Entry Prompt Card (when standing near a building door and not in NPC dialogue) */}
           {nearbyMeta && !activeNpc && (
             <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
-              <div className="rounded-[24px] bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
+              <div className="rounded-[24px] bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
                 <div className="flex items-start gap-3">
                   <div
                     className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0"
@@ -2023,7 +2035,7 @@ export default function App() {
           {/* 3B. Nearby NPC Talk Prompt Card (when near an NPC and not at a building door) */}
           {nearbyNpc && !nearbyMeta && !activeNpc && (
             <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
-              <div className="rounded-[24px] bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
+              <div className="rounded-[24px] bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
                 <div className="flex items-center gap-3">
                   <img
                     src={nearbyNpc.portraitDataUrl}
@@ -2067,7 +2079,7 @@ export default function App() {
           {/* 3C. Maya-Style Illustrated NPC Dialogue Sheet */}
           {activeNpc && activeNpcLine && (
             <div className="fixed bottom-0 inset-x-0 z-40 px-3 pb-3 sm:pb-5 safe-bottom no-print">
-              <div className="feedback-drawer-enter max-w-lg mx-auto rounded-[26px] bg-[#1B1E27]/96 backdrop-blur-md border border-white/10 p-4 sm:p-5 shadow-2xl space-y-3.5">
+              <div className="feedback-drawer-enter max-w-lg mx-auto rounded-[26px] bg-[#1B1E27]/96 sm:backdrop-blur-md border border-white/10 p-4 sm:p-5 shadow-2xl space-y-3.5">
                 {/* Portrait + Name + Progress Header */}
                 <div className="flex items-start gap-3.5">
                   <img
@@ -2276,7 +2288,7 @@ export default function App() {
           {/* 3D. First-Entry Welcome Sound Curtain (unlocks audio + plays Burmese greeting voice) */}
           {!hasJoinedTown && (
             <div className="fixed inset-x-0 bottom-5 z-40 px-4 safe-bottom no-print flex justify-center pointer-events-none">
-              <div className="pointer-events-auto feedback-drawer-enter w-full max-w-[380px] rounded-[26px] bg-[#161922]/92 backdrop-blur-md border border-[#F0B44C]/30 p-5 shadow-2xl text-center space-y-3.5">
+              <div className="pointer-events-auto feedback-drawer-enter w-full max-w-[380px] rounded-[26px] bg-[#161922]/94 sm:backdrop-blur-md border border-[#F0B44C]/30 p-5 shadow-2xl text-center space-y-3.5">
                 <div className="flex items-center justify-center gap-3">
                   <img
                     src="./icons/icon-192.png"
@@ -2335,7 +2347,7 @@ export default function App() {
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
                   <div className="flex justify-center">
-                    <div className="px-4 py-1.5 rounded-full bg-[#12141A]/82 backdrop-blur-md border border-white/10 text-[11px] sm:text-xs text-[#F5F2EC] shadow-md text-center">
+                    <div className="px-4 py-1.5 rounded-full bg-[#12141A]/92 sm:backdrop-blur-md border border-white/10 text-[11px] sm:text-xs text-[#F5F2EC] shadow-md text-center">
                       <span className={isMy ? 'font-my-body' : ''}>
                         {isMy
                           ? 'လက်ဖြင့်ဆွဲ၍ လမ်းလျှောက်ပါ — အဆောက်အဦ သို့မဟုတ် NPC ကို နှိပ်ပါ'
@@ -2345,7 +2357,7 @@ export default function App() {
                   </div>
                 )}
 
-                <nav className="pointer-events-auto rounded-[22px] bg-[#12141A]/90 backdrop-blur-md border border-white/10 p-1.5 grid grid-cols-5 gap-1 shadow-2xl">
+                <nav className="pointer-events-auto rounded-[22px] bg-[#12141A]/94 sm:backdrop-blur-md border border-white/10 p-1.5 grid grid-cols-5 gap-1 shadow-2xl">
                   {TOWN_BUILDINGS.map((b) => {
                     const Icon = b.icon;
                     const isNear = nearbyBuilding === b.id;
@@ -2473,7 +2485,7 @@ export default function App() {
         <div className="fixed inset-0 z-40 bg-[#12141A] overflow-y-auto">
           {/* Clean 52px Interior Top Bar (hidden when ExamSimulator is in full-viewport quiz) */}
           {!examQuizActive && (
-            <header className="sticky top-0 z-30 h-[52px] bg-[#12141A]/92 backdrop-blur-md border-b border-[#242836] px-3 sm:px-5 flex items-center justify-between gap-2 no-print">
+            <header className="sticky top-0 z-30 h-[52px] bg-[#12141A]/95 sm:backdrop-blur-md border-b border-[#242836] px-3 sm:px-5 flex items-center justify-between gap-2 no-print">
               <button
                 type="button"
                 onClick={handleExitToTown}
@@ -2589,7 +2601,7 @@ export default function App() {
       {/* ===== STUDENT PROGRESS, DAILY QUESTS & ACCOUNT DRAWER ===== */}
       {profileOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 sm:backdrop-blur-sm p-0 sm:p-4 no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) setProfileOpen(false);
           }}

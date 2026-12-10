@@ -1316,7 +1316,6 @@ export function buildTown3CareVillage(mats: WorldMaterialPack, toonKit: ToonKit)
     const dt = dtArg ?? Math.max(0.016, Math.min(0.1, t - prevT));
     prevT = t;
 
-    mats.updateWater(t, lamps);
     blockadeGate.update(dt, t);
     exp.update(t, lamps);
 

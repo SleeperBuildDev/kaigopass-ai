@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v9';
+const CACHE_NAME = 'kaigopass-pwa-v10';
 const CORE_ASSETS = [
   './',
   './index.html',

@@ -370,7 +370,7 @@ export const StyleBoutiqueModal: React.FC<StyleBoutiqueModalProps> = ({
       >
         {/* Slim Floating Live 3D Try-On Pill at Top Center */}
         <div className="pt-16 px-3 flex justify-center pointer-events-none">
-          <div className="px-3.5 py-1.5 rounded-full bg-[#12141A]/88 backdrop-blur-md border border-[#F0B44C]/45 shadow-xl flex items-center gap-2 max-w-[92vw]">
+          <div className="px-3.5 py-1.5 rounded-full bg-[#12141A]/88 sm:backdrop-blur-md border border-[#F0B44C]/45 shadow-xl flex items-center gap-2 max-w-[92vw]">
             <Sparkles className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.3} />
             <span className={`text-[11px] font-bold text-[#F5F2EC] truncate ${isMy ? 'font-my-heading' : ''}`}>
               {activePreviewOutfit
@@ -386,7 +386,7 @@ export const StyleBoutiqueModal: React.FC<StyleBoutiqueModalProps> = ({
       </div>
 
       {/* Compact Bottom-Drawer Boutique Sheet */}
-      <div className="pointer-events-auto feedback-drawer-enter w-full max-w-3xl mx-auto rounded-t-[26px] bg-[#141720]/96 backdrop-blur-xl border-t border-x border-white/14 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] flex flex-col max-h-[60vh] sm:max-h-[56vh] safe-bottom">
+      <div className="pointer-events-auto feedback-drawer-enter w-full max-w-3xl mx-auto rounded-t-[26px] bg-[#141720]/96 sm:backdrop-blur-xl border-t border-x border-white/14 shadow-[0_-12px_40px_rgba(0,0,0,0.65)] flex flex-col max-h-[60vh] sm:max-h-[56vh] safe-bottom">
         {/* Header + Currency Balances */}
         <div className="px-4 pt-3.5 pb-2.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -39,6 +39,7 @@ import {
 } from '../openworld/worldTypes';
 import {
   detectHardwareTier,
+  isMobileDevice,
   resolveQualityProfile,
   type DeviceQualityProfile,
   type DeviceQualityTier,
@@ -160,6 +161,8 @@ export interface KaigoWorld3DProps {
   walkCommand?: WalkTargetCommand | null;
   openWorldCommand?: OpenWorldCommand | null;
   interactive?: boolean;
+  /** Pause 3D WebGL loop completely when opaque full-screen modals cover the screen (saves battery & phone heat!) */
+  renderPaused?: boolean;
   onEnterBuilding?: (building: BuildingId) => void;
   onNearbyBuildingChange?: (building: BuildingId | null) => void;
   onPlayerMove?: (snap: PlayerMapSnapshot) => void;
@@ -634,6 +637,7 @@ export function KaigoWorld3D({
   walkCommand,
   openWorldCommand,
   interactive = true,
+  renderPaused = false,
   onEnterBuilding,
   onNearbyBuildingChange,
   onPlayerMove,
@@ -679,6 +683,7 @@ export function KaigoWorld3D({
   const activeStationRef = useRef<WorldStation>(activeStation);
   const langRef = useRef<'my' | 'en'>(lang);
   const interactiveRef = useRef<boolean>(interactive);
+  const renderPausedRef = useRef<boolean>(renderPaused);
   const litLanternsRef = useRef<number>(clampLit(litLanterns, level));
   const recommendedRef = useRef<BuildingId>(recommendedBuilding);
   const dayPeriodRef = useRef<DayPeriodMode>(dayPeriod);
@@ -758,11 +763,17 @@ export function KaigoWorld3D({
   const [overlayLook, setOverlayLook] = useState<DaytimePalette>(() => getPaletteForMode(dayPeriod));
   const [showLockedJoy, setShowLockedJoy] = useState(false);
   const [inInteriorRender, setInInteriorRender] = useState(false);
+  const [isMobileClient] = useState<boolean>(() => isMobileDevice());
 
   useEffect(() => {
     activeStationRef.current = activeStation;
     syncPauseRef.current?.();
   }, [activeStation]);
+
+  useEffect(() => {
+    renderPausedRef.current = renderPaused;
+    syncPauseRef.current?.();
+  }, [renderPaused]);
 
   useEffect(() => {
     langRef.current = lang;
@@ -1076,27 +1087,37 @@ export function KaigoWorld3D({
     try {
       const initW = Math.max(container.clientWidth, 320);
       const initH = Math.max(container.clientHeight, 320);
+      const isMobile = isMobileDevice();
 
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !isMobile,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: isMobile ? 'default' : 'high-performance',
       });
 
       const detectedTier: DeviceQualityTier = detectHardwareTier(renderer);
       let activeQualityProfile: DeviceQualityProfile = resolveQualityProfile(
         graphicsModeRef.current,
         detectedTier,
+        isMobile,
       );
       let lastEmittedQualityTier: DeviceQualityTier | null = null;
-      const initDpr = Math.min(window.devicePixelRatio || 1, activeQualityProfile.pixelRatioCap);
+      let thermalDprPenalty = 0;
+      const computeEffectiveDpr = (profile: DeviceQualityProfile): number =>
+        Math.max(1.0, Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap) - thermalDprPenalty);
+      const initDpr = computeEffectiveDpr(activeQualityProfile);
 
       renderer.setPixelRatio(initDpr);
       renderer.setSize(initW, initH, false);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.05;
-      renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.enabled = activeQualityProfile.shadowMapSize > 0;
+      renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      if (isMobile) {
+        // On mobile phones, bake shadows on-demand (movement/state change) instead of 120x/sec!
+        renderer.shadowMap.autoUpdate = false;
+        renderer.shadowMap.needsUpdate = true;
+      }
 
       toonKit.setOutlineResolution(initW * initDpr, initH * initDpr);
 
@@ -1117,11 +1138,19 @@ export function KaigoWorld3D({
       // ------------------------------------------------------------------
       let currentPalette: DaytimePalette = getPaletteForMode(dayPeriodRef.current);
       let targetPalette: DaytimePalette = { ...currentPalette };
+      let paletteBlendTime = 0;
       let lastEmittedPeriod: ResolvedDayPeriod | null = null;
       let clockRecheckTimer = 30;
+      let lastAppliedInInterior = false;
+      let lastAppliedInOpenWorld = false;
+      let shadowDirty = true;
+      let shadowLastX = Number.NaN;
+      let shadowLastZ = Number.NaN;
+      let shadowFrameSkip = 0;
 
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(currentPalette.fogColor);
+      const sceneBgColor = new THREE.Color(currentPalette.fogColor);
+      scene.background = sceneBgColor;
       const sceneFog = new THREE.FogExp2(currentPalette.fogColor, currentPalette.fogDensity);
       scene.fog = sceneFog;
 
@@ -1136,8 +1165,9 @@ export function KaigoWorld3D({
       );
       sun.position.set(...currentPalette.sunDir).normalize().multiplyScalar(28);
       sun.target.position.set(0, 0, 2);
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(activeQualityProfile.shadowMapSize, activeQualityProfile.shadowMapSize);
+      sun.castShadow = activeQualityProfile.shadowMapSize > 0;
+      const initShadowSize = Math.max(256, activeQualityProfile.shadowMapSize || 512);
+      sun.shadow.mapSize.set(initShadowSize, initShadowSize);
       sun.shadow.camera.left = -activeQualityProfile.shadowFrustum;
       sun.shadow.camera.right = activeQualityProfile.shadowFrustum;
       sun.shadow.camera.top = activeQualityProfile.shadowFrustum;
@@ -1197,7 +1227,7 @@ export function KaigoWorld3D({
       grassTex.wrapS = THREE.RepeatWrapping;
       grassTex.wrapT = THREE.RepeatWrapping;
       grassTex.repeat.set(10, 10);
-      grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      grassTex.anisotropy = Math.min(activeQualityProfile.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
       extraTextures.push(grassTex);
 
       const groundMat = new THREE.MeshToonMaterial({
@@ -1346,7 +1376,7 @@ export function KaigoWorld3D({
       // ------------------------------------------------------------------
       // 3. Build Town 0: 5 Walk-In Buildings + 180+ Props + 7 NPCs (Maya 100% Intact!)
       // ------------------------------------------------------------------
-      const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      const maxAniso = Math.min(activeQualityProfile.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
       const builtBuildings: BuiltBuilding[] = buildTownBuildings(toonKit, townGlow, langRef.current);
       const buildingTapTargets: THREE.Object3D[] = [];
       for (const b of builtBuildings) {
@@ -1430,10 +1460,13 @@ export function KaigoWorld3D({
       };
 
       owManager = new OpenWorldManager(toonKit, {
-        maxAnisotropy: Math.min(4, maxAniso),
+        maxAnisotropy: Math.min(activeQualityProfile.maxAnisotropy, maxAniso),
         isPro: isProRef.current,
         qualityProfile: activeQualityProfile,
         callbacks: {
+          onTownChunkMounted: () => {
+            shadowDirty = true;
+          },
           onTownChange: (newTown, prevTown) => {
             currentOpenTown = newTown;
             onTownChangeRef.current?.(newTown, prevTown);
@@ -1502,7 +1535,10 @@ export function KaigoWorld3D({
           },
           onDuelEvent: (evt) => onIncomingDuelEventRef.current?.(evt),
         },
-        roomCodeRef.current,
+        {
+          roomCode: roomCodeRef.current,
+          isPointBlocked: (x, z, r) => owManager?.isPointBlockedForHuman(x, z, r) ?? false,
+        },
       );
       socialWorld.setSelfIdentity(resolveSelfIdentity(), equippedOutfitIdRef.current);
       scene.add(socialWorld.rootGroup);
@@ -1662,7 +1698,7 @@ export function KaigoWorld3D({
       triggerEmoteRef.current = (emoteId) => {
         localCosmetics?.triggerEmote(emoteId);
         if (!previewOutfitIdRef.current) {
-          socialWorld?.sendEmote(emoteId);
+          socialWorld?.sendEmote(emoteId, playerPos.x, playerPos.z);
         }
       };
       triggerTrophyRef.current = () => {
@@ -1715,6 +1751,7 @@ export function KaigoWorld3D({
         toneMapped: false,
       });
       const petalInst = new THREE.InstancedMesh(petalGeo, petalMat, petalCount);
+      petalInst.count = Math.min(petalCount, activeQualityProfile.petalCount);
       petalInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       petalInst.raycast = () => {};
       scene.add(petalInst);
@@ -1808,96 +1845,139 @@ export function KaigoWorld3D({
         Math.abs(x) <= 21.2 && z >= -20.5 && z <= 20.4;
 
       // ------------------------------------------------------------------
-      // 9. Apply 4-Cycle Daytime Palette smoothly to Outdoor & Interior Scenes
+      // 9. Apply 4-Cycle Daytime Palette smoothly (Zero per-frame allocations!)
       // ------------------------------------------------------------------
-      const applyDaytimeToScene = (p: DaytimePalette, elapsed: number, inInterior: boolean) => {
+      const applyDaytimeToScene = (
+        p: DaytimePalette,
+        elapsed: number,
+        inInterior: boolean,
+        forceFull = false,
+      ) => {
         if (!scene || !renderer) return;
-        renderer.toneMappingExposure = inInterior ? 1.06 : p.exposure;
+        const inOpenWorld = currentOpenTown !== 'town0' || !isInTown0Box(playerPos.x, playerPos.z);
+        const modeChanged =
+          forceFull || inInterior !== lastAppliedInInterior || inOpenWorld !== lastAppliedInOpenWorld;
+
         if (inInterior) {
-          scene.background = new THREE.Color('#141722');
-          sceneFog.color.set('#141722');
-          sceneFog.density = 0.0018;
-          sun.intensity = 0.65;
-          hemi.intensity = 1.45;
-          hemi.color.set('#FFF5E4');
-          hemi.groundColor.set('#6E5D4E');
+          if (modeChanged) {
+            renderer.toneMappingExposure = 1.06;
+            sceneBgColor.set('#141722');
+            sceneFog.color.set('#141722');
+            sceneFog.density = 0.0018;
+            sun.intensity = 0.65;
+            hemi.intensity = 1.45;
+            hemi.color.set('#FFF5E4');
+            hemi.groundColor.set('#6E5D4E');
+            lastAppliedInInterior = true;
+            lastAppliedInOpenWorld = inOpenWorld;
+            shadowDirty = true;
+          }
           return;
         }
 
-        const inOpenWorld = currentOpenTown !== 'town0' || !isInTown0Box(playerPos.x, playerPos.z);
+        if (modeChanged) {
+          renderer.toneMappingExposure = p.exposure;
+          sceneBgColor.set(p.fogColor);
+          sceneFog.color.set(p.fogColor);
+          // Scale open-world atmospheric fog dynamically by device quality tier while keeping Town 0 cozy!
+          sceneFog.density = p.fogDensity * (inOpenWorld ? activeQualityProfile.fogDensityScale : 1.0);
 
-        scene.background = new THREE.Color(p.fogColor);
-        sceneFog.color.set(p.fogColor);
-        // Scale open-world atmospheric fog dynamically by device quality tier while keeping Town 0 cozy!
-        sceneFog.density = p.fogDensity * (inOpenWorld ? activeQualityProfile.fogDensityScale : 1.0);
+          sun.color.set(p.sunColor);
+          sun.intensity = p.sunIntensity;
 
-        sun.color.set(p.sunColor);
-        sun.intensity = p.sunIntensity;
-        if (inOpenWorld || playerPos.z > 16.5) {
-          const sunDist = Math.max(36, activeQualityProfile.shadowFrustum * 1.15);
-          sun.target.position.set(playerPos.x, playerPos.y, playerPos.z);
-          sun.position
-            .set(...p.sunDir)
-            .normalize()
-            .multiplyScalar(sunDist)
-            .add(sun.target.position);
-        } else {
-          sun.target.position.set(0, 0, 2);
-          sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
+          hemi.color.set(p.hemiSky);
+          hemi.groundColor.set(p.hemiGround);
+          hemi.intensity = p.hemiIntensity;
+
+          groundMat.color.set(p.groundTint);
+
+          backdrop.skyMat.uniforms.uZenith.value.set(p.skyZenith);
+          backdrop.skyMat.uniforms.uMid.value.set(p.skyMid);
+          backdrop.skyMat.uniforms.uHorizon.value.set(p.skyHorizon);
+          backdrop.skyMat.uniforms.uAmber.value.set(p.skyGlow);
+          backdrop.skyMat.uniforms.uBelow.value.set(p.skyBelow);
+
+          // Keep Town 0's miniature Fuji & misty hills ONLY in Town 0 so they never slice Town 1's northern parks!
+          const showTown0MiniBackdrop = !inOpenWorld;
+          if (backdropFuji) backdropFuji.visible = showTown0MiniBackdrop;
+          if (backdropFarHill) backdropFarHill.visible = showTown0MiniBackdrop;
+          if (backdropNearHill) backdropNearHill.visible = showTown0MiniBackdrop;
+
+          backdrop.fujiMat.uniforms.uSlopeDark.value.set(p.fujiSlopeDark);
+          backdrop.fujiMat.uniforms.uSlopeLit.value.set(p.fujiSlopeLit);
+          backdrop.fujiMat.uniforms.uSnowShadow.value.set(p.fujiSnowShadow);
+          backdrop.fujiMat.uniforms.uSnowLit.value.set(p.fujiSnowLit);
+          backdrop.fujiMat.uniforms.uMist.value.set(p.fujiMist);
+          backdrop.fujiMat.uniforms.uLightDir.value.set(...p.sunDir).normalize();
+
+          backdrop.farHillMat.color.set(p.farHill);
+          backdrop.nearHillMat.color.set(p.nearHill);
+
+          backdrop.starsMat.opacity = p.stars * 0.92;
+          backdrop.starsMesh.visible = p.stars > 0.02;
+
+          // Place Sun & Moon on the distant sky dome in Open World so they sit behind all mountains & buildings!
+          const celestialScale = inOpenWorld ? Math.max(1, (activeQualityProfile.skyRadius * 0.72) / 58) : 1;
+          backdrop.moonGroup.position.set(-14 * celestialScale, 12.2 * celestialScale, -56 * celestialScale);
+          backdrop.moonGroup.scale.setScalar(celestialScale);
+          backdrop.moonGroup.visible = p.moon > 0.02;
+          backdrop.moonDiscMat.opacity = p.moon;
+
+          const sunX = (p.glareXPercent - 50) * 0.56;
+          const sunY = p.period === 'afternoon' ? 14.5 : p.period === 'morning' ? 11.2 : 9.4;
+          backdrop.sunGroup.position.set(sunX * celestialScale, sunY * celestialScale, -56 * celestialScale);
+          backdrop.sunGroup.scale.setScalar(celestialScale);
+          backdrop.sunGroup.visible = p.sunDisc > 0.02;
+          backdrop.sunDiscMat.opacity = p.sunDisc;
+
+          townWindowMat.opacity = 0.52 + p.windows * 0.48;
+
+          lastAppliedInInterior = false;
+          lastAppliedInOpenWorld = inOpenWorld;
+          shadowDirty = true;
         }
 
-        hemi.color.set(p.hemiSky);
-        hemi.groundColor.set(p.hemiGround);
-        hemi.intensity = p.hemiIntensity;
+        // Lightweight celestial halo pulse (only when visible)
+        if (backdrop.moonGroup.visible) {
+          backdrop.moonHaloMat.opacity = p.moon * (0.82 + Math.sin(elapsed * 0.7) * 0.06);
+        }
+        if (backdrop.sunGroup.visible) {
+          backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
+        }
 
-        groundMat.color.set(p.groundTint);
-
-        backdrop.skyMat.uniforms.uZenith.value.set(p.skyZenith);
-        backdrop.skyMat.uniforms.uMid.value.set(p.skyMid);
-        backdrop.skyMat.uniforms.uHorizon.value.set(p.skyHorizon);
-        backdrop.skyMat.uniforms.uAmber.value.set(p.skyGlow);
-        backdrop.skyMat.uniforms.uBelow.value.set(p.skyBelow);
-
-        // Keep Town 0's miniature Fuji & misty hills ONLY in Town 0 so they never slice Town 1's northern parks!
-        const showTown0MiniBackdrop = !inOpenWorld;
-        if (backdropFuji) backdropFuji.visible = showTown0MiniBackdrop;
-        if (backdropFarHill) backdropFarHill.visible = showTown0MiniBackdrop;
-        if (backdropNearHill) backdropNearHill.visible = showTown0MiniBackdrop;
-
-        backdrop.fujiMat.uniforms.uSlopeDark.value.set(p.fujiSlopeDark);
-        backdrop.fujiMat.uniforms.uSlopeLit.value.set(p.fujiSlopeLit);
-        backdrop.fujiMat.uniforms.uSnowShadow.value.set(p.fujiSnowShadow);
-        backdrop.fujiMat.uniforms.uSnowLit.value.set(p.fujiSnowLit);
-        backdrop.fujiMat.uniforms.uMist.value.set(p.fujiMist);
-        backdrop.fujiMat.uniforms.uLightDir.value.set(...p.sunDir).normalize();
-
-        backdrop.farHillMat.color.set(p.farHill);
-        backdrop.nearHillMat.color.set(p.nearHill);
-
-        backdrop.starsMat.opacity = p.stars * 0.92;
-        backdrop.starsMesh.visible = p.stars > 0.02;
-
-        // Place Sun & Moon on the distant sky dome in Open World so they sit behind all mountains & buildings!
-        const celestialScale = inOpenWorld ? Math.max(1, (activeQualityProfile.skyRadius * 0.72) / 58) : 1;
-        backdrop.moonGroup.position.set(-14 * celestialScale, 12.2 * celestialScale, -56 * celestialScale);
-        backdrop.moonGroup.scale.setScalar(celestialScale);
-        backdrop.moonGroup.visible = p.moon > 0.02;
-        backdrop.moonDiscMat.opacity = p.moon;
-        backdrop.moonHaloMat.opacity = p.moon * (0.82 + Math.sin(elapsed * 0.7) * 0.06);
-
-        const sunX = (p.glareXPercent - 50) * 0.56;
-        const sunY = p.period === 'afternoon' ? 14.5 : p.period === 'morning' ? 11.2 : 9.4;
-        backdrop.sunGroup.position.set(sunX * celestialScale, sunY * celestialScale, -56 * celestialScale);
-        backdrop.sunGroup.scale.setScalar(celestialScale);
-        backdrop.sunGroup.visible = p.sunDisc > 0.02;
-        backdrop.sunDiscMat.opacity = p.sunDisc;
-        backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
-
-        townWindowMat.opacity = 0.52 + p.windows * 0.48;
+        // Update directional shadow anchor cleanly (quantized on mobile to eliminate shadow shimmer & unnecessary rebakes!)
+        if (inOpenWorld || playerPos.z > 16.5) {
+          const sunDist = Math.max(32, activeQualityProfile.shadowFrustum * 1.25);
+          const snap = isMobile ? 0.5 : 0.05;
+          const sx = Math.round(playerPos.x / snap) * snap;
+          const sz = Math.round(playerPos.z / snap) * snap;
+          if (
+            modeChanged ||
+            Math.abs(sx - shadowLastX) >= (isMobile ? 0.5 : 0.05) ||
+            Math.abs(sz - shadowLastZ) >= (isMobile ? 0.5 : 0.05)
+          ) {
+            shadowLastX = sx;
+            shadowLastZ = sz;
+            sun.target.position.set(sx, playerPos.y, sz);
+            sun.position
+              .set(...p.sunDir)
+              .normalize()
+              .multiplyScalar(sunDist)
+              .add(sun.target.position);
+            shadowDirty = true;
+          }
+        } else if (modeChanged || shadowLastX !== 0 || shadowLastZ !== 2) {
+          shadowLastX = 0;
+          shadowLastZ = 2;
+          sun.target.position.set(0, 0, 2);
+          sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
+          shadowDirty = true;
+        }
       };
 
       const syncDaytimeTarget = () => {
         targetPalette = getPaletteForMode(dayPeriodRef.current);
+        paletteBlendTime = 1.8;
         setOverlayLook(targetPalette);
         if (targetPalette.period !== lastEmittedPeriod) {
           lastEmittedPeriod = targetPalette.period;
@@ -1906,7 +1986,7 @@ export function KaigoWorld3D({
       };
       syncDaytimeRef.current = syncDaytimeTarget;
       syncDaytimeTarget();
-      applyDaytimeToScene(currentPalette, 0, false);
+      applyDaytimeToScene(currentPalette, 0, false, true);
 
       // ------------------------------------------------------------------
       // 10. Dual Camera Engine: Bird's-Eye Diorama <-> GTA Third-Person Over-the-Shoulder
@@ -1966,7 +2046,7 @@ export function KaigoWorld3D({
         if (renderer && container) {
           const w = Math.max(container.clientWidth, 240);
           const h = Math.max(container.clientHeight, 180);
-          const dpr = Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
+          const dpr = computeEffectiveDpr(profile);
           renderer.setPixelRatio(dpr);
           renderer.setSize(w, h, false);
           toonKit.setOutlineResolution(w * dpr, h * dpr);
@@ -1979,19 +2059,29 @@ export function KaigoWorld3D({
         backdrop.starsMesh.scale.setScalar(skyScale);
         backdrop.starsMat.size = 0.56 * skyScale;
 
-        sun.shadow.camera.left = -profile.shadowFrustum;
-        sun.shadow.camera.right = profile.shadowFrustum;
-        sun.shadow.camera.top = profile.shadowFrustum;
-        sun.shadow.camera.bottom = -profile.shadowFrustum;
-        sun.shadow.camera.far = Math.max(96, profile.shadowFrustum * 2.6);
-        sun.shadow.camera.updateProjectionMatrix();
-        if (sun.shadow.mapSize.x !== profile.shadowMapSize) {
-          sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
-          if (sun.shadow.map) {
-            sun.shadow.map.dispose();
-            sun.shadow.map = null;
-          }
+        const wantShadows = profile.shadowMapSize > 0;
+        sun.castShadow = wantShadows;
+        if (renderer) {
+          renderer.shadowMap.enabled = wantShadows;
         }
+        if (wantShadows) {
+          sun.shadow.camera.left = -profile.shadowFrustum;
+          sun.shadow.camera.right = profile.shadowFrustum;
+          sun.shadow.camera.top = profile.shadowFrustum;
+          sun.shadow.camera.bottom = -profile.shadowFrustum;
+          sun.shadow.camera.far = Math.max(84, profile.shadowFrustum * 2.6);
+          sun.shadow.camera.updateProjectionMatrix();
+          if (sun.shadow.mapSize.x !== profile.shadowMapSize) {
+            sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+            if (sun.shadow.map) {
+              sun.shadow.map.dispose();
+              sun.shadow.map = null;
+            }
+          }
+          shadowDirty = true;
+        }
+
+        petalInst.count = Math.min(petalCount, profile.petalCount);
 
         const inInt = Boolean(interiorEngine?.isActive());
         const nextFar = inInt ? 80 : profile.cameraFar;
@@ -2001,10 +2091,12 @@ export function KaigoWorld3D({
         }
 
         owManager?.setQualityProfile(profile);
+        applyDaytimeToScene(currentPalette, timer?.getElapsed() ?? 0, inInt, true);
 
         if (rootWrapRef.current) {
           rootWrapRef.current.dataset.graphicsTier = profile.tier;
           rootWrapRef.current.dataset.cameraFar = String(Math.round(camera.far));
+          rootWrapRef.current.dataset.targetFps = String(profile.targetFps);
         }
 
         if (profile.tier !== lastEmittedQualityTier) {
@@ -2014,7 +2106,8 @@ export function KaigoWorld3D({
       };
 
       syncGraphicsModeRef.current = () => {
-        applyQualityProfile(resolveQualityProfile(graphicsModeRef.current, detectedTier));
+        thermalDprPenalty = 0;
+        applyQualityProfile(resolveQualityProfile(graphicsModeRef.current, detectedTier, isMobile));
       };
       applyQualityProfile(activeQualityProfile);
 
@@ -2729,7 +2822,7 @@ export function KaigoWorld3D({
         if (!renderer || !container) return;
         const nextW = Math.max(container.clientWidth, 240);
         const nextH = Math.max(container.clientHeight, 180);
-        const dpr = Math.min(window.devicePixelRatio || 1, activeQualityProfile.pixelRatioCap);
+        const dpr = computeEffectiveDpr(activeQualityProfile);
         camera.aspect = nextW / nextH;
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(dpr);
@@ -2743,7 +2836,7 @@ export function KaigoWorld3D({
       cleanupListeners.push(() => window.removeEventListener('resize', handleResize));
 
       // ------------------------------------------------------------------
-      // 14. Main Battery-Safe Animation Loop
+      // 14. Main Battery & Thermal-Safe Animation Loop (FPS Capped on Mobile!)
       // ------------------------------------------------------------------
       timer = new THREE.Timer();
       timer.connect(document);
@@ -2757,15 +2850,43 @@ export function KaigoWorld3D({
       let stepDistAccum = 0;
       let stepFoot: 'L' | 'R' = 'L';
       let lastEventLiveFlag = false;
+      let lastRenderedMs = 0;
+      let slowFrameStreak = 0;
 
       const tickFrame = (timestamp: number) => {
         if (!timer || !renderer || !scene) return;
+
+        // Thermal-safe mobile FPS pacing: skip extra 90Hz/120Hz vblanks cleanly before touching WebGL!
+        const targetFps = activeQualityProfile.targetFps;
+        if (targetFps < 58 && lastRenderedMs > 0) {
+          const minIntervalMs = 1000 / targetFps - 1.5;
+          if (timestamp - lastRenderedMs < minIntervalMs) {
+            return;
+          }
+        }
+        const frameGapMs = lastRenderedMs > 0 ? timestamp - lastRenderedMs : 16.7;
+        lastRenderedMs = timestamp;
+
+        // Auto mobile thermal governor: if sustained frames lag > 62ms on mobile, gently soften DPR once
+        if (isMobile && thermalDprPenalty < 0.25) {
+          if (frameGapMs > 62) {
+            slowFrameStreak += 1;
+            if (slowFrameStreak >= 48) {
+              slowFrameStreak = 0;
+              thermalDprPenalty = Math.min(0.25, thermalDprPenalty + 0.15);
+              handleResize();
+            }
+          } else {
+            slowFrameStreak = Math.max(0, slowFrameStreak - 1);
+          }
+        }
+
         timer.update(timestamp);
-        const dt = Math.min(Math.max(timer.getDelta(), 0.001), 0.05);
+        const dt = Math.min(Math.max(timer.getDelta(), 0.001), 0.065);
         const elapsed = timer.getElapsed();
         const inInterior = Boolean(interiorEngine?.isActive());
 
-        // 1) Smooth 4-Cycle Daytime Interpolation
+        // 1) Smooth 4-Cycle Daytime Interpolation (ZERO allocations once converged!)
         clockRecheckTimer -= dt;
         if (clockRecheckTimer <= 0) {
           clockRecheckTimer = 30;
@@ -2773,9 +2894,18 @@ export function KaigoWorld3D({
             syncDaytimeTarget();
           }
         }
-        const dayBlend = 1 - Math.exp(-dt * 2.4);
-        currentPalette = blendPalettes(currentPalette, targetPalette, dayBlend, targetPalette.period);
-        applyDaytimeToScene(currentPalette, elapsed, inInterior);
+        let paletteUpdated = false;
+        if (paletteBlendTime > 0) {
+          paletteBlendTime -= dt;
+          if (paletteBlendTime <= 0) {
+            currentPalette = targetPalette;
+          } else {
+            const dayBlend = 1 - Math.exp(-dt * 2.6);
+            currentPalette = blendPalettes(currentPalette, targetPalette, dayBlend, targetPalette.period);
+          }
+          paletteUpdated = true;
+        }
+        applyDaytimeToScene(currentPalette, elapsed, inInterior, paletteUpdated);
 
         // 2) Combine Keyboard + Locked Virtual Joystick + Bird's-Eye Drag Joystick
         keyStick.set(0, 0);
@@ -3194,12 +3324,13 @@ export function KaigoWorld3D({
             }
           }
 
-          // 260 Swirling 3D Pink Sakura Petals anchored softly around player's current district
+          // Swirling 3D Pink Sakura Petals (mobile uses activeQualityProfile.petalCount to stay cool!)
+          const activePetalCount = petalInst.count;
           const gust = Math.sin(elapsed * 0.55) * 0.25;
           const petalInOpenWorld = !isInTown0Box(playerPos.x, playerPos.z);
           const petalCenterX = petalInOpenWorld ? playerPos.x : 0;
           const petalCenterZ = petalInOpenWorld ? playerPos.z : 2;
-          for (let i = 0; i < petalCount; i++) {
+          for (let i = 0; i < activePetalCount; i++) {
             const p = petals[i];
             p.x += (p.vx + gust + Math.sin(elapsed * 1.3 + p.phase) * 0.22) * dt;
             p.y += (p.vy + Math.cos(elapsed * 1.8 + p.phase) * 0.08) * dt;
@@ -3254,14 +3385,46 @@ export function KaigoWorld3D({
         }
         if (sparkDirty) sparkInst.instanceMatrix.needsUpdate = true;
 
+        // On mobile, only trigger shadow-map re-bake when dirty (movement/state change) & throttled by interval!
+        if (isMobile && renderer.shadowMap.enabled) {
+          shadowFrameSkip += 1;
+          if (shadowDirty && shadowFrameSkip >= activeQualityProfile.shadowUpdateInterval) {
+            renderer.shadowMap.needsUpdate = true;
+            shadowDirty = false;
+            shadowFrameSkip = 0;
+          }
+        }
+
         renderer.render(scene, camera);
+
+        // Publish lightweight read-only perf stats at ~8Hz alongside debug attributes
+        if (debugAttrCooldown >= 0.11) {
+          (window as unknown as { __kpRendererInfo?: Record<string, unknown> }).__kpRendererInfo = {
+            calls: renderer.info.render.calls,
+            triangles: renderer.info.render.triangles,
+            geometries: renderer.info.memory.geometries,
+            textures: renderer.info.memory.textures,
+            dpr: Number(renderer.getPixelRatio().toFixed(2)),
+            targetFps: activeQualityProfile.targetFps,
+            shadowMapSize: activeQualityProfile.shadowMapSize,
+            isMobile,
+            tier: activeQualityProfile.tier,
+            loadedTowns: owManager?.getLoadedTowns() ?? [],
+            petalCount: petalInst.count,
+          };
+        }
       };
 
       const syncPause = () => {
         if (!renderer) return;
-        const isTownActive = activeStationRef.current === 'home';
+        const isTownActive =
+          activeStationRef.current === 'home' &&
+          !renderPausedRef.current &&
+          (typeof document === 'undefined' || !document.hidden);
         if (isTownActive) {
           handleResize();
+          lastRenderedMs = 0;
+          shadowDirty = true;
           renderer.setAnimationLoop(tickFrame);
         } else {
           heldKeys.clear();
@@ -3271,6 +3434,9 @@ export function KaigoWorld3D({
           renderer.setAnimationLoop(null);
         }
       };
+      const onVisibilityChange = () => syncPause();
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      cleanupListeners.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
       syncPauseRef.current = syncPause;
       syncPause();
     } catch {
@@ -3417,58 +3583,56 @@ export function KaigoWorld3D({
             aria-label={ariaLabel}
           />
 
-          {/* Volumetric Diagonal Sun Glare (outdoors only) */}
+          {/* Volumetric Diagonal Sun Glare (outdoors only — zero CSS filter:blur for cool mobile GPUs!) */}
           {showSunGlare && (
             <div
               className="absolute inset-0 pointer-events-none overflow-hidden transition-opacity duration-700"
-              style={{ opacity: overlayLook.glareOpacity }}
+              style={{ opacity: overlayLook.glareOpacity * (isMobileClient ? 0.65 : 1) }}
               aria-hidden="true"
             >
               <div
-                className="absolute w-[18vmax] h-[96vmax] origin-top sun-glare-breathe"
+                className={`absolute w-[24vmax] h-[96vmax] origin-top ${isMobileClient ? '' : 'sun-glare-breathe'}`}
                 style={{
                   left: `${overlayLook.glareXPercent}%`,
                   top: `${overlayLook.glareYPercent - 10}%`,
                   transform: `translateX(-50%) rotate(${beamAngle}deg)`,
-                  background: `linear-gradient(180deg, ${overlayLook.glareColor}2A 0%, ${overlayLook.glareColor}0E 48%, transparent 100%)`,
-                  filter: 'blur(18px)',
-                  mixBlendMode: 'screen',
+                  background: `radial-gradient(ellipse 50% 95% at 50% 0%, ${overlayLook.glareColor}28 0%, ${overlayLook.glareColor}0E 48%, transparent 78%)`,
                 }}
               />
-              <div
-                className="absolute w-[10vmax] h-[86vmax] origin-top"
-                style={{
-                  left: `${overlayLook.glareXPercent + (overlayLook.glareXPercent > 50 ? -5 : 5)}%`,
-                  top: `${overlayLook.glareYPercent - 8}%`,
-                  transform: `translateX(-50%) rotate(${beamAngle + (beamAngle > 0 ? 12 : -12)}deg)`,
-                  background: `linear-gradient(180deg, rgba(255,248,226,0.2) 0%, ${overlayLook.glareColor}08 58%, transparent 100%)`,
-                  filter: 'blur(14px)',
-                  mixBlendMode: 'screen',
-                }}
-              />
-              {[1.06, 1.36, 1.62].map((s, idx) => {
-                const lx = overlayLook.glareXPercent + (50 - overlayLook.glareXPercent) * s;
-                const ly = overlayLook.glareYPercent + (50 - overlayLook.glareYPercent) * s;
-                const sz = idx === 1 ? 58 : idx === 0 ? 34 : 24;
-                const ringOpacity = idx === 1 ? 0.14 : 0.18;
-                return (
-                  <div
-                    key={idx}
-                    className="absolute rounded-full"
-                    style={{
-                      left: `${lx}%`,
-                      top: `${ly}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      marginLeft: `-${sz / 2}px`,
-                      marginTop: `-${sz / 2}px`,
-                      opacity: ringOpacity,
-                      background: `radial-gradient(circle, transparent 58%, ${overlayLook.glareColor} 80%, rgba(255,214,232,0.85) 93%, transparent 100%)`,
-                      mixBlendMode: 'screen',
-                    }}
-                  />
-                );
-              })}
+              {!isMobileClient && (
+                <div
+                  className="absolute w-[14vmax] h-[86vmax] origin-top"
+                  style={{
+                    left: `${overlayLook.glareXPercent + (overlayLook.glareXPercent > 50 ? -5 : 5)}%`,
+                    top: `${overlayLook.glareYPercent - 8}%`,
+                    transform: `translateX(-50%) rotate(${beamAngle + (beamAngle > 0 ? 12 : -12)}deg)`,
+                    background: `radial-gradient(ellipse 50% 95% at 50% 0%, rgba(255,248,226,0.22) 0%, ${overlayLook.glareColor}0A 54%, transparent 78%)`,
+                  }}
+                />
+              )}
+              {!isMobileClient &&
+                [1.06, 1.36, 1.62].map((s, idx) => {
+                  const lx = overlayLook.glareXPercent + (50 - overlayLook.glareXPercent) * s;
+                  const ly = overlayLook.glareYPercent + (50 - overlayLook.glareYPercent) * s;
+                  const sz = idx === 1 ? 58 : idx === 0 ? 34 : 24;
+                  const ringOpacity = idx === 1 ? 0.14 : 0.18;
+                  return (
+                    <div
+                      key={idx}
+                      className="absolute rounded-full"
+                      style={{
+                        left: `${lx}%`,
+                        top: `${ly}%`,
+                        width: `${sz}px`,
+                        height: `${sz}px`,
+                        marginLeft: `-${sz / 2}px`,
+                        marginTop: `-${sz / 2}px`,
+                        opacity: ringOpacity,
+                        background: `radial-gradient(circle, transparent 58%, ${overlayLook.glareColor} 80%, rgba(255,214,232,0.85) 93%, transparent 100%)`,
+                      }}
+                    />
+                  );
+                })}
             </div>
           )}
 
@@ -3483,10 +3647,10 @@ export function KaigoWorld3D({
             />
           )}
 
-          {/* Foreground Falling Pink Sakura Petals (outdoors only) */}
-          {isTownVisible && !inInteriorRender && (
+          {/* Foreground Falling Pink Sakura Petals (Desktop only — mobile uses fast 3D WebGL petals to prevent 28 DOM layers!) */}
+          {isTownVisible && !inInteriorRender && !isMobileClient && (
             <div className="absolute inset-0 pointer-events-none overflow-hidden z-[15]" aria-hidden="true">
-              {SCREEN_SAKURA_PETALS.map((petal, idx) => (
+              {SCREEN_SAKURA_PETALS.slice(0, 14).map((petal, idx) => (
                 <svg
                   key={idx}
                   viewBox="0 0 24 24"
@@ -3535,7 +3699,7 @@ export function KaigoWorld3D({
                 height: '116px',
                 touchAction: 'none',
               }}
-              className="z-30 rounded-full border-2 border-[#F0B44C]/65 bg-[#12141A]/62 backdrop-blur-md shadow-2xl flex items-center justify-center cursor-grab active:cursor-grabbing no-print"
+              className="z-30 rounded-full border-2 border-[#F0B44C]/65 bg-[#12141A]/82 sm:backdrop-blur-md shadow-2xl flex items-center justify-center cursor-grab active:cursor-grabbing no-print"
             >
               {/* Subtle directional compass notches */}
               <span className="absolute top-2.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#F0B44C]/55 pointer-events-none" />

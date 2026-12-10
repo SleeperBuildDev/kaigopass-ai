@@ -88,7 +88,7 @@ export const SkyLeaderboardModal: React.FC<SkyLeaderboardModalProps> = ({
   return (
     <div
       data-testid="sky-leaderboard-modal"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/76 backdrop-blur-sm p-2 sm:p-4 safe-bottom no-print"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/76 sm:backdrop-blur-sm p-2 sm:p-4 safe-bottom no-print"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

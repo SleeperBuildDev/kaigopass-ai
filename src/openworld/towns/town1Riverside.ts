@@ -1991,7 +1991,6 @@ export function buildTown1Riverside(mats: WorldMaterialPack, toonKit: ToonKit): 
   const entranceLandmarks = mountTown1Landmarks(group, mats, toonKit, ctx.colliders);
 
   const update = (t: number, lamps: number) => {
-    mats.updateWater(t, lamps);
     exp.update(t, lamps);
     entranceLandmarks.update(t, lamps);
 

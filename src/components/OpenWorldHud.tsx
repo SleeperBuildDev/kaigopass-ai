@@ -53,7 +53,9 @@ import {
   type WorldNpcDef,
 } from '../openworld/worldTypes';
 import {
+  MOBILE_QUALITY_PROFILES,
   QUALITY_PROFILES,
+  isMobileDevice,
   type DeviceQualityTier,
   type GraphicsQualityMode,
 } from '../openworld/deviceTier';
@@ -818,7 +820,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   const showOpenWorldControls = inOpenWorld || Boolean(activeInterior) || effectiveCamera === 'gta';
   const showSouthInvitePill = !inOpenWorld && !activeInterior && !anyModalOpen && Boolean(onWalkSouthToOpenWorld);
 
-  const activeQualityProfile = QUALITY_PROFILES[resolvedQualityTier];
+  const activeQualityProfile = (isMobileDevice() ? MOBILE_QUALITY_PROFILES : QUALITY_PROFILES)[resolvedQualityTier];
   const graphicsShortLabel =
     graphicsMode === 'auto'
       ? `Auto: ${activeQualityProfile.shortTag}`
@@ -841,7 +843,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       aria-label="Cycle view distance and graphics quality"
       className={`${
         compactTopLeft ? 'h-7 px-2.5 rounded-xl text-[10px]' : 'h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl text-[10px] sm:text-[11px]'
-      } backdrop-blur-md border shadow-lg flex items-center gap-1.5 font-extrabold font-latin cursor-pointer transition active:scale-95 ${
+      } sm:backdrop-blur-md border shadow-lg flex items-center gap-1.5 font-extrabold font-latin cursor-pointer transition active:scale-95 ${
         graphicsMode === 'auto'
           ? 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#D8DCE6] border-white/14'
           : resolvedQualityTier === 'ultra'
@@ -904,7 +906,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           data-testid="interior-floor-hud"
           className="fixed top-[60px] left-2.5 z-30 max-w-[calc(100vw-20px)] sm:max-w-[360px] space-y-1.5 pointer-events-auto no-print"
         >
-          <div className="rounded-2xl bg-[#12141A]/92 backdrop-blur-md border border-white/12 px-3 py-2 shadow-xl space-y-2">
+          <div className="rounded-2xl bg-[#12141A]/92 sm:backdrop-blur-md border border-white/12 px-3 py-2 shadow-xl space-y-2">
             <div className="flex items-center gap-2 min-w-0">
               <div
                 className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
@@ -995,7 +997,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               playClick();
               onToggleBusMap(true);
             }}
-            className="pointer-events-auto rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 backdrop-blur-md border border-white/10 px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition max-w-full"
+            className="pointer-events-auto rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition max-w-full"
           >
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -1047,7 +1049,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 setRoomModalOpen(true);
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#28C295]/40 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#D8F5EC] cursor-pointer transition"
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#28C295]/40 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#D8F5EC] cursor-pointer transition"
               title={isMy ? 'သူငယ်ချင်း Room Code ပြောင်းရန် နှိပ်ပါ' : 'Tap to copy or switch Friend Room code'}
             >
               <span
@@ -1057,7 +1059,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               />
               <Users className="w-3 h-3 text-[#28C295] shrink-0" strokeWidth={2.3} />
               <span className="hidden sm:inline">Online:</span>
-              <span>{Math.max(1, onlineState.totalVisibleCount + 1)}</span>
+              <span>{Math.max(1, onlineState.totalVisibleCount)}</span>
               <span className="text-[#6E7485]">|</span>
               <span className="text-[#F0B44C]">{roomCode}</span>
             </button>
@@ -1070,7 +1072,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenBoutique('outfits');
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#38BDF8]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#7DD3FC] cursor-pointer transition"
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#38BDF8]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#7DD3FC] cursor-pointer transition"
               title={isMy ? 'ကျိုတို ဖက်ရှင်နှင့် Emote ဆိုင် ဖွင့်မည်' : 'Open Style & Emote Boutique'}
             >
               <Gem className="w-3 h-3 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
@@ -1087,7 +1089,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenLeaderboard();
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#F0B44C]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#F0B44C] cursor-pointer transition"
+              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#F0B44C]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#F0B44C] cursor-pointer transition"
               title={
                 isMy
                   ? `ကျိုတို ထိပ်တန်းစာရင်း (#${myLeaderboardRank}/${totalLeaderboardPlayers})`
@@ -1111,7 +1113,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               playClick();
               onWalkSouthToOpenWorld?.();
             }}
-            className="pointer-events-auto h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+            className="pointer-events-auto h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] sm:backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
           >
             <Compass className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.3} />
             <span className={`text-[11px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
@@ -1130,7 +1132,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
          ==================================================================== */}
       {townArrivalBanner && !worldBoundaryToast && !liveEvent && !activeInterior && !anyModalOpen && (
         <div className="fixed top-[142px] left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[90vw] no-print">
-          <div className="kp-toast-in px-4 py-2 rounded-2xl bg-[#12141A]/92 border border-[#F0B44C]/45 shadow-2xl backdrop-blur-md text-center">
+          <div className="kp-toast-in px-4 py-2 rounded-2xl bg-[#12141A]/92 border border-[#F0B44C]/45 shadow-2xl sm:backdrop-blur-md text-center">
             <div className="font-jp text-[11px] font-bold text-[#F0B44C]">
               {TOWN_MAP[townArrivalBanner].nameJp}
             </div>
@@ -1155,7 +1157,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             }`}
           >
             <div
-              className="kp-toast-in rounded-2xl bg-[#12141A]/95 backdrop-blur-md border-2 px-3.5 py-2.5 shadow-2xl flex items-start gap-2.5"
+              className="kp-toast-in rounded-2xl bg-[#12141A]/95 sm:backdrop-blur-md border-2 px-3.5 py-2.5 shadow-2xl flex items-start gap-2.5"
               style={{ borderColor: `${edgeInfo.accentHex}AA` }}
             >
               <div
@@ -1206,7 +1208,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           data-testid="popup-event-banner"
           className="fixed top-[142px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[360px] pointer-events-auto no-print"
         >
-          <div className="rounded-2xl bg-[#1B1E27]/95 backdrop-blur-md border border-[#E5534B]/70 shadow-2xl px-3 py-2.5 flex items-center gap-2.5">
+          <div className="rounded-2xl bg-[#1B1E27]/95 sm:backdrop-blur-md border border-[#E5534B]/70 shadow-2xl px-3 py-2.5 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#E5534B]/20 text-[#E5534B] flex items-center justify-center shrink-0">
               <AlertTriangle className="w-5 h-5" strokeWidth={2.3} />
             </div>
@@ -1272,7 +1274,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           data-testid="incoming-duel-banner"
           className="fixed top-[146px] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[360px] pointer-events-auto no-print"
         >
-          <div className="rounded-2xl bg-[#1B1E27]/96 backdrop-blur-md border-2 border-[#F0B44C] shadow-2xl px-3.5 py-2.5 flex items-center gap-2.5">
+          <div className="rounded-2xl bg-[#1B1E27]/96 sm:backdrop-blur-md border-2 border-[#F0B44C] shadow-2xl px-3.5 py-2.5 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#F0B44C]/20 text-[#F0B44C] flex items-center justify-center shrink-0">
               <Swords className="w-5 h-5" strokeWidth={2.3} />
             </div>
@@ -1327,7 +1329,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           {emoteWheelOpen && inOpenWorld && !activeInterior && (
             <div
               data-testid="emote-wheel-drawer"
-              className="pointer-events-auto w-[252px] sm:w-[292px] rounded-2xl bg-[#141720]/96 backdrop-blur-xl border border-white/15 p-2.5 shadow-2xl space-y-2"
+              className="pointer-events-auto w-[252px] sm:w-[292px] rounded-2xl bg-[#141720]/96 sm:backdrop-blur-xl border border-white/15 p-2.5 shadow-2xl space-y-2"
             >
               <div className="flex items-center justify-between gap-2 px-1">
                 <span className={`text-[11px] font-bold text-[#F0B44C] ${isMy ? 'font-my-heading' : ''}`}>
@@ -1384,7 +1386,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onJoinDance();
               }}
-              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#131F2C]/96 hover:bg-[#192B3D] backdrop-blur-md border-2 border-[#00F0FF] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#131F2C]/96 hover:bg-[#192B3D] sm:backdrop-blur-md border-2 border-[#00F0FF] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
             >
               <div className="w-8 h-8 rounded-xl bg-[#00F0FF]/20 text-[#00F0FF] flex items-center justify-center shrink-0">
                 <Music className="w-4 h-4" strokeWidth={2.4} />
@@ -1409,7 +1411,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenBoutique('outfits');
               }}
-              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#221923]/96 hover:bg-[#2C202E] backdrop-blur-md border-2 border-[#E64860] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#221923]/96 hover:bg-[#2C202E] sm:backdrop-blur-md border-2 border-[#E64860] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
             >
               <div className="w-8 h-8 rounded-xl bg-[#E64860]/22 text-[#FF8FB8] flex items-center justify-center shrink-0">
                 <Shirt className="w-4 h-4" strokeWidth={2.3} />
@@ -1434,7 +1436,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenLeaderboard();
               }}
-              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#1F1C14]/96 hover:bg-[#2A251A] backdrop-blur-md border-2 border-[#F0B44C] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              className="pointer-events-auto max-w-[220px] sm:max-w-[270px] rounded-2xl bg-[#1F1C14]/96 hover:bg-[#2A251A] sm:backdrop-blur-md border-2 border-[#F0B44C] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
             >
               <div className="w-8 h-8 rounded-xl bg-[#F0B44C]/22 text-[#F0B44C] flex items-center justify-center shrink-0">
                 <Trophy className="w-4 h-4" strokeWidth={2.3} />
@@ -1463,7 +1465,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   playClick();
                   onOpenLandmark(nearbyLandmark);
                 }}
-                className="pointer-events-auto max-w-[210px] sm:max-w-[270px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+                className="pointer-events-auto max-w-[210px] sm:max-w-[270px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] sm:backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
                 style={{ borderColor: borderHex }}
               >
                 <div
@@ -1514,7 +1516,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 contextualAction.onClick();
               }}
-              className="pointer-events-auto max-w-[196px] sm:max-w-[260px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              className="pointer-events-auto max-w-[196px] sm:max-w-[260px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] sm:backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
               style={{ borderColor: contextualAction.accent }}
             >
               <div
@@ -1566,7 +1568,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                     playClick();
                     setEmoteWheelOpen((open) => !open);
                   }}
-                  className={`h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
+                  className={`h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
                     emoteWheelOpen
                       ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
                       : 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#F5F2EC] border-[#F0B44C]/40'
@@ -1594,7 +1596,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                     playClick();
                     onCycleSpeedMode();
                   }}
-                  className={`h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl backdrop-blur-md border shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95 ${
+                  className={`h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl sm:backdrop-blur-md border shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95 ${
                     speedMode === 'bike'
                       ? 'bg-[#28C295]/92 text-[#081C15] border-[#6EE7C8]/60'
                       : speedMode === 'sprint'
@@ -1615,7 +1617,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   playClick();
                   onToggleCameraMode();
                 }}
-                className="h-10 w-10 sm:h-11 sm:w-11 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-white/12 text-[#F5F2EC] shadow-xl flex items-center justify-center cursor-pointer transition active:scale-95"
+                className="h-10 w-10 sm:h-11 sm:w-11 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-white/12 text-[#F5F2EC] shadow-xl flex items-center justify-center cursor-pointer transition active:scale-95"
                 title={
                   effectiveCamera === 'gta'
                     ? isMy
@@ -1640,7 +1642,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   playClick();
                   onToggleBusMap(true);
                 }}
-                className="h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] backdrop-blur-md border border-[#38BDF8]/40 text-[#F5F2EC] shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95"
+                className="h-10 px-2.5 sm:h-11 sm:px-3 rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#38BDF8]/40 text-[#F5F2EC] shadow-xl flex items-center gap-1 text-[11px] font-bold cursor-pointer transition active:scale-95"
                 title={isMy ? 'ဘတ်စ်ကားမြေပုံ (မြို့ ၆ မြို့)' : 'Kyoto 6-Town Bus Map'}
               >
                 <Bus className="w-4 h-4 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
@@ -1656,7 +1658,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {/* Subtle Bottom Swipe-Orbit Helper Strip in Open World / Interior */}
       {showOpenWorldControls && !anyModalOpen && (
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none no-print max-w-[92vw]">
-          <div className="px-3.5 py-1.5 rounded-full bg-[#12141A]/78 backdrop-blur-md border border-white/10 text-[10px] sm:text-[11px] text-[#D8DCE6] whitespace-nowrap shadow-md">
+          <div className="px-3.5 py-1.5 rounded-full bg-[#12141A]/78 sm:backdrop-blur-md border border-white/10 text-[10px] sm:text-[11px] text-[#D8DCE6] whitespace-nowrap shadow-md">
             <span className={isMy ? 'font-my-body' : ''}>
               {isMy
                 ? 'ဘယ်ဘက်ခလုတ် = လမ်းလျှောက်  |  ကျန်နေရာဆွဲ = ကင်မရာလှည့်'
@@ -1672,7 +1674,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {activeOpenNpc && (
         <div
           data-testid="openworld-npc-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/68 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/68 sm:backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               stopOpenWorldVoice();
@@ -2065,7 +2067,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {activeEventChallenge && (
         <div
           data-testid="popup-event-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/72 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/72 sm:backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
         >
           <div className="feedback-drawer-enter w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-[26px] bg-[#1B1E27]/98 border border-[#E5534B]/55 p-4 sm:p-5 shadow-2xl space-y-3.5">
             <div className="flex items-start justify-between gap-2">
@@ -2195,7 +2197,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {activeBlockade && (
         <div
           data-testid="pro-blockade-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-3 sm:p-4 safe-bottom no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 sm:backdrop-blur-sm p-3 sm:p-4 safe-bottom no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               stopOpenWorldVoice();
@@ -2337,7 +2339,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           <div
             data-testid="discovery-landmark-modal"
             data-landmark-id={activeLandmark.id}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 sm:backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 stopOpenWorldVoice();
@@ -2525,7 +2527,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {busMapOpen && (
         <div
           data-testid="bus-fast-travel-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 sm:backdrop-blur-sm p-2.5 sm:p-4 safe-bottom no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) onToggleBusMap(false);
           }}
@@ -2708,7 +2710,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {roomModalOpen && (
         <div
           data-testid="friend-room-modal"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 backdrop-blur-sm p-3 safe-bottom no-print"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/74 sm:backdrop-blur-sm p-3 safe-bottom no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) setRoomModalOpen(false);
           }}

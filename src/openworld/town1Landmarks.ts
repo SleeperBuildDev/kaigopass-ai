@@ -119,14 +119,12 @@ function createSculptedBlockyAvatar(
 
     const leg = new THREE.Mesh(sharedGeos.leg, legsMat);
     leg.position.set(sx, 0.38, 0);
-    leg.castShadow = true;
     root.add(leg);
   }
 
   // Torso + chest sash/collar trim (y = 0.64 .. 1.24)
   const torso = new THREE.Mesh(sharedGeos.torso, torsoMat);
   torso.position.set(0, 0.94, 0);
-  torso.castShadow = true;
   root.add(torso);
 
   const sash = new THREE.Mesh(sharedGeos.sash, accentMat);
@@ -137,19 +135,16 @@ function createSculptedBlockyAvatar(
   const leftArm = new THREE.Mesh(sharedGeos.arm, torsoMat);
   leftArm.position.set(-0.34, 0.92, 0.02);
   leftArm.rotation.z = 0.14;
-  leftArm.castShadow = true;
   root.add(leftArm);
 
   const rightArm = new THREE.Mesh(sharedGeos.arm, torsoMat);
   rightArm.position.set(0.34, 0.92, 0.02);
   rightArm.rotation.z = -0.14;
-  rightArm.castShadow = true;
   root.add(rightArm);
 
   // Iconic blocky head + hair + expressive dark voxel eyes (y = 1.26 .. 1.72)
   const head = new THREE.Mesh(sharedGeos.head, skinMat);
   head.position.set(0, 1.48, 0);
-  head.castShadow = true;
   root.add(head);
 
   const hair = new THREE.Mesh(sharedGeos.hair, hairMat);

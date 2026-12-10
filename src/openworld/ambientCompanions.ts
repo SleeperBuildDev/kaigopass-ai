@@ -1,8 +1,14 @@
-// KaigoPass AI — Live Free-Plan Multiplayer Peers + Auto-Scaled Living Ambient Companions
+// KaigoPass AI — Live Free-Plan Multiplayer Peers + Human-Like Living Virtual Players
 // - Town 0 = 100% OFFLINE (WebSocket disconnected, 0 server requests, all social avatars hidden!)
-// - Towns 1-5 = LIVE ONLINE (Cloudflare DO WebSocket + auto-scaled companions = max(0, 8 - realPeers))
-// - Smooth interpolation, crisp CanvasTexture nameplates, Legendary outfits/emotes, Joinable Boombox Dance,
-//   and raycastable tap targets for 1v1 SSW Quiz Battles!
+// - Towns 1-5 = LIVE ONLINE (Cloudflare DO WebSocket + auto-scaled virtual players = max(0, 8 - realPeers))
+// - Human-Like Virtual Player AI:
+//   * Exact real player speeds: WALK 4.7 m/s, SPRINT 7.4 m/s, BIKE 10.6 m/s with smooth accel/braking!
+//   * Curved quadratic-Bezier paths + sinusoidal thumb-joystick drift + whisker obstacle/canal avoidance
+//   * Dynamic bike mounting/dismounting, playful sprint hops, camera look-around pauses
+//   * Live Style Boutique outfit changes, reactive emote mirroring & Neon Boombox sync-dancing
+//   * Bot-to-bot plaza hangouts & mock 1v1 SSW Quiz Duels with 3D Victory Trophy bursts
+//   * Natural login/logout rotation from the 112-player Kyoto leaderboard roster + Pro-town roamers
+//   * Zero per-frame allocations & distance-gated thermal-safe animation updates!
 // Strictly ZERO Unicode emojis, 100% NFC Burmese Unicode.
 
 import * as THREE from 'three';
@@ -17,6 +23,11 @@ import {
   type AvatarCosmeticController,
 } from './avatarEffects';
 import {
+  OUTFIT_CATALOG,
+  TOWN1_BOUTIQUE_POS,
+} from './cosmeticsCatalog';
+import { SEEDED_LEADERBOARD_PLAYERS } from './leaderboardSeed';
+import {
   DEFAULT_ROOM_CODE,
   MultiplayerClient,
   normalizeRoomCode,
@@ -25,7 +36,7 @@ import {
   type MultiplayerStatus,
   type RemotePlayerState,
 } from './multiplayerClient';
-import type { TownId } from './worldTypes';
+import type { OpenWorldTownId, TownId } from './worldTypes';
 
 export interface SocialPlayerIdentity {
   id: string;
@@ -67,58 +78,129 @@ export interface SocialWorldCallbacks {
   onDuelEvent?: (evt: DuelEvent) => void;
 }
 
-interface CompanionBlueprint {
+export interface SocialWorldOptions {
+  roomCode?: string;
+  isPointBlocked?: (x: number, z: number, radius?: number) => boolean;
+}
+
+// Match real player speeds in KaigoWorld3D.tsx!
+const HUMAN_WALK_SPEED = 4.7;
+const HUMAN_SPRINT_SPEED = 7.4;
+const HUMAN_BIKE_SPEED = 10.6;
+
+type CompanionGait = 'walk' | 'sprint' | 'bike';
+type CompanionActivity =
+  | 'roam'
+  | 'idle_look'
+  | 'boutique_shop'
+  | 'emote_react'
+  | 'join_player_dance'
+  | 'bot_hangout';
+
+interface NavNode {
+  x: number;
+  z: number;
+  neighbors: readonly number[];
+  tag?: 'boutique' | 'leaderboard' | 'bridge' | 'plaza' | 'park';
+}
+
+// Connected Town 1 Road & Plaza Graph (crosses Kamo Canal ONLY over the 3 bridges: nodes 9, 10, 11!)
+const TOWN1_NAV_GRAPH: readonly NavNode[] = [
+  /*  0 */ { x: 0.0, z: 25.8, neighbors: [1, 2, 3], tag: 'plaza' }, // North Entrance Grand Blvd
+  /*  1 */ { x: 12.6, z: 25.4, neighbors: [0, 5, 19], tag: 'boutique' }, // Style Boutique Forecourt
+  /*  2 */ { x: -12.4, z: 25.4, neighbors: [0, 4, 18], tag: 'leaderboard' }, // Sky Leaderboard Plaza
+  /*  3 */ { x: 0.0, z: 38.5, neighbors: [0, 4, 5, 6] }, // Grand Blvd North
+  /*  4 */ { x: -10.5, z: 42.5, neighbors: [2, 3, 7] }, // Aung's Apt Avenue
+  /*  5 */ { x: 10.5, z: 42.5, neighbors: [1, 3, 8] }, // Konbini Sidewalk Plaza
+  /*  6 */ { x: 0.0, z: 51.0, neighbors: [3, 7, 8, 9], tag: 'plaza' }, // Central Bridge North Approach
+  /*  7 */ { x: -32.0, z: 51.0, neighbors: [4, 6, 10, 18] }, // West Bridge North Approach
+  /*  8 */ { x: 32.0, z: 51.0, neighbors: [5, 6, 11, 19] }, // East Bridge North Approach
+  /*  9 */ { x: 0.0, z: 62.0, neighbors: [6, 12], tag: 'bridge' }, // Central Arched Bridge
+  /* 10 */ { x: -32.0, z: 62.0, neighbors: [7, 13], tag: 'bridge' }, // West Canal Bridge
+  /* 11 */ { x: 32.0, z: 62.0, neighbors: [8, 14], tag: 'bridge' }, // East Canal Bridge
+  /* 12 */ { x: 0.0, z: 73.5, neighbors: [9, 13, 14, 15], tag: 'plaza' }, // Central Bridge South Landing
+  /* 13 */ { x: -32.0, z: 77.5, neighbors: [10, 12, 17] }, // West Riverside Blvd
+  /* 14 */ { x: 32.0, z: 77.5, neighbors: [11, 12, 16] }, // East Clinic Avenue
+  /* 15 */ { x: 0.0, z: 91.5, neighbors: [12, 16, 17], tag: 'plaza' }, // Sakura Fountain Plaza
+  /* 16 */ { x: 20.0, z: 108.5, neighbors: [14, 15, 17] }, // Town 1 Bus Terminal Street
+  /* 17 */ { x: -22.0, z: 108.5, neighbors: [13, 15, 16] }, // South Basketball Park Street
+  /* 18 */ { x: -36.0, z: 12.0, neighbors: [2, 7], tag: 'park' }, // NW Sakura Park Wing
+  /* 19 */ { x: 36.0, z: 12.0, neighbors: [1, 8], tag: 'park' }, // NE Morning Market Wing
+];
+
+// Safe open road networks in Pro Towns (Towns 2-5) so visiting Pro districts also feels alive!
+const PRO_TOWN_GRAPHS: Readonly<Record<Exclude<OpenWorldTownId, 'town1'>, readonly NavNode[]>> = {
+  town2: [
+    { x: 82, z: 78, neighbors: [1, 2], tag: 'plaza' },
+    { x: 118, z: 78, neighbors: [0, 2, 3], tag: 'plaza' },
+    { x: 118, z: 48, neighbors: [0, 1, 3] },
+    { x: 162, z: 78, neighbors: [1, 2, 4] },
+    { x: 225, z: 78, neighbors: [3, 5], tag: 'plaza' },
+    { x: 268, z: 78, neighbors: [4, 3], tag: 'plaza' },
+  ],
+  town3: [
+    { x: -82, z: 78, neighbors: [1, 2], tag: 'plaza' },
+    { x: -116, z: 86, neighbors: [0, 2, 3], tag: 'plaza' },
+    { x: -116, z: 42, neighbors: [0, 1, 3] },
+    { x: -165, z: 78, neighbors: [1, 2, 4] },
+    { x: -210, z: 110, neighbors: [3, 1], tag: 'park' },
+  ],
+  town4: [
+    { x: 0, z: 156, neighbors: [1, 2, 3], tag: 'plaza' },
+    { x: 24, z: 168, neighbors: [0, 3, 4] },
+    { x: -26, z: 168, neighbors: [0, 3, 5] },
+    { x: 0, z: 214, neighbors: [0, 1, 2, 4, 5], tag: 'plaza' },
+    { x: 32, z: 238, neighbors: [1, 3, 5] },
+    { x: -32, z: 238, neighbors: [2, 3, 4] },
+  ],
+  town5: [
+    { x: 84, z: 198, neighbors: [1, 2], tag: 'plaza' },
+    { x: 118, z: 198, neighbors: [0, 2, 3] },
+    { x: 102, z: 170, neighbors: [0, 1, 3] },
+    { x: 140, z: 214, neighbors: [1, 2], tag: 'plaza' },
+  ],
+};
+
+interface CompanionPersonality {
   id: string;
   name: string;
   level: number;
   isPro: boolean;
   outfitId: string;
-  hasBike: boolean;
-  speed: number;
-  waypoints: ReadonlyArray<readonly [number, number]>;
+  startNode: number;
+  bikeAffinity: number; // 0..1 chance to hop on Mamachari bike for long stretches
+  sprintAffinity: number; // 0..1 chance to sprint vs jog/walk
+  hopAffinity: number; // 0..1 playful jumping frequency while sprinting
   emotes: readonly string[];
-  initialEmoteDelay: number;
-  emoteInterval: number;
+  shopperChance: number; // probability to visit Style Boutique and swap outfits live
 }
 
-// 8 Realistic Myanmar-Japan SSW Trainee Companions roaming Town 1 (Boutique, Leaderboard, Boulevards)
-// Automatically fade out one-by-one as real WebSocket players join the room!
-const AMBIENT_COMPANION_BLUEPRINTS: readonly CompanionBlueprint[] = [
+const INITIAL_COMPANION_ROSTER: readonly CompanionPersonality[] = [
   {
     id: 'comp_ko_kyaw',
-    name: 'Ko Kyaw',
-    level: 19,
+    name: 'Ko Kyaw Min',
+    level: 21,
     isPro: true,
     outfitId: 'sakura_shogun',
-    hasBike: false,
-    speed: 1.55,
-    waypoints: [
-      [10.2, 24.5],
-      [11.4, 28.2],
-      [8.2, 29.8],
-      [7.6, 24.8],
-    ],
-    emotes: ['neon_boombox_dance', 'sakura_tornado', 'wave'],
-    initialEmoteDelay: 3.5,
-    emoteInterval: 18.0,
+    startNode: 1,
+    bikeAffinity: 0.35,
+    sprintAffinity: 0.78,
+    hopAffinity: 0.55,
+    emotes: ['neon_boombox_dance', 'sakura_tornado', 'wave', 'cheer'],
+    shopperChance: 0.6,
   },
   {
     id: 'comp_ma_su',
-    name: 'Ma Su',
-    level: 15,
+    name: 'Ma Su Myat',
+    level: 17,
     isPro: true,
     outfitId: 'celestial_kitsune',
-    hasBike: false,
-    speed: 1.5,
-    waypoints: [
-      [-8.5, 25.2],
-      [-5.6, 29.0],
-      [5.4, 29.5],
-      [6.2, 24.0],
-    ],
-    emotes: ['huss_grind_flame', 'giant_mochi_summon', 'cheer'],
-    initialEmoteDelay: 7.0,
-    emoteInterval: 21.0,
+    startNode: 0,
+    bikeAffinity: 0.4,
+    sprintAffinity: 0.72,
+    hopAffinity: 0.65,
+    emotes: ['huss_grind_flame', 'giant_mochi_summon', 'cheer', 'wave'],
+    shopperChance: 0.75,
   },
   {
     id: 'comp_zin_mar',
@@ -126,109 +208,84 @@ const AMBIENT_COMPANION_BLUEPRINTS: readonly CompanionBlueprint[] = [
     level: 16,
     isPro: true,
     outfitId: 'golden_sensei',
-    hasBike: false,
-    speed: 1.4,
-    waypoints: [
-      [-12.2, 27.6],
-      [-11.8, 23.4],
-      [-8.2, 23.8],
-      [-9.0, 28.4],
-    ],
-    emotes: ['golden_torii', 'bow', 'wave'],
-    initialEmoteDelay: 11.0,
-    emoteInterval: 24.0,
+    startNode: 2,
+    bikeAffinity: 0.3,
+    sprintAffinity: 0.65,
+    hopAffinity: 0.35,
+    emotes: ['golden_torii', 'bow', 'wave', 'thumbs_up'],
+    shopperChance: 0.55,
   },
   {
     id: 'comp_htet_naing',
     name: 'Htet Naing',
-    level: 12,
+    level: 13,
     isPro: false,
     outfitId: 'myanmar_longyi',
-    hasBike: false,
-    speed: 1.75,
-    waypoints: [
-      [-3.4, 26.0],
-      [-3.4, 49.0],
-      [3.4, 49.0],
-      [3.4, 26.0],
-    ],
-    emotes: ['wave', 'thumbs_up', 'ganbatte_pump'],
-    initialEmoteDelay: 5.5,
-    emoteInterval: 17.0,
+    startNode: 3,
+    bikeAffinity: 0.52,
+    sprintAffinity: 0.85,
+    hopAffinity: 0.7,
+    emotes: ['wave', 'thumbs_up', 'ganbatte_pump', 'cheer'],
+    shopperChance: 0.4,
   },
   {
     id: 'comp_thura',
-    name: 'Thura',
-    level: 14,
+    name: 'Thura Aung',
+    level: 15,
     isPro: true,
     outfitId: 'cyber_neon_ramen',
-    hasBike: true,
-    speed: 5.2,
-    waypoints: [
-      [-42.0, 75.6],
-      [42.0, 75.6],
-      [42.0, 80.4],
-      [-42.0, 80.4],
-    ],
-    emotes: ['lightning_kanji_slash', 'cheer'],
-    initialEmoteDelay: 14.0,
-    emoteInterval: 26.0,
+    startNode: 6,
+    bikeAffinity: 0.78,
+    sprintAffinity: 0.88,
+    hopAffinity: 0.6,
+    emotes: ['lightning_kanji_slash', 'neon_boombox_dance', 'cheer'],
+    shopperChance: 0.5,
   },
   {
     id: 'comp_ei_mon',
     name: 'Ei Mon',
-    level: 10,
+    level: 11,
     isPro: false,
     outfitId: 'sakura_yukata',
-    hasBike: false,
-    speed: 1.45,
-    waypoints: [
-      [8.5, 45.0],
-      [24.0, 45.0],
-      [24.0, 51.5],
-      [8.5, 51.5],
-    ],
-    emotes: ['tea_sip', 'wave', 'bow'],
-    initialEmoteDelay: 9.0,
-    emoteInterval: 20.0,
+    startNode: 5,
+    bikeAffinity: 0.28,
+    sprintAffinity: 0.58,
+    hopAffinity: 0.45,
+    emotes: ['tea_sip', 'wave', 'bow', 'cheer'],
+    shopperChance: 0.8,
   },
   {
     id: 'comp_phyo_wai',
     name: 'Phyo Wai',
-    level: 11,
+    level: 12,
     isPro: false,
     outfitId: 'kaigo_scrubs',
-    hasBike: false,
-    speed: 1.6,
-    waypoints: [
-      [-18.0, 72.5],
-      [18.0, 72.5],
-      [18.0, 84.5],
-      [-18.0, 84.5],
-    ],
-    emotes: ['bow', 'thumbs_up', 'kanji_spin'],
-    initialEmoteDelay: 12.0,
-    emoteInterval: 22.0,
+    startNode: 12,
+    bikeAffinity: 0.58,
+    sprintAffinity: 0.76,
+    hopAffinity: 0.5,
+    emotes: ['bow', 'thumbs_up', 'kanji_spin', 'wave'],
+    shopperChance: 0.35,
   },
   {
     id: 'comp_min_khant',
     name: 'Min Khant',
-    level: 9,
+    level: 10,
     isPro: false,
     outfitId: 'ramen_happi',
-    hasBike: true,
-    speed: 4.6,
-    waypoints: [
-      [-26.0, 108.5],
-      [26.0, 108.5],
-      [26.0, 114.5],
-      [-26.0, 114.5],
-    ],
-    emotes: ['ganbatte_pump', 'cheer'],
-    initialEmoteDelay: 16.0,
-    emoteInterval: 25.0,
+    startNode: 15,
+    bikeAffinity: 0.74,
+    sprintAffinity: 0.82,
+    hopAffinity: 0.62,
+    emotes: ['ganbatte_pump', 'cheer', 'wave'],
+    shopperChance: 0.45,
   },
 ];
+
+const FREE_AND_COIN_OUTFITS = OUTFIT_CATALOG.filter(
+  (o) => o.tier === 'free' || o.tier === 'coins',
+).map((o) => o.id);
+const ALL_OUTFIT_IDS = OUTFIT_CATALOG.map((o) => o.id);
 
 function createCompactBike(toonKit: ToonKit): { group: THREE.Group; geo: THREE.BufferGeometry } {
   const group = new THREE.Group();
@@ -247,7 +304,54 @@ function createCompactBike(toonKit: ToonKit): { group: THREE.Group; geo: THREE.B
   return { group, geo: mesh.geometry };
 }
 
+function drawNameplateCanvas(
+  canvas: HTMLCanvasElement,
+  name: string,
+  level: number,
+  isPro: boolean,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = isPro ? 'rgba(26, 22, 16, 0.88)' : 'rgba(15, 20, 32, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 24);
+  ctx.fill();
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = isPro ? '#F0B44C' : 'rgba(148, 178, 212, 0.55)';
+  ctx.stroke();
+
+  const safeName = name.slice(0, 16);
+  const label = `${safeName} • LV ${level}`;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 22px "Plus Jakarta Sans", "Noto Sans Myanmar", sans-serif';
+  ctx.fillStyle = '#F7F3EA';
+
+  if (isPro) {
+    const textWidth = Math.min(242, ctx.measureText(label).width);
+    const centerShift = -26;
+    ctx.fillText(label, canvas.width * 0.5 + centerShift, canvas.height * 0.5 + 1, 242);
+
+    const badgeX = Math.min(canvas.width - 66, canvas.width * 0.5 + centerShift + textWidth * 0.5 + 10);
+    ctx.fillStyle = '#F0B44C';
+    ctx.beginPath();
+    ctx.roundRect(badgeX, 20, 48, 26, 10);
+    ctx.fill();
+
+    ctx.font = '800 15px "Plus Jakarta Sans", sans-serif';
+    ctx.fillStyle = '#141722';
+    ctx.fillText('PRO', badgeX + 24, 34);
+  } else {
+    ctx.fillText(label, canvas.width * 0.5, canvas.height * 0.5 + 1, 310);
+  }
+}
+
 function createNameplateSprite(name: string, level: number, isPro: boolean): {
+  canvas: HTMLCanvasElement;
   sprite: THREE.Sprite;
   tex: THREE.CanvasTexture;
   mat: THREE.SpriteMaterial;
@@ -255,47 +359,7 @@ function createNameplateSprite(name: string, level: number, isPro: boolean): {
   const canvas = document.createElement('canvas');
   canvas.width = 360;
   canvas.height = 68;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Dark Kyoto pill backdrop
-    ctx.fillStyle = isPro ? 'rgba(26, 22, 16, 0.88)' : 'rgba(15, 20, 32, 0.85)';
-    ctx.beginPath();
-    ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 24);
-    ctx.fill();
-
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = isPro ? '#F0B44C' : 'rgba(148, 178, 212, 0.55)';
-    ctx.stroke();
-
-    const safeName = name.slice(0, 16);
-    const label = `${safeName} • LV ${level}`;
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '700 22px "Plus Jakarta Sans", "Noto Sans Myanmar", sans-serif';
-    ctx.fillStyle = '#F7F3EA';
-
-    if (isPro) {
-      // Small crisp PRO gold pill on the right
-      const textWidth = Math.min(242, ctx.measureText(label).width);
-      const centerShift = -26;
-      ctx.fillText(label, canvas.width * 0.5 + centerShift, canvas.height * 0.5 + 1, 242);
-
-      const badgeX = Math.min(canvas.width - 66, canvas.width * 0.5 + centerShift + textWidth * 0.5 + 10);
-      ctx.fillStyle = '#F0B44C';
-      ctx.beginPath();
-      ctx.roundRect(badgeX, 20, 48, 26, 10);
-      ctx.fill();
-
-      ctx.font = '800 15px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = '#141722';
-      ctx.fillText('PRO', badgeX + 24, 34);
-    } else {
-      ctx.fillText(label, canvas.width * 0.5, canvas.height * 0.5 + 1, 310);
-    }
-  }
+  drawNameplateCanvas(canvas, name, level, isPro);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -309,7 +373,7 @@ function createNameplateSprite(name: string, level: number, isPro: boolean): {
   sprite.position.set(0, 1.82, 0);
   sprite.scale.set(1.75, 0.34, 1);
   sprite.raycast = () => {};
-  return { sprite, tex, mat };
+  return { canvas, sprite, tex, mat };
 }
 
 interface SocialAvatarActor {
@@ -325,30 +389,65 @@ interface SocialAvatarActor {
   hitMesh: THREE.Mesh;
   hitGeo: THREE.BufferGeometry;
   hitMat: THREE.Material;
+  nameplateCanvas: HTMLCanvasElement;
   nameplateSprite: THREE.Sprite;
   nameplateTex: THREE.CanvasTexture;
   nameplateMat: THREE.SpriteMaterial;
   curPos: THREE.Vector3;
   targetPos: THREE.Vector3;
+  velX: number;
+  velZ: number;
   curYaw: number;
   targetYaw: number;
   curSpeed: number;
   bikeActive: boolean;
-  town: string;
-  // Companion patrol fields
-  blueprint?: CompanionBlueprint;
-  wpIdx: number;
-  wpPause: number;
+  town: OpenWorldTownId;
+  visible: boolean;
+  // Human-like virtual player AI fields
+  personality?: CompanionPersonality;
+  seed: number;
+  speedJitter: number;
+  gait: CompanionGait;
+  activity: CompanionActivity;
+  activityTimer: number;
+  // Curved Bezier leg navigation
+  navNodeIdx: number;
+  prevNodeIdx: number;
+  legStartX: number;
+  legStartZ: number;
+  legCtrlX: number;
+  legCtrlZ: number;
+  legGoalX: number;
+  legGoalZ: number;
+  legProgress: number;
+  legLen: number;
+  stuckTimer: number;
+  // Playful hops & camera glances
+  hopTime: number;
+  hopCooldown: number;
+  lookBaseYaw: number;
+  // Emotes, reactive mirroring, Boutique shopping & bot-to-bot hangouts
   emoteCooldown: number;
   emoteCycleIdx: number;
-  visible: boolean;
+  pendingReactionTimer: number;
+  pendingReactionEmote: string | null;
+  danceTargetX: number;
+  danceTargetZ: number;
+  hangoutPartnerIdx: number;
+  hangoutIsWinner: boolean;
+  hangoutTrophyFired: boolean;
+  boutiqueSwapped: boolean;
+  farFrameCounter: number;
 }
+
+const WHISKER_ANGLES = [0, 0.55, -0.55, 1.05, -1.05, 1.65, -1.65] as const;
 
 export class SocialMultiplayerWorld {
   public readonly rootGroup: THREE.Group;
 
   private readonly toonKit: ToonKit;
   private readonly getGroundY: (x: number, z: number) => number;
+  private readonly isPointBlocked: (x: number, z: number, radius?: number) => boolean;
   private readonly callbacks: SocialWorldCallbacks;
   private readonly client: MultiplayerClient;
 
@@ -364,23 +463,34 @@ export class SocialMultiplayerWorld {
   private selfOutfitId = 'starter_trainee';
   private roomCode: string = DEFAULT_ROOM_CODE;
   private isOnlineTown = false;
+  private activePlayerTown: TownId = 'town0';
   private paused = false;
   private disposed = false;
 
   private lastOnlineStateSig = '';
   private lastDanceSig = '';
   private danceCheckCooldown = 0;
+  private hangoutScheduler = 19.0;
+  private rosterRotateTimer = 62.0;
+  private rosterCursor = 10;
+  private debugExposeCooldown = 0;
 
   constructor(
     toonKit: ToonKit,
     getGroundY: (x: number, z: number) => number,
     callbacks: SocialWorldCallbacks = {},
-    initialRoomCode?: string,
+    roomCodeOrOptions?: string | SocialWorldOptions,
   ) {
     this.toonKit = toonKit;
     this.getGroundY = getGroundY;
     this.callbacks = callbacks;
-    this.roomCode = normalizeRoomCode(initialRoomCode ?? DEFAULT_ROOM_CODE);
+    if (typeof roomCodeOrOptions === 'string') {
+      this.roomCode = normalizeRoomCode(roomCodeOrOptions);
+      this.isPointBlocked = () => false;
+    } else {
+      this.roomCode = normalizeRoomCode(roomCodeOrOptions?.roomCode ?? DEFAULT_ROOM_CODE);
+      this.isPointBlocked = roomCodeOrOptions?.isPointBlocked ?? (() => false);
+    }
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'KaigoPassSocialWorld';
@@ -419,6 +529,11 @@ export class SocialMultiplayerWorld {
     this.initAmbientCompanions();
   }
 
+  private getGraphForTown(town: OpenWorldTownId): readonly NavNode[] {
+    if (town === 'town1') return TOWN1_NAV_GRAPH;
+    return PRO_TOWN_GRAPHS[town];
+  }
+
   private createActor(opts: {
     id: string;
     name: string;
@@ -428,7 +543,8 @@ export class SocialMultiplayerWorld {
     isCompanion: boolean;
     startX: number;
     startZ: number;
-    blueprint?: CompanionBlueprint;
+    personality?: CompanionPersonality;
+    seed?: number;
   }): SocialAvatarActor {
     const avatar = createStudentAvatar(this.toonKit);
     const cosmetics = createAvatarCosmeticController(avatar.root, this.toonKit, {
@@ -453,6 +569,7 @@ export class SocialMultiplayerWorld {
     avatar.root.position.set(opts.startX, sy, opts.startZ);
     this.rootGroup.add(avatar.root);
 
+    const seed = opts.seed ?? Math.random() * 100;
     return {
       id: opts.id,
       name: opts.name,
@@ -466,22 +583,51 @@ export class SocialMultiplayerWorld {
       hitMesh,
       hitGeo,
       hitMat,
+      nameplateCanvas: np.canvas,
       nameplateSprite: np.sprite,
       nameplateTex: np.tex,
       nameplateMat: np.mat,
       curPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
       targetPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
-      curYaw: 0,
+      velX: 0,
+      velZ: 0,
+      curYaw: (seed % 6.28) - 3.14,
       targetYaw: 0,
       curSpeed: 0,
-      bikeActive: Boolean(opts.blueprint?.hasBike),
+      bikeActive: false,
       town: 'town1',
-      blueprint: opts.blueprint,
-      wpIdx: 0,
-      wpPause: 0,
-      emoteCooldown: opts.blueprint?.initialEmoteDelay ?? 8,
-      emoteCycleIdx: 0,
       visible: true,
+      personality: opts.personality,
+      seed,
+      speedJitter: 0.94 + ((seed * 13.7) % 1) * 0.12,
+      gait: 'sprint',
+      activity: 'roam',
+      activityTimer: 0,
+      navNodeIdx: opts.personality?.startNode ?? 0,
+      prevNodeIdx: -1,
+      legStartX: opts.startX,
+      legStartZ: opts.startZ,
+      legCtrlX: opts.startX,
+      legCtrlZ: opts.startZ,
+      legGoalX: opts.startX,
+      legGoalZ: opts.startZ,
+      legProgress: 1,
+      legLen: 1,
+      stuckTimer: 0,
+      hopTime: -1,
+      hopCooldown: 2.5 + (seed % 5),
+      lookBaseYaw: 0,
+      emoteCooldown: 7 + (seed % 11),
+      emoteCycleIdx: 0,
+      pendingReactionTimer: 0,
+      pendingReactionEmote: null,
+      danceTargetX: opts.startX,
+      danceTargetZ: opts.startZ,
+      hangoutPartnerIdx: -1,
+      hangoutIsWinner: false,
+      hangoutTrophyFired: false,
+      boutiqueSwapped: false,
+      farFrameCounter: 0,
     };
   }
 
@@ -496,9 +642,112 @@ export class SocialMultiplayerWorld {
     actor.nameplateMat.dispose();
   }
 
+  private pickNextCurvedLeg(c: SocialAvatarActor, forceNodeIdx?: number): void {
+    const graph = this.getGraphForTown(c.town);
+    const curIdx = Math.max(0, Math.min(graph.length - 1, c.navNodeIdx));
+    const curNode = graph[curIdx];
+    const p = c.personality;
+
+    let nextIdx = forceNodeIdx ?? curIdx;
+    if (forceNodeIdx === undefined) {
+      const candidates = curNode.neighbors;
+      // Avoid immediate back-tracking 82% of the time so paths flow naturally around town!
+      const nonPrev = candidates.filter((idx) => idx !== c.prevNodeIdx);
+      const pool = nonPrev.length > 0 && Math.random() < 0.84 ? nonPrev : candidates;
+
+      // Occasional intentional jog to Boutique (node 1) for live shopping!
+      if (
+        c.town === 'town1' &&
+        p &&
+        pool.includes(1) &&
+        Math.random() < p.shopperChance * 0.45
+      ) {
+        nextIdx = 1;
+      } else {
+        nextIdx = pool[Math.floor(Math.random() * pool.length)] ?? 0;
+      }
+    }
+
+    const nextNode = graph[nextIdx];
+    const isNarrowBridge = curNode.tag === 'bridge' || nextNode.tag === 'bridge';
+
+    // Add subtle human destination jitter around plazas (keep bridges tight on centerline!)
+    const jitterRadius = isNarrowBridge ? 0.65 : nextNode.tag === 'boutique' ? 1.1 : 2.35;
+    const jAng = Math.random() * Math.PI * 2;
+    const jRad = Math.random() * jitterRadius;
+    let gx = nextNode.x + Math.cos(jAng) * jRad;
+    let gz = nextNode.z + Math.sin(jAng) * jRad;
+    if (this.isPointBlocked(gx, gz, 0.45)) {
+      gx = nextNode.x;
+      gz = nextNode.z;
+    }
+
+    const sx = c.curPos.x;
+    const sz = c.curPos.z;
+    const dx = gx - sx;
+    const dz = gz - sz;
+    const dist = Math.max(0.8, Math.hypot(dx, dz));
+
+    // Quadratic Bezier curved arc off centerline (human players NEVER run laser-straight!)
+    const perpX = -dz / dist;
+    const perpZ = dx / dist;
+    const maxCurve = isNarrowBridge ? 0.55 : Math.min(4.2, dist * 0.28);
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const curveMag = (0.35 + Math.random() * 0.65) * maxCurve * sign;
+    let ctrlX = (sx + gx) * 0.5 + perpX * curveMag;
+    let ctrlZ = (sz + gz) * 0.5 + perpZ * curveMag;
+    if (this.isPointBlocked(ctrlX, ctrlZ, 0.55)) {
+      // Try opposite arc side, else softer curve
+      const altX = (sx + gx) * 0.5 - perpX * curveMag * 0.7;
+      const altZ = (sz + gz) * 0.5 - perpZ * curveMag * 0.7;
+      if (!this.isPointBlocked(altX, altZ, 0.55)) {
+        ctrlX = altX;
+        ctrlZ = altZ;
+      } else {
+        ctrlX = (sx + gx) * 0.5;
+        ctrlZ = (sz + gz) * 0.5;
+      }
+    }
+
+    c.prevNodeIdx = curIdx;
+    c.navNodeIdx = nextIdx;
+    c.legStartX = sx;
+    c.legStartZ = sz;
+    c.legCtrlX = ctrlX;
+    c.legCtrlZ = ctrlZ;
+    c.legGoalX = gx;
+    c.legGoalZ = gz;
+    c.legProgress = 0;
+    c.legLen = dist * 1.06;
+    c.stuckTimer = 0;
+
+    // Pick natural real-player gait: Bike on long avenues, Sprint/Walk on shorter hops!
+    const wantBike =
+      !isNarrowBridge &&
+      nextNode.tag !== 'boutique' &&
+      nextNode.tag !== 'leaderboard' &&
+      dist > 18 &&
+      Math.random() < (p?.bikeAffinity ?? 0.4);
+
+    if (wantBike) {
+      c.gait = 'bike';
+      c.bikeActive = true;
+      c.bikeGroup.visible = true;
+      c.cosmetics.stopEmote();
+    } else {
+      c.bikeActive = false;
+      c.bikeGroup.visible = false;
+      c.gait = Math.random() < (p?.sprintAffinity ?? 0.72) ? 'sprint' : 'walk';
+    }
+  }
+
   private initAmbientCompanions(): void {
-    for (const bp of AMBIENT_COMPANION_BLUEPRINTS) {
-      const [sx, sz] = bp.waypoints[0];
+    for (let i = 0; i < INITIAL_COMPANION_ROSTER.length; i += 1) {
+      const bp = INITIAL_COMPANION_ROSTER[i];
+      const node = TOWN1_NAV_GRAPH[bp.startNode] ?? TOWN1_NAV_GRAPH[0];
+      const angle = i * 1.15;
+      const sx = node.x + Math.cos(angle) * 1.3;
+      const sz = node.z + Math.sin(angle) * 1.3;
       const actor = this.createActor({
         id: bp.id,
         name: bp.name,
@@ -508,12 +757,63 @@ export class SocialMultiplayerWorld {
         isCompanion: true,
         startX: sx,
         startZ: sz,
-        blueprint: bp,
+        personality: bp,
+        seed: (i + 1) * 7.31,
       });
-      actor.bikeGroup.visible = bp.hasBike;
+      actor.town = 'town1';
+      this.pickNextCurvedLeg(actor);
       this.companions.push(actor);
     }
     this.updateCompanionVisibility();
+  }
+
+  private relocateCompanionsForTown(playerTown: OpenWorldTownId): void {
+    // Keep companions distributed cleanly: in Town 1 all 8 roam Town 1;
+    // when visiting Pro Towns 2-5, relocate 4 companions into that Pro Town so it feels bustling!
+    const targetProCount = playerTown === 'town1' ? 0 : 4;
+    for (let i = 0; i < this.companions.length; i += 1) {
+      const c = this.companions[i];
+      const desiredTown: OpenWorldTownId = i < targetProCount ? playerTown : 'town1';
+      if (c.town === desiredTown) continue;
+      c.town = desiredTown;
+      const graph = this.getGraphForTown(desiredTown);
+      const spawnIdx = i % graph.length;
+      const node = graph[spawnIdx];
+      c.curPos.set(node.x + (i - 2) * 1.4, this.getGroundY(node.x, node.z), node.z + (i % 2) * 1.4);
+      c.velX = 0;
+      c.velZ = 0;
+      c.navNodeIdx = spawnIdx;
+      c.prevNodeIdx = -1;
+      c.activity = 'roam';
+      c.hangoutPartnerIdx = -1;
+      c.cosmetics.stopEmote();
+      this.pickNextCurvedLeg(c);
+    }
+  }
+
+  private rotateDistantCompanionIdentity(playerX: number, playerZ: number): void {
+    // Pick a visible companion > 36m away from the player and rotate to a fresh leaderboard player!
+    const candidates = this.companions.filter(
+      (c) =>
+        c.visible &&
+        c.activity === 'roam' &&
+        Math.hypot(playerX - c.curPos.x, playerZ - c.curPos.z) > 36,
+    );
+    if (candidates.length === 0) return;
+
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    const poolLen = SEEDED_LEADERBOARD_PLAYERS.length;
+    if (poolLen === 0) return;
+
+    const entry = SEEDED_LEADERBOARD_PLAYERS[this.rosterCursor % poolLen];
+    this.rosterCursor = (this.rosterCursor + 3) % poolLen;
+
+    chosen.name = entry.name;
+    chosen.level = entry.level;
+    chosen.isPro = entry.isPro;
+    chosen.cosmetics.applyOutfit(entry.outfitId);
+    drawNameplateCanvas(chosen.nameplateCanvas, chosen.name, chosen.level, chosen.isPro);
+    chosen.nameplateTex.needsUpdate = true;
   }
 
   private syncRemotePeers(peers: RemotePlayerState[]): void {
@@ -539,7 +839,7 @@ export class SocialMultiplayerWorld {
       actor.curSpeed = peer.spd;
       actor.bikeActive = peer.bike;
       actor.bikeGroup.visible = peer.bike;
-      actor.town = peer.town;
+      actor.town = (peer.town === 'town0' ? 'town1' : peer.town) as OpenWorldTownId;
       if (actor.cosmetics.getOutfitId() !== peer.outfitId) {
         actor.cosmetics.applyOutfit(peer.outfitId);
       }
@@ -624,7 +924,14 @@ export class SocialMultiplayerWorld {
   }
 
   public setActiveTown(town: TownId, playerX: number, playerY: number, playerZ: number, playerYaw: number): void {
+    const prevTown = this.activePlayerTown;
+    this.activePlayerTown = town;
     const shouldBeOnline = town !== 'town0';
+
+    if (shouldBeOnline && town !== prevTown) {
+      this.relocateCompanionsForTown(town as OpenWorldTownId);
+    }
+
     if (shouldBeOnline === this.isOnlineTown) return;
 
     this.isOnlineTown = shouldBeOnline;
@@ -660,9 +967,60 @@ export class SocialMultiplayerWorld {
     this.client.connect(this.roomCode, selfInfo);
   }
 
-  public sendEmote(emoteId: string): void {
+  public sendEmote(emoteId: string, playerX?: number, playerZ?: number): void {
     if (this.isOnlineTown) {
       this.client.sendEmote(emoteId);
+      if (typeof playerX === 'number' && typeof playerZ === 'number') {
+        this.onLocalPlayerEmote(emoteId, playerX, playerZ);
+      }
+    }
+  }
+
+  /** Reactive human-like response when the real player emotes or drops a Neon Boombox! */
+  public onLocalPlayerEmote(emoteId: string, playerX: number, playerZ: number): void {
+    if (!this.isOnlineTown || this.paused) return;
+    const isBoombox = emoteId === 'neon_boombox_dance';
+    let reacted = 0;
+    const maxReactors = isBoombox ? 3 : 2;
+
+    for (let i = 0; i < this.companions.length && reacted < maxReactors; i += 1) {
+      const c = this.companions[i];
+      if (!c.visible || c.activity === 'bot_hangout') continue;
+      const dist = Math.hypot(playerX - c.curPos.x, playerZ - c.curPos.z);
+      if (dist > (isBoombox ? 20 : 15)) continue;
+
+      if (isBoombox) {
+        // Sprint over into a 2.6–3.8m dance ring around the player & sync-dance!
+        const ang = (reacted / 3) * Math.PI * 2 + 0.5 + Math.random() * 0.6;
+        const rad = 2.6 + reacted * 0.45;
+        let tx = playerX + Math.cos(ang) * rad;
+        let tz = playerZ + Math.sin(ang) * rad;
+        if (this.isPointBlocked(tx, tz, 0.45)) {
+          tx = c.curPos.x;
+          tz = c.curPos.z;
+        }
+        c.bikeActive = false;
+        c.bikeGroup.visible = false;
+        c.gait = 'sprint';
+        c.activity = 'join_player_dance';
+        c.activityTimer = 7.5;
+        c.danceTargetX = tx;
+        c.danceTargetZ = tz;
+        c.pendingReactionEmote = 'neon_boombox_dance';
+        c.pendingReactionTimer = 0.35 + reacted * 0.25;
+        reacted += 1;
+      } else {
+        // Queue natural 0.55–1.35s human reaction (mirror wave/bow/cheer or signature emote!)
+        const reply =
+          emoteId === 'wave' || emoteId === 'bow' || emoteId === 'cheer' || emoteId === 'thumbs_up'
+            ? emoteId
+            : Math.random() < 0.55
+              ? 'cheer'
+              : 'wave';
+        c.pendingReactionEmote = reply;
+        c.pendingReactionTimer = 0.55 + Math.random() * 0.8;
+        reacted += 1;
+      }
     }
   }
 
@@ -746,7 +1104,153 @@ export class SocialMultiplayerWorld {
   }
 
   // ==========================================================================
-  // Per-Frame Update (Remote Interpolation, Living Companions & Joinable Dance)
+  // Human-Like Steering Step (Curved Bezier + Joystick Sway + Whisker Avoidance)
+  // ==========================================================================
+  private steerCompanionTowards(
+    c: SocialAvatarActor,
+    goalX: number,
+    goalZ: number,
+    targetSpeed: number,
+    dt: number,
+    t: number,
+    playerX: number,
+    playerZ: number,
+    useJoystickSway: boolean,
+  ): number {
+    const dx = goalX - c.curPos.x;
+    const dz = goalZ - c.curPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.05) {
+      c.velX *= 0.7;
+      c.velZ *= 0.7;
+      return Math.hypot(c.velX, c.velZ);
+    }
+
+    let dirX = dx / dist;
+    let dirZ = dz / dist;
+
+    // Organic thumb-joystick micro-sway so movement NEVER feels robotic!
+    if (useJoystickSway && dist > 2.2) {
+      const sway =
+        Math.sin(t * 1.15 + c.seed) * 0.2 + Math.cos(t * 2.4 + c.seed * 1.7) * 0.11;
+      const perpX = -dirZ;
+      const perpZ = dirX;
+      dirX += perpX * sway;
+      dirZ += perpZ * sway;
+      const nLen = Math.hypot(dirX, dirZ) || 1;
+      dirX /= nLen;
+      dirZ /= nLen;
+    }
+
+    // Soft personal-space steering around the real player (never clip through them, never freeze!)
+    const pdx = c.curPos.x - playerX;
+    const pdz = c.curPos.z - playerZ;
+    const pDist = Math.hypot(pdx, pdz);
+    if (pDist > 0.05 && pDist < 1.9) {
+      const push = (1.9 - pDist) / 1.9;
+      dirX += (pdx / pDist) * push * 0.9;
+      dirZ += (pdz / pDist) * push * 0.9;
+      const nLen = Math.hypot(dirX, dirZ) || 1;
+      dirX /= nLen;
+      dirZ /= nLen;
+    }
+
+    // Corner braking: slow slightly on sharp heading changes like a real joystick user!
+    const desiredYaw = Math.atan2(dirX, dirZ);
+    const yawErr = Math.abs(Math.atan2(Math.sin(desiredYaw - c.curYaw), Math.cos(desiredYaw - c.curYaw)));
+    const cornerScale = yawErr > 0.7 ? 0.68 : yawErr > 0.35 ? 0.86 : 1.0;
+    const arriveScale = dist < 2.0 ? Math.max(0.45, dist / 2.0) : 1.0;
+    const spd = targetSpeed * cornerScale * arriveScale;
+
+    // Whisker obstacle & canal avoidance probe (checks ahead before stepping!)
+    const probeDist = c.bikeActive ? 1.55 : 1.05;
+    let chosenDirX = dirX;
+    let chosenDirZ = dirZ;
+    let foundClear = false;
+    const baseAng = Math.atan2(dirX, dirZ);
+    for (let w = 0; w < WHISKER_ANGLES.length; w += 1) {
+      const ang = baseAng + WHISKER_ANGLES[w];
+      const wx = Math.sin(ang);
+      const wz = Math.cos(ang);
+      if (!this.isPointBlocked(c.curPos.x + wx * probeDist, c.curPos.z + wz * probeDist, 0.44)) {
+        chosenDirX = wx;
+        chosenDirZ = wz;
+        foundClear = true;
+        break;
+      }
+    }
+
+    const accel = c.bikeActive ? 5.8 : 9.2;
+    const k = 1 - Math.exp(-dt * accel);
+    const desVx = foundClear ? chosenDirX * spd : 0;
+    const desVz = foundClear ? chosenDirZ * spd : 0;
+    c.velX += (desVx - c.velX) * k;
+    c.velZ += (desVz - c.velZ) * k;
+
+    const candX = c.curPos.x + c.velX * dt;
+    const candZ = c.curPos.z + c.velZ * dt;
+
+    let moved = false;
+    if (!this.isPointBlocked(candX, c.curPos.z, 0.4)) {
+      c.curPos.x = candX;
+      moved = true;
+    } else {
+      c.velX *= 0.15;
+    }
+    if (!this.isPointBlocked(c.curPos.x, candZ, 0.4)) {
+      c.curPos.z = candZ;
+      moved = true;
+    } else {
+      c.velZ *= 0.15;
+    }
+
+    c.curPos.y = this.getGroundY(c.curPos.x, c.curPos.z);
+    const actualSpd = Math.hypot(c.velX, c.velZ);
+    if (actualSpd > 0.25) {
+      c.targetYaw = Math.atan2(c.velX, c.velZ);
+    }
+
+    if (!moved || actualSpd < 0.35) {
+      c.stuckTimer += dt;
+    } else {
+      c.stuckTimer = 0;
+    }
+    return actualSpd;
+  }
+
+  private tryScheduleBotHangout(): void {
+    // Pair 2 roaming Town 1 companions that are near each other for a brief plaza hangout / mock 1v1 duel!
+    for (let i = 0; i < this.companions.length; i += 1) {
+      const a = this.companions[i];
+      if (!a.visible || a.activity !== 'roam' || a.town !== 'town1' || a.bikeActive) continue;
+      for (let j = i + 1; j < this.companions.length; j += 1) {
+        const b = this.companions[j];
+        if (!b.visible || b.activity !== 'roam' || b.town !== 'town1' || b.bikeActive) continue;
+        const d = Math.hypot(a.curPos.x - b.curPos.x, a.curPos.z - b.curPos.z);
+        if (d > 2.0 && d < 12.0) {
+          // Avoid starting a hangout right on a narrow bridge!
+          if (a.curPos.z > 53 && a.curPos.z < 71) continue;
+          const dur = 5.5 + Math.random() * 2.5;
+          a.activity = 'bot_hangout';
+          b.activity = 'bot_hangout';
+          a.activityTimer = dur;
+          b.activityTimer = dur;
+          a.hangoutPartnerIdx = j;
+          b.hangoutPartnerIdx = i;
+          a.hangoutIsWinner = Math.random() < 0.5;
+          b.hangoutIsWinner = !a.hangoutIsWinner;
+          a.hangoutTrophyFired = false;
+          b.hangoutTrophyFired = false;
+          a.cosmetics.triggerEmote('wave');
+          b.cosmetics.triggerEmote('cheer');
+          return;
+        }
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Per-Frame Update (Remote Interpolation, Human-Like Virtual Players & Dance)
   // ==========================================================================
   public update(
     dt: number,
@@ -787,73 +1291,271 @@ export class SocialMultiplayerWorld {
       actor.cosmetics.update(dt, t, actor.curSpeed);
     }
 
-    // 3. Animate Auto-Scaled Living Ambient Companions
+    // 3. Schedule occasional bot-to-bot plaza hangouts/mock duels & off-screen roster rotation
+    this.hangoutScheduler -= dt;
+    if (this.hangoutScheduler <= 0) {
+      this.hangoutScheduler = 24 + Math.random() * 14;
+      this.tryScheduleBotHangout();
+    }
+    this.rosterRotateTimer -= dt;
+    if (this.rosterRotateTimer <= 0) {
+      this.rosterRotateTimer = 55 + Math.random() * 30;
+      this.rotateDistantCompanionIdentity(playerX, playerZ);
+    }
+
+    // 4. Animate Human-Like Virtual Players (curved steering, real speeds, bikes, hops, shopping & social!)
     for (let i = 0; i < this.companions.length; i += 1) {
       const c = this.companions[i];
-      if (!c.visible || !c.blueprint) continue;
+      if (!c.visible || !c.personality) continue;
 
-      const bp = c.blueprint;
-      const activeEmoteId = c.cosmetics.getActiveEmoteId();
+      const p = c.personality;
       const distToPlayer = Math.hypot(playerX - c.curPos.x, playerZ - c.curPos.z);
 
-      c.emoteCooldown -= dt;
-      if (!activeEmoteId && c.emoteCooldown <= 0 && !bp.hasBike) {
-        const nextEmote = bp.emotes[c.emoteCycleIdx % bp.emotes.length];
-        c.emoteCycleIdx += 1;
-        c.emoteCooldown = bp.emoteInterval;
-        c.cosmetics.triggerEmote(nextEmote);
-      } else if (!activeEmoteId && bp.hasBike && c.emoteCooldown <= 0) {
-        c.emoteCooldown = bp.emoteInterval;
+      // Process delayed human reaction to player emotes!
+      if (c.pendingReactionEmote && c.pendingReactionTimer > 0) {
+        c.pendingReactionTimer -= dt;
+        if (c.pendingReactionTimer <= 0) {
+          const em = c.pendingReactionEmote;
+          c.pendingReactionEmote = null;
+          if (c.activity !== 'join_player_dance') {
+            c.bikeActive = false;
+            c.bikeGroup.visible = false;
+            c.activity = 'emote_react';
+            c.activityTimer = 2.6;
+            c.targetYaw = Math.atan2(playerX - c.curPos.x, playerZ - c.curPos.z);
+            c.cosmetics.triggerEmote(em);
+          }
+        }
       }
 
       let moveSpeed = 0;
-      if (activeEmoteId && !bp.hasBike) {
-        // Face gently toward player while emoting/dancing!
-        if (distToPlayer < 12) {
-          c.targetYaw = Math.atan2(playerX - c.curPos.x, playerZ - c.curPos.z);
-        }
-      } else if (!bp.hasBike && distToPlayer < 3.4) {
-        // Pause politely & turn toward player when player walks close!
-        c.targetYaw = Math.atan2(playerX - c.curPos.x, playerZ - c.curPos.z);
-        if (!activeEmoteId && c.emoteCooldown > 4.0) {
-          c.emoteCooldown = 2.0;
-        }
-      } else if (c.wpPause > 0) {
-        c.wpPause -= dt;
-      } else {
-        const [wx, wz] = bp.waypoints[c.wpIdx];
-        const dx = wx - c.curPos.x;
-        const dz = wz - c.curPos.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.35) {
-          c.wpIdx = (c.wpIdx + 1) % bp.waypoints.length;
-          c.wpPause = bp.hasBike ? 0.15 : 1.8 + (i % 3) * 0.7;
+      let hopY = 0;
+
+      if (c.activity === 'join_player_dance') {
+        c.activityTimer -= dt;
+        const dDance = Math.hypot(c.danceTargetX - c.curPos.x, c.danceTargetZ - c.curPos.z);
+        if (dDance > 0.75 && !c.cosmetics.getActiveEmoteId()) {
+          moveSpeed = this.steerCompanionTowards(
+            c,
+            c.danceTargetX,
+            c.danceTargetZ,
+            HUMAN_SPRINT_SPEED * c.speedJitter,
+            dt,
+            t,
+            playerX,
+            playerZ,
+            true,
+          );
         } else {
-          const step = Math.min(d, bp.speed * dt);
-          c.curPos.x += (dx / d) * step;
-          c.curPos.z += (dz / d) * step;
-          c.curPos.y = this.getGroundY(c.curPos.x, c.curPos.z);
-          c.targetYaw = Math.atan2(dx, dz);
-          moveSpeed = bp.speed;
+          c.velX *= 0.75;
+          c.velZ *= 0.75;
+          c.targetYaw = Math.atan2(playerX - c.curPos.x, playerZ - c.curPos.z);
+          if (!c.cosmetics.getActiveEmoteId() && c.activityTimer > 1.5) {
+            c.cosmetics.triggerEmote('neon_boombox_dance');
+          }
+        }
+        if (c.activityTimer <= 0) {
+          c.activity = 'roam';
+          c.cosmetics.stopEmote();
+          this.pickNextCurvedLeg(c);
+        }
+      } else if (c.activity === 'bot_hangout') {
+        c.activityTimer -= dt;
+        const partner = this.companions[c.hangoutPartnerIdx];
+        if (!partner || !partner.visible || c.activityTimer <= 0) {
+          c.activity = 'roam';
+          c.hangoutPartnerIdx = -1;
+          this.pickNextCurvedLeg(c);
+        } else {
+          const pdx = partner.curPos.x - c.curPos.x;
+          const pdz = partner.curPos.z - c.curPos.z;
+          const pDist = Math.hypot(pdx, pdz);
+          if (pDist > 2.6) {
+            moveSpeed = this.steerCompanionTowards(
+              c,
+              partner.curPos.x,
+              partner.curPos.z,
+              HUMAN_WALK_SPEED,
+              dt,
+              t,
+              playerX,
+              playerZ,
+              false,
+            );
+          } else {
+            c.velX *= 0.75;
+            c.velZ *= 0.75;
+            c.targetYaw = Math.atan2(pdx, pdz);
+            // Halfway through hangout, mock 1v1 winner pops the 3D Victory Trophy!
+            if (c.hangoutIsWinner && !c.hangoutTrophyFired && c.activityTimer < 2.6) {
+              c.hangoutTrophyFired = true;
+              c.cosmetics.triggerVictoryTrophy();
+            }
+          }
+        }
+      } else if (c.activity === 'boutique_shop') {
+        c.activityTimer -= dt;
+        c.velX *= 0.75;
+        c.velZ *= 0.75;
+        // Face east toward the Style Boutique showcase windows!
+        c.targetYaw = Math.atan2(TOWN1_BOUTIQUE_POS[0] + 4 - c.curPos.x, TOWN1_BOUTIQUE_POS[2] - c.curPos.z);
+        if (!c.boutiqueSwapped && c.activityTimer < 1.55) {
+          c.boutiqueSwapped = true;
+          const outfitPool = c.isPro ? ALL_OUTFIT_IDS : FREE_AND_COIN_OUTFITS;
+          const curOutfit = c.cosmetics.getOutfitId();
+          const nextOutfit =
+            outfitPool[(outfitPool.indexOf(curOutfit) + 1 + Math.floor(Math.random() * 3)) % outfitPool.length] ??
+            curOutfit;
+          c.cosmetics.applyOutfit(nextOutfit);
+          c.cosmetics.triggerEmote(Math.random() < 0.5 ? 'cheer' : 'thumbs_up');
+        }
+        if (c.activityTimer <= 0) {
+          c.activity = 'roam';
+          c.boutiqueSwapped = false;
+          this.pickNextCurvedLeg(c);
+        }
+      } else if (c.activity === 'emote_react' || c.activity === 'idle_look') {
+        c.activityTimer -= dt;
+        c.velX *= 0.78;
+        c.velZ *= 0.78;
+        if (c.activity === 'idle_look') {
+          // Natural camera look-around glance left/right while checking map/phone!
+          c.targetYaw = c.lookBaseYaw + Math.sin(t * 1.35 + c.seed) * 0.72;
+        }
+        if (c.activityTimer <= 0 && !c.cosmetics.getActiveEmoteId()) {
+          c.activity = 'roam';
+          this.pickNextCurvedLeg(c);
+        }
+      } else {
+        // Active curved human-like roaming!
+        const activeEmoteId = c.cosmetics.getActiveEmoteId();
+        c.emoteCooldown -= dt;
+        if (
+          !activeEmoteId &&
+          !c.bikeActive &&
+          c.emoteCooldown <= 0 &&
+          distToPlayer < 26 &&
+          (c.curPos.z < 53 || c.curPos.z > 71)
+        ) {
+          const nextEmote = p.emotes[c.emoteCycleIdx % p.emotes.length];
+          c.emoteCycleIdx += 1;
+          c.emoteCooldown = 16 + Math.random() * 14;
+          c.cosmetics.triggerEmote(nextEmote);
+          c.activity = 'emote_react';
+          c.activityTimer = nextEmote === 'neon_boombox_dance' ? 6.2 : 3.2;
+          if (distToPlayer < 12) {
+            c.targetYaw = Math.atan2(playerX - c.curPos.x, playerZ - c.curPos.z);
+          }
+        } else {
+          const baseSpd =
+            c.gait === 'bike'
+              ? HUMAN_BIKE_SPEED
+              : c.gait === 'sprint'
+                ? HUMAN_SPRINT_SPEED
+                : HUMAN_WALK_SPEED;
+          const desiredSpd = baseSpd * c.speedJitter;
+
+          // Advance smooth Bezier look-ahead carrot along the curved path!
+          const advanceStep = (desiredSpd * dt) / Math.max(2.0, c.legLen);
+          c.legProgress = Math.min(1, c.legProgress + advanceStep * 0.92);
+          const lookU = Math.min(1, c.legProgress + 0.2);
+          const inv = 1 - lookU;
+          const bx = inv * inv * c.legStartX + 2 * inv * lookU * c.legCtrlX + lookU * lookU * c.legGoalX;
+          const bz = inv * inv * c.legStartZ + 2 * inv * lookU * c.legCtrlZ + lookU * lookU * c.legGoalZ;
+
+          moveSpeed = this.steerCompanionTowards(
+            c,
+            bx,
+            bz,
+            desiredSpd,
+            dt,
+            t,
+            playerX,
+            playerZ,
+            !c.bikeActive,
+          );
+
+          // Playful human jump-hop while sprinting on foot!
+          if (!c.bikeActive && moveSpeed > 5.2 && c.hopTime < 0) {
+            c.hopCooldown -= dt;
+            if (c.hopCooldown <= 0) {
+              c.hopCooldown = 4.2 + Math.random() * 6.5;
+              if (Math.random() < p.hopAffinity) {
+                c.hopTime = 0;
+              }
+            }
+          }
+
+          const distToGoal = Math.hypot(c.legGoalX - c.curPos.x, c.legGoalZ - c.curPos.z);
+          if (distToGoal < (c.bikeActive ? 2.4 : 1.55) || c.stuckTimer > 0.85) {
+            const graph = this.getGraphForTown(c.town);
+            const arrivedNode = graph[c.navNodeIdx];
+            if (
+              c.town === 'town1' &&
+              arrivedNode?.tag === 'boutique' &&
+              Math.random() < p.shopperChance
+            ) {
+              c.bikeActive = false;
+              c.bikeGroup.visible = false;
+              c.activity = 'boutique_shop';
+              c.activityTimer = 2.8 + Math.random() * 1.4;
+              c.boutiqueSwapped = false;
+            } else if (
+              !c.bikeActive &&
+              arrivedNode?.tag !== 'bridge' &&
+              Math.random() < 0.26
+            ) {
+              // Brief natural "looking around / checking map" pause
+              c.activity = 'idle_look';
+              c.activityTimer = 1.1 + Math.random() * 1.9;
+              c.lookBaseYaw = c.curYaw;
+            } else {
+              this.pickNextCurvedLeg(c);
+            }
+          }
         }
       }
 
+      // Parabolic sprint hop arc
+      if (c.hopTime >= 0) {
+        c.hopTime += dt;
+        const hopDur = 0.42;
+        if (c.hopTime >= hopDur) {
+          c.hopTime = -1;
+          hopY = 0;
+        } else {
+          hopY = Math.sin((c.hopTime / hopDur) * Math.PI) * 0.52;
+        }
+      }
+
+      // Smooth human yaw turn
       let diff = c.targetYaw - c.curYaw;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      c.curYaw += diff * (1 - Math.exp(-dt * 8));
+      c.curYaw += diff * (1 - Math.exp(-dt * (c.bikeActive ? 7.5 : 11.5)));
 
       c.curSpeed = moveSpeed;
       c.avatar.root.position.set(
         c.curPos.x,
-        c.curPos.y + (c.bikeActive ? 0.16 : 0),
+        c.curPos.y + (c.bikeActive ? 0.16 : 0) + hopY,
         c.curPos.z,
       );
       c.avatar.root.rotation.y = c.curYaw;
-      c.avatar.update(dt, c.bikeActive ? moveSpeed * 0.45 : moveSpeed, t + i * 0.7);
-      c.cosmetics.update(dt, t + i * 0.7, moveSpeed);
+
+      // Thermal-safe distance-aware limb & aura animation throttling!
+      if (distToPlayer <= 65) {
+        c.avatar.update(dt, c.bikeActive ? moveSpeed * 0.42 : moveSpeed, t + i * 0.7);
+        c.cosmetics.update(dt, t + i * 0.7, moveSpeed);
+      } else {
+        c.farFrameCounter += 1;
+        if (c.farFrameCounter >= 3) {
+          c.farFrameCounter = 0;
+          c.avatar.update(dt * 3, c.bikeActive ? moveSpeed * 0.42 : moveSpeed, t + i * 0.7);
+          c.cosmetics.update(dt * 3, t + i * 0.7, moveSpeed);
+        }
+      }
     }
 
-    // 4. Detect Nearby Joinable Neon Boombox Dance within 8.0m (~5Hz)
+    // 5. Detect Nearby Joinable Neon Boombox Dance within 8.0m (~5Hz)
     this.danceCheckCooldown -= dt;
     if (this.danceCheckCooldown <= 0) {
       this.danceCheckCooldown = 0.2;
@@ -877,11 +1579,33 @@ export class SocialMultiplayerWorld {
       for (const actor of this.remoteActors.values()) checkActor(actor);
       for (const comp of this.companions) checkActor(comp);
 
-      const sig = bestDance ? `${(bestDance as JoinableDancePrompt).hostId}|${(bestDance as JoinableDancePrompt).emoteId}` : '';
+      const sig = bestDance
+        ? `${(bestDance as JoinableDancePrompt).hostId}|${(bestDance as JoinableDancePrompt).emoteId}`
+        : '';
       if (sig !== this.lastDanceSig) {
         this.lastDanceSig = sig;
         this.callbacks.onJoinableDanceChange?.(bestDance);
       }
+    }
+
+    // Lightweight QA telemetry snapshot (~2Hz, zero impact)
+    this.debugExposeCooldown -= dt;
+    if (this.debugExposeCooldown <= 0) {
+      this.debugExposeCooldown = 0.5;
+      (window as unknown as { __kpSocialDebug?: unknown }).__kpSocialDebug = this.companions
+        .filter((c) => c.visible)
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          x: Number(c.curPos.x.toFixed(2)),
+          z: Number(c.curPos.z.toFixed(2)),
+          spd: Number(c.curSpeed.toFixed(2)),
+          gait: c.gait,
+          bike: c.bikeActive,
+          activity: c.activity,
+          outfit: c.cosmetics.getOutfitId(),
+          emote: c.cosmetics.getActiveEmoteId(),
+        }));
     }
   }
 

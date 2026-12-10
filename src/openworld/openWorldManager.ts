@@ -93,6 +93,7 @@ export interface OpenWorldFrameState {
 export interface OpenWorldManagerCallbacks {
   onTownChange?: (newTown: TownId, prevTown: TownId) => void;
   onLoadedTownsChange?: (loaded: OpenWorldTownId[]) => void;
+  onTownChunkMounted?: (townId: OpenWorldTownId) => void;
   onNearbyDoorChange?: (door: BuildingDoorDef | null) => void;
   onNearbyNpcChange?: (npc: WorldNpcDef | null) => void;
   onNearbyBusStopChange?: (town: TownMeta | null) => void;
@@ -330,6 +331,11 @@ export class OpenWorldManager {
   // Device-Spec-Adaptive Streaming Profile
   private qualityProfile: DeviceQualityProfile = QUALITY_PROFILES.high;
   private preloadTimer = 0.42;
+  private sortedTowns: Array<{ id: OpenWorldTownId; dist: number }> = ALL_OPEN_TOWNS.map((id) => ({
+    id,
+    dist: 0,
+  }));
+  private farTickAccum = 0;
 
   // Tracking & Debounce
   private talkingNpcId: string | null = null;
@@ -579,6 +585,7 @@ export class OpenWorldManager {
       this.loaded.set(townId, { townId, chunk, npcs });
       this.horizon.setTownFullLoaded(townId, true);
       preloadTownVoices(townId);
+      this.callbacks.onTownChunkMounted?.(townId);
       this.callbacks.onLoadedTownsChange?.(this.getLoadedTowns());
     } catch (err) {
       console.error(`[OpenWorldManager] Failed to stream chunk ${townId}:`, err);
@@ -611,11 +618,14 @@ export class OpenWorldManager {
     const town = getTownAtPosition(playerX, playerZ);
     const delaySec = Math.max(0.1, profile.preloadDelayMs / 1000);
 
-    // Distance from player to every open-world town, sorted nearest-first
-    const sorted = ALL_OPEN_TOWNS.map((id) => ({
-      id,
-      dist: distanceToBounds(playerX, playerZ, TOWN_MAP[id].bounds),
-    })).sort((a, b) => a.dist - b.dist);
+    // Distance from player to every open-world town, sorted nearest-first (reused array -> 0 GC!)
+    const sorted = this.sortedTowns;
+    for (let i = 0; i < ALL_OPEN_TOWNS.length; i += 1) {
+      const id = ALL_OPEN_TOWNS[i];
+      sorted[i].id = id;
+      sorted[i].dist = distanceToBounds(playerX, playerZ, TOWN_MAP[id].bounds);
+    }
+    sorted.sort((a, b) => a.dist - b.dist);
 
     // 1. Immediate priority loads so walking across any border never hits an empty seam
     if (town !== 'town0') {
@@ -639,17 +649,20 @@ export class OpenWorldManager {
     }
     if (this.preloadTimer <= 0) {
       let nextToLoad: OpenWorldTownId | null = null;
+      // Keep Town 0 + Town 1 crisp without stalling on mobile: only preload Town 1 when player
+      // approaches Town 0's south gate or is already in open world!
       if (profile.eagerPreloadAll) {
-        // Ultra / High: progressively preload ALL 5 towns in distance order (~1.3-2.1s total)
+        // Ultra / High desktop: progressively preload ALL 5 towns in distance order (~1.3-2.1s total)
         const hit = sorted.find((it) => !this.loaded.has(it.id) && !this.loading.has(it.id));
         if (hit) nextToLoad = hit.id;
       } else if (this.loaded.size + this.loading.size < profile.maxLoadedTowns) {
-        // Medium / Low: always gently preload Town 1 on startup + towns within fullDetailRadius
+        // Mobile / Medium / Low: preload Town 1 once heading south + nearby neighbors within fullDetailRadius
+        const nearTown1Gate = town !== 'town0' || playerZ > 8.0;
         const hit = sorted.find(
           (it) =>
             !this.loaded.has(it.id) &&
             !this.loading.has(it.id) &&
-            (it.id === 'town1' || it.dist <= profile.fullDetailRadius),
+            ((it.id === 'town1' && nearTown1Gate) || (town !== 'town0' && it.dist <= profile.fullDetailRadius)),
         );
         if (hit) nextToLoad = hit.id;
       }
@@ -749,6 +762,34 @@ export class OpenWorldManager {
       }
     }
     return false;
+  }
+
+  /** Fast obstacle/water/boundary check for human-like virtual players so they never clip walls or canals */
+  public isPointBlockedForHuman(x: number, z: number, radius = 0.44): boolean {
+    if (
+      x < WORLD_PLAYABLE_BOUNDS.minX + 4 ||
+      x > WORLD_PLAYABLE_BOUNDS.maxX - 4 ||
+      z < WORLD_PLAYABLE_BOUNDS.minZ + 4 ||
+      z > WORLD_PLAYABLE_BOUNDS.maxZ - 4
+    ) {
+      return true;
+    }
+    // Keep online virtual players out of offline Town 0 box!
+    if (Math.abs(x) <= 22.0 && z >= -21.0 && z <= 21.6) {
+      return true;
+    }
+    // Keep out of Kamo River Canal water outside the 3 bridges!
+    if (z > 55.2 && z < 68.8 && x > -60 && x < 60) {
+      const onCentralBridge = Math.abs(x) <= 3.7;
+      const onWestBridge = Math.abs(x + 32) <= 2.05;
+      const onEastBridge = Math.abs(x - 32) <= 2.05;
+      if (!onCentralBridge && !onWestBridge && !onEastBridge) return true;
+    }
+    // Mirror Lake water body north of Town 0 (x: -20..20, z: -69..-24)
+    if (Math.abs(x) < 20.5 && z > -70 && z < -23.5) {
+      return true;
+    }
+    return this.hitsOpenWorldCollider(x, z, radius);
   }
 
   private hitsSingleCollider(c: ColliderBox, x: number, z: number, r: number): boolean {
@@ -1298,18 +1339,22 @@ export class OpenWorldManager {
     this.lastPlayerX = playerX;
     this.lastPlayerZ = playerZ;
 
-    // Update world boundary toast cooldowns
-    for (const [edge, cd] of Array.from(this.boundaryCooldowns.entries())) {
-      const next = cd - dt;
-      if (next <= 0) this.boundaryCooldowns.delete(edge);
-      else this.boundaryCooldowns.set(edge, next);
+    // Update world boundary toast cooldowns (zero alloc when idle)
+    if (this.boundaryCooldowns.size > 0) {
+      for (const [edge, cd] of this.boundaryCooldowns) {
+        const next = cd - dt;
+        if (next <= 0) this.boundaryCooldowns.delete(edge);
+        else this.boundaryCooldowns.set(edge, next);
+      }
     }
 
     // Update blockade cooldown timers & unlatch when player walks back > 6.5m
-    for (const [gid, cd] of Array.from(this.blockadeCooldowns.entries())) {
-      const next = cd - dt;
-      if (next <= 0) this.blockadeCooldowns.delete(gid);
-      else this.blockadeCooldowns.set(gid, next);
+    if (this.blockadeCooldowns.size > 0) {
+      for (const [gid, cd] of this.blockadeCooldowns) {
+        const next = cd - dt;
+        if (next <= 0) this.blockadeCooldowns.delete(gid);
+        else this.blockadeCooldowns.set(gid, next);
+      }
     }
     if (!this.isPro && this.blockadeLatched.size > 0) {
       for (const blockade of PRO_BLOCKADES) {
@@ -1355,20 +1400,43 @@ export class OpenWorldManager {
       this.callbacks.onTownChange?.(detectedTown, prev);
     }
 
-    // 2. Update Continuing Horizon + Shared Animated Water Shader + Loaded Town Chunks & Gates
+    // 2. Update Continuing Horizon + Shared Animated Water Shader + Distance-Gated Town Chunks & Gates
     this.horizon.setInOpenWorld(this.currentTown !== 'town0');
     this.horizon.update(t, lamps, fogHex);
     this.mats.updateWater(t, lamps);
+
+    this.farTickAccum += dt;
+    const runFarTick = this.farTickAccum >= 0.1; // 10Hz cadence for distant neighbors & distant NPCs
+    const farDt = runFarTick ? this.farTickAccum : 0;
+    if (runFarTick) this.farTickAccum = 0;
+
+    const animRadius = this.qualityProfile.townAnimateRadius;
     for (const entry of this.loaded.values()) {
-      entry.chunk.update(t, lamps, dt);
-      entry.chunk.blockadeGate?.update(dt, t);
+      const townDist = distanceToBounds(playerX, playerZ, TOWN_MAP[entry.townId].bounds);
+      if (townDist <= 38) {
+        entry.chunk.update(t, lamps, dt);
+        entry.chunk.blockadeGate?.update(dt, t);
+      } else if (townDist <= animRadius && runFarTick) {
+        entry.chunk.update(t, lamps, farDt);
+        entry.chunk.blockadeGate?.update(farDt, t);
+      }
     }
 
-    // 3. Update All Outdoor Blocky NPCs (Patrols, Pro Guards, Event Marching & Celebrations)
+    // 3. Update Outdoor Blocky NPCs (Full-rate nearby <= 42m, 10Hz mid-range <= 90m, idle beyond 90m!)
     const activeRallyCenter = this.activeEvent ? this.activeEvent.event.rallyPos : null;
     for (const entry of this.loaded.values()) {
+      const townDist = distanceToBounds(playerX, playerZ, TOWN_MAP[entry.townId].bounds);
+      if (townDist > 92) continue;
       for (const npc of entry.npcs) {
-        this.updateOutdoorNpc(npc, dt, t, playerX, playerZ, activeRallyCenter);
+        const pos = npc.rig.root.position;
+        const dx = playerX - pos.x;
+        const dz = playerZ - pos.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq <= 1764 || npc.eventTargetSlot) {
+          this.updateOutdoorNpc(npc, dt, t, playerX, playerZ, activeRallyCenter);
+        } else if (dSq <= 8100 && runFarTick) {
+          this.updateOutdoorNpc(npc, farDt, t, playerX, playerZ, activeRallyCenter);
+        }
       }
     }
     if (this.activeEvent) {
