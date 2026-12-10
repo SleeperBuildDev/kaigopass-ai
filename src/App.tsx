@@ -601,15 +601,34 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
+    let removeSwListener: (() => void) | null = null;
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloadedForSw = false;
+      const onControllerChange = () => {
+        if (!hadController || reloadedForSw) return;
+        reloadedForSw = true;
+        window.location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      removeSwListener = () =>
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {});
     }
     const handler = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as unknown as { prompt: () => Promise<void> });
     };
     window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    return () => {
+      removeSwListener?.();
+      window.removeEventListener('beforeinstallprompt', handler);
+    };
   }, []);
 
   useEffect(() => {

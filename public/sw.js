@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v8';
+const CACHE_NAME = 'kaigopass-pwa-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -25,7 +25,15 @@ const CORE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        CORE_ASSETS.map((asset) =>
+          fetch(asset, { cache: 'reload' })
+            .then((res) => (res && res.ok ? cache.put(asset, res) : undefined))
+            .catch(() => undefined)
+        )
+      )
+    ).then(() => self.skipWaiting())
   );
 });
 
@@ -99,7 +107,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app bundle, fonts, manifests, Town 0 voices, and offline exam bank
+  // Network-first for HTML navigations so users ALWAYS receive new deploys immediately on refresh!
+  const isHtmlNav =
+    req.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname.endsWith('.html');
+  if (isHtmlNav) {
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then((networkRes) => {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return networkRes;
+        })
+        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for hashed assets, fonts, manifests, Town 0 voices, and offline exam bank
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req).then((networkRes) => {
