@@ -869,7 +869,10 @@ export function createShopSignCanvas(opts: ShopSignOptions): ShopSignBundle {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = 2;
   texture.needsUpdate = true;
 
   const emissiveBoost = style.startsWith('neon') ? 0.85 : style === 'corporate' ? 0.45 : 0.25;

@@ -748,17 +748,27 @@ export function createWorldHorizonSystem(
   });
 
   // Town 4 Proxy LOD: 6-Story KYOTO GRAND HQ + Twin South Financial Skyscrapers + Shinkansen Viaduct
+  // Crisp multi-floor glass-and-spandrel towers (no sky-colored single cutouts!)
   buildTownProxy('town4', (v, gl) => {
     v.box(-145, -0.1, 279, 410, 0.14, 282, '#434A58');
     // KYOTO GRAND HQ (x=0, z=182)
-    v.box(0, 16, 182, 24, 32, 18, '#3A4D6B');
-    gl.box(0, 17, 172.8, 18, 22, 0.4, '#88C8F2');
-    gl.box(0, 33.4, 182, 14, 2.2, 3.0, '#F0B44C');
+    v.box(0, 16, 182, 24, 32, 18, '#3B4F6E');
+    v.box(0, 32.8, 182, 25.2, 1.4, 19.2, '#2B3952');
+    for (let fl = 0; fl < 6; fl += 1) {
+      const fy = 4.5 + fl * 4.6;
+      gl.box(0, fy, 172.7, 19.2, 2.0, 0.4, fl % 2 === 0 ? '#FFE6A8' : '#7BC4E6');
+    }
+    gl.box(0, 34.4, 182, 14, 1.8, 2.8, '#F0B44C');
     // South Twin Financial High-Rises (z = 328)
     for (const tx of [-38, 38]) {
-      v.box(tx, 22, 328, 22, 44, 20, '#364966');
-      gl.box(tx, 24, 317.8, 16, 30, 0.4, '#A4DCFF');
-      gl.box(tx, 45.5, 328, 3.2, 2.4, 3.2, '#FF5C4D');
+      v.box(tx, 22, 328, 22, 44, 20, '#364A68');
+      v.box(tx, 44.8, 328, 23.2, 1.6, 21.2, '#27364F');
+      v.box(tx, 47.5, 328, 12.0, 4.0, 10.0, '#445B7D');
+      for (let fl = 0; fl < 8; fl += 1) {
+        const fy = 5.0 + fl * 4.8;
+        gl.box(tx, fy, 317.7, 17.5, 1.9, 0.4, fl % 3 === 0 ? '#FFE29E' : '#7FC2E4');
+      }
+      gl.box(tx, 50.4, 328, 2.6, 2.0, 2.6, '#FF5C4D');
     }
     // Elevated Shinkansen Viaduct across South Metropolis
     v.box(-90, 9.0, 294, 310, 2.4, 11, '#A4ACB8');
@@ -787,8 +797,10 @@ export function createWorldHorizonSystem(
     v.box(282, 4.5, 206, 68, 10, 86, '#3A7248'); // Bamboo forest canopy mass
   });
 
-  // Hide OpenWorld Mt. Fuji when inside Town 0 so Town 0's bespoke stylized backdrop Mt. Fuji stays 100% pure!
+  // Hide OpenWorld Mt. Fuji & far pine silhouettes when inside Town 0 so Town 0's miniature Fuji stays 100% pure!
   openWorldFujiGroup.visible = false;
+  pineTrunks.visible = false;
+  pineCrowns.visible = false;
 
   const setTownFullLoaded = (townId: OpenWorldTownId, loaded: boolean) => {
     const lod = townLodGroups.get(townId);
@@ -799,6 +811,8 @@ export function createWorldHorizonSystem(
 
   const setInOpenWorld = (inOpenWorld: boolean) => {
     openWorldFujiGroup.visible = inOpenWorld;
+    pineTrunks.visible = inOpenWorld;
+    pineCrowns.visible = inOpenWorld;
   };
 
   let lastFogHex = '';

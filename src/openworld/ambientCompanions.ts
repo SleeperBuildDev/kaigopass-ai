@@ -363,6 +363,9 @@ function createNameplateSprite(name: string, level: number, isPro: boolean): {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   const mat = new THREE.SpriteMaterial({
     map: tex,
     transparent: true,

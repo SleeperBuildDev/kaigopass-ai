@@ -1090,7 +1090,7 @@ export function KaigoWorld3D({
       const isMobile = isMobileDevice();
 
       renderer = new THREE.WebGLRenderer({
-        antialias: !isMobile,
+        antialias: true, // Keeps full 24-bit mobile depth precision & eliminates jagged outline bleed on Android GPUs!
         alpha: false,
         powerPreference: isMobile ? 'default' : 'high-performance',
       });
@@ -1112,14 +1112,15 @@ export function KaigoWorld3D({
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.05;
       renderer.shadowMap.enabled = activeQualityProfile.shadowMapSize > 0;
-      renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       if (isMobile) {
-        // On mobile phones, bake shadows on-demand (movement/state change) instead of 120x/sec!
+        // Static-architecture cached shadow map on mobile: re-bakes ONLY when player moves >= 1.8m or state changes!
         renderer.shadowMap.autoUpdate = false;
         renderer.shadowMap.needsUpdate = true;
       }
 
-      toonKit.setOutlineResolution(initW * initDpr, initH * initDpr);
+      const outlineScale = Math.max(initDpr, 1.75);
+      toonKit.setOutlineResolution(initW * outlineScale, initH * outlineScale);
 
       const canvas = renderer.domElement;
       canvas.style.width = '100%';
@@ -1681,7 +1682,19 @@ export function KaigoWorld3D({
       // 7. Playable Student Trainee Avatar + Mamachari Bike + Unified Navigation
       // ------------------------------------------------------------------
       const avatar = createStudentAvatar(toonKit);
-      enableSolidShadows(avatar.root);
+      // NEVER set receiveShadow = true on avatar (prevents self-shadow acne / backpack flicker!).
+      // On mobile, avatar uses its crisp 40fps blobShadow so cached static shadows never ghost!
+      if (!isMobile) {
+        avatar.root.traverse((child) => {
+          if (child instanceof THREE.Mesh && !child.userData?.isOutline) {
+            const mat = child.material as THREE.Material | undefined;
+            if (mat && mat.visible !== false && !mat.transparent && mat instanceof THREE.MeshToonMaterial) {
+              child.castShadow = true;
+              child.receiveShadow = false;
+            }
+          }
+        });
+      }
       const mamachariBike = createMamachariBikeMesh(toonKit);
       avatar.root.add(mamachariBike);
       localCosmetics = createAvatarCosmeticController(avatar.root, toonKit, {
@@ -1945,16 +1958,16 @@ export function KaigoWorld3D({
           backdrop.sunHaloMat.opacity = p.sunDisc * (0.84 + Math.sin(elapsed * 0.9) * 0.06);
         }
 
-        // Update directional shadow anchor cleanly (quantized on mobile to eliminate shadow shimmer & unnecessary rebakes!)
+        // Update directional shadow anchor cleanly (quantized on mobile to 1.8m for static-architecture cache — zero flicker!)
         if (inOpenWorld || playerPos.z > 16.5) {
           const sunDist = Math.max(32, activeQualityProfile.shadowFrustum * 1.25);
-          const snap = isMobile ? 0.5 : 0.05;
+          const snap = isMobile ? 1.8 : 0.05;
           const sx = Math.round(playerPos.x / snap) * snap;
           const sz = Math.round(playerPos.z / snap) * snap;
           if (
             modeChanged ||
-            Math.abs(sx - shadowLastX) >= (isMobile ? 0.5 : 0.05) ||
-            Math.abs(sz - shadowLastZ) >= (isMobile ? 0.5 : 0.05)
+            Math.abs(sx - shadowLastX) >= (isMobile ? 1.75 : 0.05) ||
+            Math.abs(sz - shadowLastZ) >= (isMobile ? 1.75 : 0.05)
           ) {
             shadowLastX = sx;
             shadowLastZ = sz;
@@ -1964,6 +1977,7 @@ export function KaigoWorld3D({
               .normalize()
               .multiplyScalar(sunDist)
               .add(sun.target.position);
+            sun.target.updateMatrixWorld();
             shadowDirty = true;
           }
         } else if (modeChanged || shadowLastX !== 0 || shadowLastZ !== 2) {
@@ -1971,6 +1985,7 @@ export function KaigoWorld3D({
           shadowLastZ = 2;
           sun.target.position.set(0, 0, 2);
           sun.position.set(...p.sunDir).normalize().multiplyScalar(28);
+          sun.target.updateMatrixWorld();
           shadowDirty = true;
         }
       };
@@ -2049,7 +2064,8 @@ export function KaigoWorld3D({
           const dpr = computeEffectiveDpr(profile);
           renderer.setPixelRatio(dpr);
           renderer.setSize(w, h, false);
-          toonKit.setOutlineResolution(w * dpr, h * dpr);
+          const oScale = Math.max(dpr, 1.75);
+          toonKit.setOutlineResolution(w * oScale, h * oScale);
         }
 
         const skyScale = profile.skyRadius / 105;
@@ -2071,6 +2087,10 @@ export function KaigoWorld3D({
           sun.shadow.camera.bottom = -profile.shadowFrustum;
           sun.shadow.camera.far = Math.max(84, profile.shadowFrustum * 2.6);
           sun.shadow.camera.updateProjectionMatrix();
+          // Texel-proportional shadow bias completely eliminates diagonal black acne stripes on walls!
+          const texelSize = (profile.shadowFrustum * 2) / profile.shadowMapSize;
+          sun.shadow.bias = -0.0012;
+          sun.shadow.normalBias = Math.max(0.06, texelSize * 1.65);
           if (sun.shadow.mapSize.x !== profile.shadowMapSize) {
             sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
             if (sun.shadow.map) {
@@ -2079,6 +2099,7 @@ export function KaigoWorld3D({
             }
           }
           shadowDirty = true;
+          if (renderer) renderer.shadowMap.needsUpdate = true;
         }
 
         petalInst.count = Math.min(petalCount, profile.petalCount);
@@ -2154,7 +2175,7 @@ export function KaigoWorld3D({
 
         const targetFov =
           effectiveCamera === 'gta' ? (inInt ? (portrait ? 56 : 50) : portrait ? 52 : 50) : portrait ? 43 : 47;
-        const targetNear = effectiveCamera === 'gta' || inInt ? 0.45 : 1.1;
+        const targetNear = effectiveCamera === 'gta' || inInt ? (inInt ? 0.45 : 0.72) : 1.1;
         const targetFar = inInt ? 80 : activeQualityProfile.cameraFar;
 
         if (
@@ -2827,7 +2848,8 @@ export function KaigoWorld3D({
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(dpr);
         renderer.setSize(nextW, nextH, false);
-        toonKit.setOutlineResolution(nextW * dpr, nextH * dpr);
+        const oScale = Math.max(dpr, 1.75);
+        toonKit.setOutlineResolution(nextW * oScale, nextH * oScale);
       };
 
       resizeObserver = new ResizeObserver(handleResize);
@@ -3385,14 +3407,11 @@ export function KaigoWorld3D({
         }
         if (sparkDirty) sparkInst.instanceMatrix.needsUpdate = true;
 
-        // On mobile, only trigger shadow-map re-bake when dirty (movement/state change) & throttled by interval!
-        if (isMobile && renderer.shadowMap.enabled) {
-          shadowFrameSkip += 1;
-          if (shadowDirty && shadowFrameSkip >= activeQualityProfile.shadowUpdateInterval) {
-            renderer.shadowMap.needsUpdate = true;
-            shadowDirty = false;
-            shadowFrameSkip = 0;
-          }
+        // On mobile, re-bake static-architecture shadow map IMMEDIATELY whenever dirty (zero stale-shadow frames!)
+        if (isMobile && renderer.shadowMap.enabled && shadowDirty) {
+          renderer.shadowMap.needsUpdate = true;
+          shadowDirty = false;
+          shadowFrameSkip = 0;
         }
 
         renderer.render(scene, camera);

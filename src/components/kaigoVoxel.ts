@@ -266,6 +266,9 @@ export function createToonKit(): ToonKit {
       color: new THREE.Color(hex),
       side: THREE.BackSide,
       toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 3,
+      polygonOffsetUnits: 4,
     });
     const uPx = { value: px };
     mat.onBeforeCompile = (shader) => {
@@ -281,6 +284,7 @@ export function createToonKit(): ToonKit {
             vec2 dir = ( projectionMatrix * vec4( vN, 0.0 ) ).xy;
             float len = length( dir );
             if ( len > 1e-5 ) gl_Position.xy += ( dir / len ) * uOutlinePx * gl_Position.w * 2.0 / uResolution;
+            gl_Position.z += 0.00035 * gl_Position.w;
           }`,
         );
     };
@@ -1187,11 +1191,11 @@ export function createStudentAvatar(kit: ToonKit): StudentAvatar {
   // Crimson trainee scarf wrapped snugly around collar + trailing tail
   torsoVox.box(0, 0.34, 0.01, 0.32, 0.08, 0.25, KYOTO.scarf);
   torsoVox.box(0.06, 0.25, 0.128, 0.085, 0.14, 0.04, KYOTO.scarfDark);
-  // Charming tan student backpack on back (-Z)
-  torsoVox.box(0, 0.18, -0.17, 0.27, 0.3, 0.14, KYOTO.backpack);
-  torsoVox.box(0, 0.25, -0.22, 0.28, 0.11, 0.07, KYOTO.backpackDark); // top flap
-  torsoVox.box(0, 0.18, -0.245, 0.055, 0.055, 0.03, KYOTO.gold); // brass clasp
-  torsoVox.box(0, 0.09, -0.235, 0.2, 0.09, 0.05, shade(KYOTO.backpack, 1.08)); // front pocket
+  // Charming tan student backpack on back (-Z) — strictly disjoint Z layers (zero Z-fighting on mobile!)
+  torsoVox.box(0, 0.18, -0.175, 0.27, 0.3, 0.13, KYOTO.backpack); // z: -0.240 .. -0.110
+  torsoVox.box(0, 0.255, -0.222, 0.28, 0.11, 0.084, KYOTO.backpackDark); // top flap z: -0.264 .. -0.180
+  torsoVox.box(0, 0.095, -0.255, 0.2, 0.09, 0.03, shade(KYOTO.backpack, 1.08)); // front pocket z: -0.270 .. -0.240
+  torsoVox.box(0, 0.19, -0.275, 0.058, 0.058, 0.022, KYOTO.gold); // brass clasp z: -0.286 .. -0.264
   torsoGroup.add(torsoVox.mesh(kit, { outline: true, px: 1.7 }));
 
   // 2. Head + Sculpted Blocky Dark Hair with Chestnut Highlight + Drawn Canvas Face
