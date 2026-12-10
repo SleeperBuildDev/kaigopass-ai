@@ -31,12 +31,15 @@ import {
   DEFAULT_ROOM_CODE,
   MultiplayerClient,
   normalizeRoomCode,
+  type ChatMessageEvent,
   type DuelEvent,
   type MultiplayerSelfInfo,
   type MultiplayerStatus,
   type RemotePlayerState,
 } from './multiplayerClient';
 import type { OpenWorldTownId, TownId } from './worldTypes';
+
+export type { ChatMessageEvent };
 
 export interface SocialPlayerIdentity {
   id: string;
@@ -83,9 +86,22 @@ export interface JoinableDancePrompt {
   distanceMeters: number;
 }
 
+export interface NearbySocialPrompt {
+  target: SocialPlayerTarget;
+  distanceMeters: number;
+}
+
+export interface PlayerChatBubbleHandle {
+  showMessage: (text: string) => void;
+  update: (dt: number) => void;
+  dispose: () => void;
+}
+
 export interface SocialWorldCallbacks {
   onOnlineStateChange?: (state: OnlineMultiplayerState) => void;
   onJoinableDanceChange?: (dance: JoinableDancePrompt | null) => void;
+  onNearbySocialTargetChange?: (nearby: NearbySocialPrompt | null) => void;
+  onRemoteChat?: (msg: ChatMessageEvent) => void;
   onDuelEvent?: (evt: DuelEvent) => void;
 }
 
@@ -298,16 +314,311 @@ const FREE_AND_COIN_OUTFITS = OUTFIT_CATALOG.filter(
 ).map((o) => o.id);
 const ALL_OUTFIT_IDS = OUTFIT_CATALOG.map((o) => o.id);
 
+function wrapAngle(rad: number): number {
+  if (!Number.isFinite(rad)) return 0;
+  return Math.atan2(Math.sin(rad), Math.cos(rad));
+}
+
+function shortestSignedAngle(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+function sanitizeBubbleText(raw: string): string {
+  return String(raw || '')
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/gu, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .normalize('NFC')
+    .trim()
+    .slice(0, 120);
+}
+
+function splitGraphemes(text: string): string[] {
+  const Seg = (Intl as unknown as {
+    Segmenter?: new (
+      locales?: string,
+      opts?: { granularity: 'grapheme' },
+    ) => { segment: (s: string) => Iterable<{ segment: string }> };
+  }).Segmenter;
+  if (typeof Seg === 'function') {
+    const segmenter = new Seg(undefined, { granularity: 'grapheme' });
+    const out: string[] = [];
+    for (const part of segmenter.segment(text)) {
+      out.push(part.segment);
+    }
+    return out;
+  }
+  // Fallback keeping Myanmar combining marks & virama clusters intact
+  return (
+    text.match(
+      /[\u1000-\u102A][\u102B-\u103E\u1056-\u1059\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F\u109A-\u109D]*(?:\u1039[\u1000-\u102A][\u102B-\u103E\u1056-\u1059\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F\u109A-\u109D]*)*|./gu,
+    ) ?? [text]
+  );
+}
+
+function wrapBubbleLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  if (ctx.measureText(text).width <= maxWidth) return [text];
+
+  const lines: string[] = [];
+  const words = text.split(' ').filter((w) => w.length > 0);
+  let current = '';
+
+  const pushChunkByGraphemes = (chunk: string) => {
+    const clusters = splitGraphemes(chunk);
+    for (const g of clusters) {
+      const cand = current + g;
+      if (current && ctx.measureText(cand).width > maxWidth) {
+        lines.push(current);
+        current = g;
+        if (lines.length >= maxLines) return;
+      } else {
+        current = cand;
+      }
+    }
+  };
+
+  if (words.length <= 1) {
+    pushChunkByGraphemes(text);
+  } else {
+    for (const word of words) {
+      if (lines.length >= maxLines) break;
+      const cand = current ? `${current} ${word}` : word;
+      if (ctx.measureText(cand).width <= maxWidth) {
+        current = cand;
+      } else if (current) {
+        lines.push(current);
+        current = '';
+        if (lines.length >= maxLines) break;
+        if (ctx.measureText(word).width <= maxWidth) {
+          current = word;
+        } else {
+          pushChunkByGraphemes(word);
+        }
+      } else {
+        pushChunkByGraphemes(word);
+      }
+    }
+  }
+
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+
+  // Ellipsize last line cleanly if original text did not fully fit
+  const joinedLen = lines.join('').replace(/\s+/g, '').length;
+  const origLen = text.replace(/\s+/g, '').length;
+  if (lines.length === maxLines && joinedLen < origLen) {
+    const lastIdx = maxLines - 1;
+    const clusters = splitGraphemes(lines[lastIdx]);
+    while (clusters.length > 1 && ctx.measureText(`${clusters.join('')}...`).width > maxWidth) {
+      clusters.pop();
+    }
+    lines[lastIdx] = `${clusters.join('').trimEnd()}...`;
+  }
+
+  return lines.slice(0, maxLines);
+}
+
+function drawChatBubbleCanvas(
+  canvas: HTMLCanvasElement,
+  text: string,
+  isLiveAccent: boolean,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const boxX = 12;
+  const boxY = 10;
+  const boxW = w - 24;
+  const boxH = 122;
+  const radius = 26;
+  const borderHex = isLiveAccent ? '#28C295' : '#F0B44C';
+
+  // Rounded Kyoto dark-glass speech bubble
+  const grad = ctx.createLinearGradient(0, boxY, w, boxY + boxH);
+  if (isLiveAccent) {
+    grad.addColorStop(0, 'rgba(9, 28, 25, 0.95)');
+    grad.addColorStop(1, 'rgba(15, 36, 34, 0.95)');
+  } else {
+    grad.addColorStop(0, 'rgba(26, 20, 14, 0.95)');
+    grad.addColorStop(1, 'rgba(34, 26, 18, 0.95)');
+  }
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, radius);
+  ctx.fill();
+
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = borderHex;
+  ctx.stroke();
+
+  // Subtle top inner glass highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(boxX + radius, boxY + 5);
+  ctx.lineTo(boxX + boxW - radius, boxY + 5);
+  ctx.stroke();
+
+  // Pointer triangle at bottom center
+  const tipX = w * 0.5;
+  const baseY = boxY + boxH - 1;
+  ctx.fillStyle = isLiveAccent ? 'rgba(12, 32, 29, 0.96)' : 'rgba(30, 23, 16, 0.96)';
+  ctx.beginPath();
+  ctx.moveTo(tipX - 14, baseY - 2);
+  ctx.lineTo(tipX + 14, baseY - 2);
+  ctx.lineTo(tipX, h - 7);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = borderHex;
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(tipX - 13, baseY + 1);
+  ctx.lineTo(tipX, h - 7);
+  ctx.lineTo(tipX + 13, baseY + 1);
+  ctx.stroke();
+
+  // Crisp 1-2 line Burmese / EN / JP typography (generous line-height >= 1.75 for zero clipping)
+  const maxTextW = boxW - 44;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = isLiveAccent ? '#F2FFF9' : '#FFF7E8';
+
+  ctx.font = '700 28px "MM Padauk", "Plus Jakarta Sans", "Noto Sans JP", sans-serif';
+  if (ctx.measureText(text).width <= maxTextW) {
+    ctx.fillText(text, w * 0.5, boxY + boxH * 0.5 + 1, maxTextW);
+    return;
+  }
+
+  ctx.font = '700 24px "MM Padauk", "Plus Jakarta Sans", "Noto Sans JP", sans-serif';
+  const lines = wrapBubbleLines(ctx, text, maxTextW, 2);
+  if (lines.length === 1) {
+    ctx.fillText(lines[0], w * 0.5, boxY + boxH * 0.5 + 1, maxTextW);
+  } else {
+    ctx.fillText(lines[0], w * 0.5, boxY + 40, maxTextW);
+    ctx.fillText(lines[1], w * 0.5, boxY + 84, maxTextW);
+  }
+}
+
+export function createPlayerChatBubbleHelper(
+  parentGroup: THREE.Group,
+  isLiveAccent = true,
+): PlayerChatBubbleHandle {
+  const BASE_Y = 2.74;
+  const BASE_SCALE_X = 2.4;
+  const BASE_SCALE_Y = 0.75; // Exact 512:160 (3.2:1) aspect ratio
+  const POP_IN_SEC = 0.22;
+  const HOLD_SEC = 6.5;
+  const FADE_OUT_SEC = 0.55;
+  const TOTAL_SEC = HOLD_SEC + FADE_OUT_SEC;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(0, BASE_Y, 0);
+  sprite.scale.set(BASE_SCALE_X, BASE_SCALE_Y, 1);
+  sprite.visible = false;
+  sprite.renderOrder = 20;
+  sprite.raycast = () => {};
+  parentGroup.add(sprite);
+
+  let active = false;
+  let elapsed = 0;
+  let disposed = false;
+
+  return {
+    showMessage(text: string) {
+      if (disposed) return;
+      const clean = sanitizeBubbleText(text);
+      if (!clean) return;
+      drawChatBubbleCanvas(canvas, clean, isLiveAccent);
+      tex.needsUpdate = true;
+      active = true;
+      elapsed = 0;
+      sprite.visible = true;
+      mat.opacity = 1;
+      sprite.position.y = BASE_Y;
+      sprite.scale.set(BASE_SCALE_X * 0.35, BASE_SCALE_Y * 0.35, 1);
+    },
+    update(dt: number) {
+      if (disposed || !active) return;
+      elapsed += Math.max(0, Math.min(dt, 0.1));
+      if (elapsed >= TOTAL_SEC) {
+        active = false;
+        sprite.visible = false;
+        mat.opacity = 0;
+        return;
+      }
+
+      let scaleMul = 1;
+      let alpha = 1;
+      let liftY = Math.sin(elapsed * 3.0) * 0.025;
+
+      if (elapsed < POP_IN_SEC) {
+        const p = elapsed / POP_IN_SEC;
+        // Crisp overshoot pop-in curve: 0.35 -> 1.08 -> 1.0
+        scaleMul = p < 0.7 ? 0.35 + (p / 0.7) * 0.73 : 1.08 - ((p - 0.7) / 0.3) * 0.08;
+        alpha = Math.min(1, p * 2.5);
+      } else if (elapsed > HOLD_SEC) {
+        const fp = (elapsed - HOLD_SEC) / FADE_OUT_SEC;
+        alpha = Math.max(0, 1 - fp);
+        scaleMul = 1 - fp * 0.08;
+        liftY += fp * 0.12;
+      }
+
+      mat.opacity = alpha;
+      sprite.position.y = BASE_Y + liftY;
+      sprite.scale.set(BASE_SCALE_X * scaleMul, BASE_SCALE_Y * scaleMul, 1);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      active = false;
+      parentGroup.remove(sprite);
+      tex.dispose();
+      mat.dispose();
+    },
+  };
+}
+
 function createCompactBike(toonKit: ToonKit): { group: THREE.Group; geo: THREE.BufferGeometry } {
   const group = new THREE.Group();
   const v = new VoxelBuilder();
-  v.box(0, 0.27, 0.54, 0.07, 0.5, 0.5, '#252934');
-  v.box(0, 0.27, -0.46, 0.07, 0.5, 0.5, '#252934');
-  v.box(0, 0.44, 0.04, 0.08, 0.09, 0.92, '#28C295');
-  v.box(0, 0.68, 0.44, 0.08, 0.56, 0.08, '#28C295');
-  v.box(0, 0.94, 0.42, 0.54, 0.07, 0.07, '#DCE3EC');
-  v.box(0, 0.72, -0.14, 0.16, 0.08, 0.24, '#6A4228');
-  v.box(0, 0.78, 0.66, 0.34, 0.24, 0.24, '#C89848');
+  // +Z is forward matching createStudentAvatar (face/eyes on +Z, backpack on -Z)
+  v.box(0, 0.27, 0.54, 0.07, 0.5, 0.5, '#252934'); // front wheel (+Z)
+  v.box(0, 0.27, -0.46, 0.07, 0.5, 0.5, '#252934'); // rear wheel (-Z)
+  v.box(0, 0.44, 0.04, 0.08, 0.09, 0.92, '#28C295'); // main frame
+  v.box(0, 0.68, 0.44, 0.08, 0.56, 0.08, '#28C295'); // front fork/stem (+Z)
+  v.box(0, 0.94, 0.42, 0.54, 0.07, 0.07, '#DCE3EC'); // handlebars (+Z)
+  v.box(0, 0.72, -0.14, 0.16, 0.08, 0.24, '#6A4228'); // saddle (-Z)
+  v.box(0, 0.78, 0.66, 0.34, 0.24, 0.24, '#C89848'); // front basket (+Z)
   const mesh = v.mesh(toonKit, { outline: true, px: 1.3 });
   mesh.raycast = () => {};
   group.add(mesh);
@@ -426,10 +737,16 @@ interface SocialAvatarActor {
   nameplateSprite: THREE.Sprite;
   nameplateTex: THREE.CanvasTexture;
   nameplateMat: THREE.SpriteMaterial;
+  chatBubble?: PlayerChatBubbleHandle;
+  lastChatText?: string;
+  lastChatUntilMs?: number;
   liveRingGeo?: THREE.BufferGeometry;
   liveRingMat?: THREE.Material;
   curPos: THREE.Vector3;
   targetPos: THREE.Vector3;
+  prevTargetX: number;
+  prevTargetZ: number;
+  lastRawPeerYaw: number;
   velX: number;
   velZ: number;
   curYaw: number;
@@ -504,6 +821,7 @@ export class SocialMultiplayerWorld {
 
   private lastOnlineStateSig = '';
   private lastDanceSig = '';
+  private lastNearbySocialId = '';
   private danceCheckCooldown = 0;
   private hangoutScheduler = 19.0;
   private rosterRotateTimer = 62.0;
@@ -552,6 +870,15 @@ export class SocialMultiplayerWorld {
           actor.cosmetics.applyOutfit(outfitId);
         }
       },
+      onRemoteChat: (msg) => {
+        const actor = this.remoteActors.get(msg.id);
+        if (actor) {
+          actor.chatBubble?.showMessage(msg.text);
+          actor.lastChatText = msg.text;
+          actor.lastChatUntilMs = Date.now() + 7050;
+        }
+        this.callbacks.onRemoteChat?.(msg);
+      },
       onDuelEvent: (evt) => {
         if (evt.t === 'trophy') {
           const winnerActor = this.remoteActors.get(evt.winnerId);
@@ -578,6 +905,7 @@ export class SocialMultiplayerWorld {
     isCompanion: boolean;
     startX: number;
     startZ: number;
+    startYaw?: number;
     personality?: CompanionPersonality;
     seed?: number;
   }): SocialAvatarActor {
@@ -590,15 +918,20 @@ export class SocialMultiplayerWorld {
     const bike = createCompactBike(this.toonKit);
     avatar.root.add(bike.group);
 
-    const hitGeo = new THREE.BoxGeometry(1.1, 1.85, 1.1);
+    // Enlarged tap cylinder (radius 0.85, height 2.15) so mobile taps hit effortlessly!
+    const hitGeo = new THREE.CylinderGeometry(0.85, 0.85, 2.15, 10);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     const hitMesh = new THREE.Mesh(hitGeo, hitMat);
-    hitMesh.position.set(0, 0.92, 0);
+    hitMesh.position.set(0, 1.075, 0);
     hitMesh.userData.socialPlayerId = opts.id;
     avatar.root.add(hitMesh);
 
     const np = createNameplateSprite(opts.name, opts.level, opts.isPro, !opts.isCompanion);
     avatar.root.add(np.sprite);
+
+    const chatBubble = !opts.isCompanion
+      ? createPlayerChatBubbleHelper(avatar.root, true)
+      : undefined;
 
     let liveRingGeo: THREE.BufferGeometry | undefined;
     let liveRingMat: THREE.Material | undefined;
@@ -620,11 +953,15 @@ export class SocialMultiplayerWorld {
       avatar.root.add(liveRing);
     }
 
+    const seed = opts.seed ?? Math.random() * 100;
+    const initYaw =
+      opts.startYaw !== undefined ? wrapAngle(opts.startYaw) : wrapAngle((seed % 6.28) - 3.14);
+
     const sy = this.getGroundY(opts.startX, opts.startZ);
     avatar.root.position.set(opts.startX, sy, opts.startZ);
+    avatar.root.rotation.y = initYaw;
     this.rootGroup.add(avatar.root);
 
-    const seed = opts.seed ?? Math.random() * 100;
     return {
       id: opts.id,
       name: opts.name,
@@ -642,14 +979,18 @@ export class SocialMultiplayerWorld {
       nameplateSprite: np.sprite,
       nameplateTex: np.tex,
       nameplateMat: np.mat,
+      chatBubble,
       liveRingGeo,
       liveRingMat,
       curPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
       targetPos: new THREE.Vector3(opts.startX, sy, opts.startZ),
+      prevTargetX: opts.startX,
+      prevTargetZ: opts.startZ,
+      lastRawPeerYaw: initYaw,
       velX: 0,
       velZ: 0,
-      curYaw: (seed % 6.28) - 3.14,
-      targetYaw: 0,
+      curYaw: initYaw,
+      targetYaw: opts.startYaw !== undefined ? initYaw : 0,
       curSpeed: 0,
       bikeActive: false,
       town: 'town1',
@@ -690,6 +1031,7 @@ export class SocialMultiplayerWorld {
 
   private disposeActor(actor: SocialAvatarActor): void {
     this.rootGroup.remove(actor.avatar.root);
+    actor.chatBubble?.dispose();
     actor.cosmetics.dispose();
     actor.avatar.dispose();
     actor.bikeGeo.dispose();
@@ -879,8 +1221,11 @@ export class SocialMultiplayerWorld {
     const aliveIds = new Set<string>();
     for (const peer of peers) {
       aliveIds.add(peer.id);
+      const wrappedYaw = wrapAngle(peer.yaw);
       let actor = this.remoteActors.get(peer.id);
+      let isFreshSpawn = false;
       if (!actor) {
+        isFreshSpawn = true;
         actor = this.createActor({
           id: peer.id,
           name: peer.name,
@@ -890,6 +1235,7 @@ export class SocialMultiplayerWorld {
           isCompanion: false,
           startX: peer.x,
           startZ: peer.z,
+          startYaw: wrappedYaw,
         });
         this.remoteActors.set(peer.id, actor);
       } else if (actor.name !== peer.name || actor.level !== peer.level || actor.isPro !== peer.isPro) {
@@ -899,9 +1245,45 @@ export class SocialMultiplayerWorld {
         drawNameplateCanvas(actor.nameplateCanvas, peer.name, peer.level, peer.isPro, true);
         actor.nameplateTex.needsUpdate = true;
       }
+
       const gy = this.getGroundY(peer.x, peer.z);
-      actor.targetPos.set(peer.x, Math.abs(peer.y) < 0.02 ? gy : peer.y, peer.z);
-      actor.targetYaw = peer.yaw;
+      const targetY = Math.abs(peer.y) < 0.02 ? gy : peer.y;
+
+      if (isFreshSpawn) {
+        actor.curPos.set(peer.x, targetY, peer.z);
+        actor.targetPos.set(peer.x, targetY, peer.z);
+        actor.prevTargetX = peer.x;
+        actor.prevTargetZ = peer.z;
+        actor.lastRawPeerYaw = wrappedYaw;
+        actor.curYaw = wrappedYaw;
+        actor.targetYaw = wrappedYaw;
+        actor.avatar.root.position.set(peer.x, targetY + (peer.bike ? 0.16 : 0), peer.z);
+        actor.avatar.root.rotation.y = wrappedYaw;
+      } else {
+        const dx = peer.x - actor.prevTargetX;
+        const dz = peer.z - actor.prevTargetZ;
+        const disp = Math.hypot(dx, dz);
+
+        if (disp > 0.08) {
+          const moveYaw = Math.atan2(dx, dz);
+          if (peer.spd > 0.2 && Math.abs(shortestSignedAngle(wrappedYaw, moveYaw)) > 0.85) {
+            actor.targetYaw = wrapAngle(moveYaw);
+          } else {
+            actor.targetYaw = wrappedYaw;
+          }
+          actor.prevTargetX = peer.x;
+          actor.prevTargetZ = peer.z;
+          actor.lastRawPeerYaw = wrappedYaw;
+        } else if (
+          peer.spd <= 0.2 ||
+          Math.abs(shortestSignedAngle(actor.lastRawPeerYaw, wrappedYaw)) > 0.02
+        ) {
+          actor.targetYaw = wrappedYaw;
+          actor.lastRawPeerYaw = wrappedYaw;
+        }
+        actor.targetPos.set(peer.x, targetY, peer.z);
+      }
+
       actor.curSpeed = peer.spd;
       actor.bikeActive = peer.bike;
       actor.bikeGroup.visible = peer.bike;
@@ -1041,6 +1423,10 @@ export class SocialMultiplayerWorld {
         this.lastDanceSig = '';
         this.callbacks.onJoinableDanceChange?.(null);
       }
+      if (this.lastNearbySocialId !== '') {
+        this.lastNearbySocialId = '';
+        this.callbacks.onNearbySocialTargetChange?.(null);
+      }
     }
     this.emitOnlineState();
   }
@@ -1067,6 +1453,12 @@ export class SocialMultiplayerWorld {
       if (typeof playerX === 'number' && typeof playerZ === 'number') {
         this.onLocalPlayerEmote(emoteId, playerX, playerZ);
       }
+    }
+  }
+
+  public sendChat(text: string): void {
+    if (this.isOnlineTown && !this.disposed) {
+      this.client.sendChat(text);
     }
   }
 
@@ -1369,13 +1761,37 @@ export class SocialMultiplayerWorld {
 
     // 2. Smoothly interpolate real WebSocket remote players
     for (const actor of this.remoteActors.values()) {
-      actor.curPos.x = THREE.MathUtils.damp(actor.curPos.x, actor.targetPos.x, 9.5, dt);
-      actor.curPos.y = THREE.MathUtils.damp(actor.curPos.y, actor.targetPos.y, 9.5, dt);
-      actor.curPos.z = THREE.MathUtils.damp(actor.curPos.z, actor.targetPos.z, 9.5, dt);
+      const ox = actor.curPos.x;
+      const oz = actor.curPos.z;
+      const nx = THREE.MathUtils.damp(ox, actor.targetPos.x, 9.5, dt);
+      const ny = THREE.MathUtils.damp(actor.curPos.y, actor.targetPos.y, 9.5, dt);
+      const nz = THREE.MathUtils.damp(oz, actor.targetPos.z, 9.5, dt);
+      actor.curPos.set(nx, ny, nz);
 
-      let diff = actor.targetYaw - actor.curYaw;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      actor.curYaw += diff * (1 - Math.exp(-dt * 10));
+      let desiredYaw = actor.targetYaw;
+      const stepDx = nx - ox;
+      const stepDz = nz - oz;
+      const stepDisp = Math.hypot(stepDx, stepDz);
+      if (stepDisp > 0.012 && actor.curSpeed > 0.25) {
+        const stepYaw = Math.atan2(stepDx, stepDz);
+        const yawMismatch = Math.abs(shortestSignedAngle(desiredYaw, stepYaw));
+        if (yawMismatch > 0.85) {
+          desiredYaw = stepYaw;
+        } else if (yawMismatch > 0.18) {
+          desiredYaw = wrapAngle(desiredYaw + shortestSignedAngle(desiredYaw, stepYaw) * 0.35);
+        }
+      }
+
+      const diff = shortestSignedAngle(actor.curYaw, desiredYaw);
+      const turnRate = actor.curSpeed <= 0.1 ? 12.0 : 11.0;
+      actor.curYaw = wrapAngle(actor.curYaw + diff * (1 - Math.exp(-dt * turnRate)));
+
+      const visualSpeed =
+        actor.curSpeed > 0.1
+          ? actor.curSpeed
+          : dt > 0.001
+            ? Math.min(HUMAN_BIKE_SPEED, stepDisp / dt)
+            : 0;
 
       actor.avatar.root.position.set(
         actor.curPos.x,
@@ -1383,8 +1799,9 @@ export class SocialMultiplayerWorld {
         actor.curPos.z,
       );
       actor.avatar.root.rotation.y = actor.curYaw;
-      actor.avatar.update(dt, actor.bikeActive ? actor.curSpeed * 0.45 : actor.curSpeed, t);
-      actor.cosmetics.update(dt, t, actor.curSpeed);
+      actor.avatar.update(dt, actor.bikeActive ? visualSpeed * 0.45 : visualSpeed, t);
+      actor.cosmetics.update(dt, t, visualSpeed);
+      actor.chatBubble?.update(dt);
     }
 
     // 3. Schedule occasional bot-to-bot plaza hangouts/mock duels & off-screen roster rotation
@@ -1651,22 +2068,40 @@ export class SocialMultiplayerWorld {
       }
     }
 
-    // 5. Detect Nearby Joinable Neon Boombox Dance within 8.0m (~5Hz)
+    // 5. Detect Nearby Joinable Dance (8.0m) & Closest Duelable Social Player (5.2m) (~5Hz)
     this.danceCheckCooldown -= dt;
     if (this.danceCheckCooldown <= 0) {
       this.danceCheckCooldown = 0.2;
       let bestDance: JoinableDancePrompt | null = null;
       let bestDist = 8.0;
+      let bestNearby: NearbySocialPrompt | null = null;
+      let bestNearbyDist = 5.2001;
 
       const checkActor = (actor: SocialAvatarActor) => {
-        if (!actor.visible || !actor.cosmetics.isHostingJoinableDance()) return;
+        if (!actor.visible || !actor.avatar.root.visible) return;
         const d = Math.hypot(playerX - actor.curPos.x, playerZ - actor.curPos.z);
-        if (d < bestDist) {
+        if (actor.cosmetics.isHostingJoinableDance() && d < bestDist) {
           bestDist = d;
           bestDance = {
             hostId: actor.id,
             hostName: actor.name,
             emoteId: actor.cosmetics.getActiveEmoteId() ?? 'neon_boombox_dance',
+            distanceMeters: Number(d.toFixed(1)),
+          };
+        }
+        if (d < bestNearbyDist) {
+          bestNearbyDist = d;
+          bestNearby = {
+            target: {
+              id: actor.id,
+              name: actor.name,
+              level: actor.level,
+              isPro: actor.isPro,
+              outfitId: actor.cosmetics.getOutfitId(),
+              isCompanion: actor.isCompanion,
+              isDancing: actor.cosmetics.isHostingJoinableDance(),
+              activeEmoteId: actor.cosmetics.getActiveEmoteId(),
+            },
             distanceMeters: Number(d.toFixed(1)),
           };
         }
@@ -1682,26 +2117,49 @@ export class SocialMultiplayerWorld {
         this.lastDanceSig = sig;
         this.callbacks.onJoinableDanceChange?.(bestDance);
       }
+
+      const nearbyId = bestNearby ? (bestNearby as NearbySocialPrompt).target.id : '';
+      if (nearbyId !== this.lastNearbySocialId) {
+        this.lastNearbySocialId = nearbyId;
+        this.callbacks.onNearbySocialTargetChange?.(bestNearby);
+      }
     }
 
     // Lightweight QA telemetry snapshot (~2Hz, zero impact)
     this.debugExposeCooldown -= dt;
     if (this.debugExposeCooldown <= 0) {
       this.debugExposeCooldown = 0.5;
-      (window as unknown as { __kpSocialDebug?: unknown }).__kpSocialDebug = this.companions
-        .filter((c) => c.visible)
-        .map((c) => ({
-          id: c.id,
-          name: c.name,
-          x: Number(c.curPos.x.toFixed(2)),
-          z: Number(c.curPos.z.toFixed(2)),
-          spd: Number(c.curSpeed.toFixed(2)),
-          gait: c.gait,
-          bike: c.bikeActive,
-          activity: c.activity,
-          outfit: c.cosmetics.getOutfitId(),
-          emote: c.cosmetics.getActiveEmoteId(),
-        }));
+      const nowMs = Date.now();
+      (window as unknown as { __kpSocialDebug?: unknown; __kpRemotePeersDebug?: unknown }).__kpSocialDebug =
+        this.companions
+          .filter((c) => c.visible)
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            x: Number(c.curPos.x.toFixed(2)),
+            z: Number(c.curPos.z.toFixed(2)),
+            spd: Number(c.curSpeed.toFixed(2)),
+            gait: c.gait,
+            bike: c.bikeActive,
+            activity: c.activity,
+            outfit: c.cosmetics.getOutfitId(),
+            emote: c.cosmetics.getActiveEmoteId(),
+          }));
+      (window as unknown as { __kpRemotePeersDebug?: unknown }).__kpRemotePeersDebug = Array.from(
+        this.remoteActors.values(),
+      ).map((r) => ({
+        id: r.id,
+        name: r.name,
+        x: Number(r.curPos.x.toFixed(2)),
+        z: Number(r.curPos.z.toFixed(2)),
+        curYaw: Number(r.curYaw.toFixed(3)),
+        targetYaw: Number(r.targetYaw.toFixed(3)),
+        rootRotY: Number(r.avatar.root.rotation.y.toFixed(3)),
+        spd: Number(r.curSpeed.toFixed(2)),
+        bike: r.bikeActive,
+        chatVisible: Boolean(r.lastChatUntilMs && r.lastChatUntilMs > nowMs),
+        lastChatText: r.lastChatText ?? '',
+      }));
     }
   }
 

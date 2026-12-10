@@ -67,11 +67,20 @@ export type DuelEvent =
       winnerId: string;
     };
 
+export interface ChatMessageEvent {
+  id: string;
+  name: string;
+  text: string;
+  ts: number;
+  isSelf?: boolean;
+}
+
 export interface MultiplayerClientCallbacks {
   onStatusChange?: (status: MultiplayerStatus, roomCode: string, peerCount: number) => void;
   onPeersChange?: (peers: RemotePlayerState[]) => void;
   onRemoteEmote?: (playerId: string, emoteId: string) => void;
   onRemoteOutfit?: (playerId: string, outfitId: string) => void;
+  onRemoteChat?: (msg: ChatMessageEvent) => void;
   onDuelEvent?: (evt: DuelEvent) => void;
 }
 
@@ -106,6 +115,12 @@ export function buildRoomShareUrl(roomCode: string): string {
   }
 }
 
+function normalizeYaw(raw: number, fallback = 0): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.atan2(Math.sin(n), Math.cos(n));
+}
+
 function shortestAngleDiff(a: number, b: number): number {
   let d = (a - b) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
@@ -115,6 +130,15 @@ function shortestAngleDiff(a: number, b: number): number {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function sanitizeChatText(raw: string): string {
+  return String(raw || '')
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/gu, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .normalize('NFC')
+    .trim()
+    .slice(0, 120);
 }
 
 const MOVE_MIN_INTERVAL_MS = 125; // max 8 Hz
@@ -178,7 +202,10 @@ export class MultiplayerClient {
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING);
 
-    this.selfInfo = { ...selfInfo };
+    this.selfInfo = {
+      ...selfInfo,
+      yaw: selfInfo.yaw !== undefined ? normalizeYaw(selfInfo.yaw) : undefined,
+    };
     if (sameRoomAndActive) {
       this.sendOutfit(selfInfo.outfitId);
       return;
@@ -212,7 +239,11 @@ export class MultiplayerClient {
   updateSelfInfo(partial: Partial<MultiplayerSelfInfo>): void {
     if (!this.selfInfo) return;
     const prev = this.selfInfo;
-    const next: MultiplayerSelfInfo = { ...prev, ...partial };
+    const next: MultiplayerSelfInfo = {
+      ...prev,
+      ...partial,
+      yaw: partial.yaw !== undefined ? normalizeYaw(partial.yaw) : prev.yaw,
+    };
     this.selfInfo = next;
 
     const identityChanged =
@@ -237,11 +268,12 @@ export class MultiplayerClient {
     bike: boolean,
     town: string,
   ): void {
+    const normYaw = normalizeYaw(yaw);
     if (this.selfInfo) {
       this.selfInfo.x = x;
       this.selfInfo.y = y;
       this.selfInfo.z = z;
-      this.selfInfo.yaw = yaw;
+      this.selfInfo.yaw = normYaw;
       this.selfInfo.town = town;
     }
     if (!this.isConnected()) return;
@@ -253,7 +285,7 @@ export class MultiplayerClient {
     const dist = firstSend
       ? Infinity
       : Math.hypot(x - this.lastSentX, y - this.lastSentY, z - this.lastSentZ);
-    const yawDelta = firstSend ? Infinity : shortestAngleDiff(yaw, this.lastSentYaw);
+    const yawDelta = firstSend ? Infinity : shortestAngleDiff(normYaw, this.lastSentYaw);
     const stateChanged = bike !== this.lastSentBike || town !== this.lastSentTown;
     const justStopped = this.lastSentSpd > 0.05 && spd <= 0.05;
 
@@ -271,7 +303,7 @@ export class MultiplayerClient {
     this.lastSentX = x;
     this.lastSentY = y;
     this.lastSentZ = z;
-    this.lastSentYaw = yaw;
+    this.lastSentYaw = normYaw;
     this.lastSentSpd = spd;
     this.lastSentBike = bike;
     this.lastSentTown = town;
@@ -281,11 +313,17 @@ export class MultiplayerClient {
       x: round2(x),
       y: round2(y),
       z: round2(z),
-      yaw: round2(yaw),
+      yaw: round2(normYaw),
       spd: round2(spd),
       bike: Boolean(bike),
       town,
     });
+  }
+
+  sendChat(text: string): void {
+    const clean = sanitizeChatText(text);
+    if (!clean) return;
+    this.sendJson({ t: 'chat', text: clean });
   }
 
   sendEmote(emoteId: string): void {
@@ -390,7 +428,7 @@ export class MultiplayerClient {
       x: round2(this.selfInfo.x ?? 0),
       y: round2(this.selfInfo.y ?? 0),
       z: round2(this.selfInfo.z ?? 24),
-      yaw: round2(this.selfInfo.yaw ?? 0),
+      yaw: round2(normalizeYaw(this.selfInfo.yaw ?? 0)),
       town: this.selfInfo.town ?? 'town1',
     });
   }
@@ -402,7 +440,7 @@ export class MultiplayerClient {
       x: round2(this.selfInfo.x ?? 0),
       y: round2(this.selfInfo.y ?? 0),
       z: round2(this.selfInfo.z ?? 24),
-      yaw: round2(this.selfInfo.yaw ?? 0),
+      yaw: round2(normalizeYaw(this.selfInfo.yaw ?? 0)),
       spd: 0,
       bike: Boolean(this.lastSentBike),
       town: this.selfInfo.town ?? 'town1',
@@ -462,13 +500,36 @@ export class MultiplayerClient {
         existing.x = Number(msg.x ?? existing.x);
         existing.y = Number(msg.y ?? existing.y);
         existing.z = Number(msg.z ?? existing.z);
-        existing.yaw = Number(msg.yaw ?? existing.yaw);
+        existing.yaw = normalizeYaw(Number(msg.yaw ?? existing.yaw), existing.yaw);
         existing.spd = Number(msg.spd ?? 0);
         existing.bike = Boolean(msg.bike);
         existing.town = String(msg.town ?? existing.town);
         existing.lastSeenMs = now;
         this.callbacks.onPeersChange?.(this.getPeers());
       }
+      return;
+    }
+
+    if (type === 'chat') {
+      const id = String(msg.id || '');
+      if (!id || id === selfId) return;
+      const text = sanitizeChatText(String(msg.text || ''));
+      if (!text) return;
+      const existing = this.peers.get(id);
+      const name = String(msg.name || existing?.name || 'Kyoto Trainee')
+        .normalize('NFC')
+        .slice(0, 32);
+      const ts = Number.isFinite(Number(msg.ts)) && Number(msg.ts) > 0 ? Number(msg.ts) : now;
+      if (existing) {
+        existing.lastSeenMs = now;
+      }
+      this.callbacks.onRemoteChat?.({
+        id,
+        name,
+        text,
+        ts,
+        isSelf: false,
+      });
       return;
     }
 
@@ -559,7 +620,7 @@ export class MultiplayerClient {
       x: Number(raw.x || 0),
       y: Number(raw.y || 0),
       z: Number(raw.z || 24),
-      yaw: Number(raw.yaw || 0),
+      yaw: normalizeYaw(Number(raw.yaw ?? 0), 0),
       spd: Number(raw.spd || 0),
       bike: Boolean(raw.bike),
       town: String(raw.town || 'town1'),

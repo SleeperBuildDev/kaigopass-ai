@@ -99,6 +99,8 @@ import {
   type EmoteCommand,
   type TrophyCommand,
   type DuelOutboundCommand,
+  type ChatMessageEvent,
+  type NearbySocialPrompt,
 } from './components/KaigoWorld3D';
 import type { NpcProfile } from './components/kaigoNpcs';
 import {
@@ -158,6 +160,14 @@ import {
 } from './openworld/deviceTier';
 import type { InteriorScrollDef } from './openworld/interiorEngine';
 import { playOpenWorldVoice, stopOpenWorldVoice } from './openworld/openWorldAudio';
+import {
+  OpenWorldFirstTimeTutorial,
+  VpnMultiplayerWarningModal,
+  isOpenWorldTutorialDone,
+  isVpnWarnSkipped,
+  markOpenWorldTutorialDone,
+  setVpnWarnSkipped,
+} from './components/OpenWorldTutorial';
 import { InstallSheet } from './components/InstallSheet';
 import { AuthModal } from './components/AuthModal';
 import { ExamSimulator, EXAM_SECTORS } from './components/ExamSimulator';
@@ -294,6 +304,8 @@ interface ToastNotice {
   titleEn?: string;
 }
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 function loadUnitScores(): Record<string, number> {
   try {
     const raw = localStorage.getItem('kp_unit_scores_v1');
@@ -424,6 +436,17 @@ export default function App() {
   const [nearbyBoutique, setNearbyBoutique] = useState(false);
   const [nearbyLeaderboard, setNearbyLeaderboard] = useState(false);
   const [nearbyJoinableDance, setNearbyJoinableDance] = useState<JoinableDancePrompt | null>(null);
+  const [nearbySocialTarget, setNearbySocialTarget] = useState<NearbySocialPrompt | null>(null);
+  // Pre-Town-1 VPN Warning, Interactive First-Time Tutorial & Live Multiplayer Chat
+  const [vpnWarnAcknowledged, setVpnWarnAcknowledged] = useState<boolean>(() => isVpnWarnSkipped());
+  const [vpnWarningOpen, setVpnWarningOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const tutorialAutoTriggeredRef = useRef<boolean>(isOpenWorldTutorialDone());
+  const [chatMessages, setChatMessages] = useState<ChatMessageEvent[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
   const [boutiqueOpen, setBoutiqueOpen] = useState(false);
   const [boutiqueInitialTab, setBoutiqueInitialTab] = useState<BoutiqueTab>('outfits');
   const [previewOutfitId, setPreviewOutfitId] = useState<string | null>(null);
@@ -491,8 +514,8 @@ export default function App() {
     return s;
   }, [owProgress.collectedScrolls]);
 
-  const sendOpenWorldCmd = useCallback((cmd: Omit<OpenWorldCommand, 'seq'>) => {
-    setOpenWorldCommand((prev) => ({ ...cmd, seq: (prev?.seq || 0) + 1 }));
+  const sendOpenWorldCmd = useCallback((cmd: DistributiveOmit<OpenWorldCommand, 'seq'>) => {
+    setOpenWorldCommand((prev) => ({ ...cmd, seq: (prev?.seq || 0) + 1 }) as OpenWorldCommand);
   }, []);
 
   const allQuestions = useMemo<SSWQuestion[]>(() => {
@@ -767,6 +790,9 @@ export default function App() {
       setPreviewOutfitId(null);
       setLeaderboardOpen(false);
       setActiveDuel(null);
+      setChatOpen(false);
+      setTutorialOpen(false);
+      setVpnWarningOpen(false);
       playDoorOpen();
       earnedInsideRef.current = null;
       runIrisTransition(building, () => {
@@ -1347,6 +1373,7 @@ export default function App() {
   const handleTapSocialPlayer = useCallback((target: SocialPlayerTarget) => {
     unlockAudio();
     playNpcPop();
+    setChatOpen(false);
     const seed = Math.floor((Date.now() % 900000) + 10000);
     setRemoteDuelProgress(null);
     setActiveDuel({
@@ -1355,6 +1382,133 @@ export default function App() {
       seed,
       initialMode: 'lobby',
     });
+  }, []);
+
+  // Pre-Town-1 VPN Warning Modal handlers
+  const handleRequestEnterOpenWorld = useCallback(() => {
+    if (!vpnWarnAcknowledged) {
+      setVpnWarningOpen(true);
+      return;
+    }
+    sendOpenWorldCmd({ type: 'walk_south_to_openworld' });
+  }, [vpnWarnAcknowledged, sendOpenWorldCmd]);
+
+  const handleApproachTown1Gate = useCallback(() => {
+    if (vpnWarnAcknowledged) return;
+    setVpnWarningOpen(true);
+  }, [vpnWarnAcknowledged]);
+
+  const handleConfirmVpnEnterTown1 = useCallback(
+    (dontShowAgain: boolean) => {
+      if (dontShowAgain) {
+        setVpnWarnSkipped(true);
+      }
+      setVpnWarnAcknowledged(true);
+      setVpnWarningOpen(false);
+      sendOpenWorldCmd({ type: 'walk_south_to_openworld' });
+    },
+    [sendOpenWorldCmd],
+  );
+
+  const handleStayTown0 = useCallback(() => {
+    setVpnWarningOpen(false);
+  }, []);
+
+  // First-time interactive Open-World tutorial auto-launch (~600ms after entering Town 1)
+  const anyBlockingModalForTutorial = Boolean(
+    vpnWarningOpen ||
+      installOpen ||
+      authOpen ||
+      profileOpen ||
+      activeNpc ||
+      activeOpenNpc ||
+      activeLandmark ||
+      activeEventChallenge ||
+      activeBlockade ||
+      busMapOpen ||
+      boutiqueOpen ||
+      leaderboardOpen ||
+      activeDuel ||
+      activeInterior,
+  );
+
+  useEffect(() => {
+    if (tutorialAutoTriggeredRef.current) return;
+    if (!inOpenWorld || station !== 'home' || !hasJoinedTown || anyBlockingModalForTutorial) {
+      return;
+    }
+    if (isOpenWorldTutorialDone()) {
+      tutorialAutoTriggeredRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (tutorialAutoTriggeredRef.current) return;
+      tutorialAutoTriggeredRef.current = true;
+      setTownArrivalBanner(null);
+      setTutorialOpen(true);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [inOpenWorld, station, hasJoinedTown, anyBlockingModalForTutorial]);
+
+  const handleCloseTutorial = useCallback(() => {
+    markOpenWorldTutorialDone();
+    tutorialAutoTriggeredRef.current = true;
+    setTutorialOpen(false);
+  }, []);
+
+  const handleReplayTutorial = useCallback(() => {
+    setChatOpen(false);
+    setTownArrivalBanner(null);
+    setTutorialOpen(true);
+  }, []);
+
+  // Live Multiplayer Chat handlers (3D chat bubble + scrollable mini feed)
+  const handleRemoteChat = useCallback((msg: ChatMessageEvent) => {
+    const cleanText = String(msg.text || '')
+      .replace(/\p{Extended_Pictographic}/gu, '')
+      .normalize('NFC')
+      .trim()
+      .slice(0, 120);
+    if (!cleanText) return;
+    const normalized: ChatMessageEvent = {
+      id: msg.id,
+      name: String(msg.name || 'Kyoto Player').normalize('NFC'),
+      text: cleanText,
+      ts: msg.ts || Date.now(),
+      isSelf: false,
+    };
+    setChatMessages((prev) => [...prev, normalized].slice(-30));
+    if (!chatOpenRef.current) {
+      setUnreadChatCount((c) => Math.min(99, c + 1));
+    }
+  }, []);
+
+  const handleSendLiveChat = useCallback(
+    (rawText: string) => {
+      const cleanText = rawText
+        .replace(/\p{Extended_Pictographic}/gu, '')
+        .normalize('NFC')
+        .trim()
+        .slice(0, 120);
+      if (!cleanText) return;
+      const selfMsg: ChatMessageEvent = {
+        id: playerIdentity.id,
+        name: playerDisplayName,
+        text: cleanText,
+        ts: Date.now(),
+        isSelf: true,
+      };
+      setChatMessages((prev) => [...prev, selfMsg].slice(-30));
+      sendOpenWorldCmd({ type: 'send_chat', text: cleanText });
+    },
+    [playerIdentity.id, playerDisplayName, sendOpenWorldCmd],
+  );
+
+  const handleToggleChat = useCallback((open: boolean) => {
+    setChatOpen(open);
+    if (open) {
+      setUnreadChatCount(0);
+    }
   }, []);
 
   const handleIncomingDuelEvent = useCallback(
@@ -1574,9 +1728,11 @@ export default function App() {
           effectSignal={effectSignal}
           walkCommand={walkCommand}
           openWorldCommand={openWorldCommand}
+          vpnWarningAcknowledged={vpnWarnAcknowledged}
           interactive={
             station === 'home' &&
             hasJoinedTown &&
+            !vpnWarningOpen &&
             !installOpen &&
             !authOpen &&
             !profileOpen &&
@@ -1617,6 +1773,9 @@ export default function App() {
           onNearbyBoutiqueChange={setNearbyBoutique}
           onNearbyLeaderboardChange={setNearbyLeaderboard}
           onNearbyJoinableDanceChange={setNearbyJoinableDance}
+          onNearbySocialTargetChange={setNearbySocialTarget}
+          onRemoteChat={handleRemoteChat}
+          onApproachTown1Gate={handleApproachTown1Gate}
           onTapSocialPlayer={handleTapSocialPlayer}
           onIncomingDuelEvent={handleIncomingDuelEvent}
           onNearbyOpenDoorChange={setNearbyOpenDoor}
@@ -2372,7 +2531,7 @@ export default function App() {
           )}
 
           {/* 4. Bottom Town 0 Walk Dock (hidden in Open World, 3D Interiors, GTA mode, or when dialogs are open) */}
-          {hasJoinedTown && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && (
+          {hasJoinedTown && !vpnWarningOpen && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
@@ -2450,6 +2609,7 @@ export default function App() {
               nearbyBoutique={nearbyBoutique}
               nearbyLeaderboard={nearbyLeaderboard}
               nearbyJoinableDance={nearbyJoinableDance}
+              nearbySocialTarget={nearbySocialTarget}
               incomingDuelInvite={
                 incomingDuelInvite
                   ? {
@@ -2459,7 +2619,10 @@ export default function App() {
                     }
                   : null
               }
-              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel)}
+              chatMessages={chatMessages}
+              unreadChatCount={unreadChatCount}
+              chatOpen={chatOpen}
+              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel) || vpnWarningOpen}
               nearbyOpenDoor={nearbyOpenDoor}
               nearbyOpenNpc={nearbyOpenNpc}
               nearbyLandmark={nearbyLandmark}
@@ -2514,9 +2677,27 @@ export default function App() {
               onToggleBusMap={setBusMapOpen}
               onFastTravelTown={(townId) => sendOpenWorldCmd({ type: 'fast_travel', townId })}
               onSelectLockedTown={(blk) => setActiveBlockade(blk)}
-              onWalkSouthToOpenWorld={() => sendOpenWorldCmd({ type: 'walk_south_to_openworld' })}
+              onWalkSouthToOpenWorld={handleRequestEnterOpenWorld}
+              onToggleChat={handleToggleChat}
+              onSendChat={handleSendLiveChat}
+              onChallengeNearbySocial={handleTapSocialPlayer}
+              onOpenTutorial={handleReplayTutorial}
             />
           )}
+
+          {/* 6. Pre-Town-1 VPN Multiplayer Warning Modal & First-Time Interactive Open-World Tutorial */}
+          <VpnMultiplayerWarningModal
+            lang={lang}
+            open={vpnWarningOpen}
+            onEnterTown1={handleConfirmVpnEnterTown1}
+            onStayTown0={handleStayTown0}
+          />
+
+          <OpenWorldFirstTimeTutorial
+            lang={lang}
+            open={tutorialOpen && inOpenWorld && !activeInterior}
+            onClose={handleCloseTutorial}
+          />
         </>
       )}
 

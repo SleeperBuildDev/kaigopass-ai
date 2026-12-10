@@ -19,16 +19,19 @@ import {
   Eye,
   Footprints,
   Gem,
+  HelpCircle,
   Layers,
   Lock,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Mic,
   MicOff,
   Music,
   Navigation,
   RefreshCw,
   ScrollText,
+  Send,
   ShieldAlert,
   Shirt,
   Smile,
@@ -77,6 +80,11 @@ import {
   normalizeRoomCode,
   type MultiplayerStatus,
 } from '../openworld/multiplayerClient';
+import type {
+  ChatMessageEvent,
+  NearbySocialPrompt,
+  SocialPlayerTarget,
+} from '../openworld/ambientCompanions';
 import {
   SITUATION_QUESTS,
   getNpcById,
@@ -300,7 +308,11 @@ export interface OpenWorldHudProps {
   nearbyBoutique: boolean;
   nearbyLeaderboard: boolean;
   nearbyJoinableDance: HudJoinableDancePrompt | null;
+  nearbySocialTarget?: NearbySocialPrompt | null;
   incomingDuelInvite?: IncomingDuelBanner | null;
+  chatMessages?: readonly ChatMessageEvent[];
+  unreadChatCount?: number;
+  chatOpen?: boolean;
   externalModalOpen?: boolean;
   // Contextual world detections
   nearbyOpenDoor: BuildingDoorDef | null;
@@ -348,6 +360,10 @@ export interface OpenWorldHudProps {
   onFastTravelTown: (townId: TownId) => void;
   onSelectLockedTown: (blockade: ProBlockadeDef) => void;
   onWalkSouthToOpenWorld?: () => void;
+  onToggleChat?: (open: boolean) => void;
+  onSendChat?: (text: string) => void;
+  onChallengeNearbySocial?: (target: SocialPlayerTarget) => void;
+  onOpenTutorial?: () => void;
 }
 
 const PORTRAIT_CACHE = new Map<string, string>();
@@ -413,6 +429,14 @@ const BUS_DISTRICT_HIGHLIGHTS: Readonly<Record<TownId, { my: string; en: string 
   },
 };
 
+const QUICK_CHAT_CHIPS: readonly string[] = [
+  'မင်္ဂလာပါ!',
+  '1v1 ပြိုင်မလား?',
+  'ဒီဘက်လာခဲ့!',
+  'အတူကကြမယ်!',
+  'よろしくお願いします！',
+];
+
 export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   lang,
   isPro,
@@ -431,7 +455,11 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   nearbyBoutique,
   nearbyLeaderboard,
   nearbyJoinableDance,
+  nearbySocialTarget = null,
   incomingDuelInvite = null,
+  chatMessages = [],
+  unreadChatCount = 0,
+  chatOpen = false,
   externalModalOpen = false,
   nearbyOpenDoor,
   nearbyOpenNpc,
@@ -476,6 +504,10 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   onFastTravelTown,
   onSelectLockedTown,
   onWalkSouthToOpenWorld,
+  onToggleChat,
+  onSendChat,
+  onChallengeNearbySocial,
+  onOpenTutorial,
 }) => {
   const isMy = lang === 'my';
   const townMeta = TOWN_MAP[currentTown];
@@ -501,11 +533,13 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   // Discovery Landmark Stamp modal state
   const [landmarkJustCollected, setLandmarkJustCollected] = useState(false);
 
-  // Phase 2 Emote Wheel & Friend Room Code Modal state
+  // Phase 2 Emote Wheel, Live Chat & Friend Room Code Modal state
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [roomDraft, setRoomDraft] = useState(roomCode);
   const [copiedRoomLink, setCopiedRoomLink] = useState(false);
+  const [chatDraft, setChatDraft] = useState('');
+  const chatFeedEndRef = useRef<HTMLDivElement | null>(null);
 
   const ownedEmoteList = useMemo(
     () => EMOTE_CATALOG.filter((e) => isEmoteOwned(e.id, progress.ownedEmotes, isPro)),
@@ -516,12 +550,22 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     setRoomDraft(roomCode);
   }, [roomCode]);
 
-  // Close emote wheel cleanly if player enters interior or opens a modal
+  // Auto-scroll Live Chat feed to newest message when drawer opens or new message arrives
+  useEffect(() => {
+    if (chatOpen) {
+      chatFeedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [chatOpen, chatMessages.length]);
+
+  // Close emote wheel & live chat cleanly if player enters interior or opens a modal
   useEffect(() => {
     if (activeInterior || externalModalOpen || !inOpenWorld) {
       setEmoteWheelOpen(false);
+      if (chatOpen) {
+        onToggleChat?.(false);
+      }
     }
-  }, [activeInterior, externalModalOpen, inOpenWorld]);
+  }, [activeInterior, externalModalOpen, inOpenWorld, chatOpen, onToggleChat]);
 
   const activeQuest = useMemo<SituationQuestDef | null>(() => {
     if (!activeOpenNpc?.questId) return null;
@@ -596,7 +640,8 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       !busMapOpen &&
       !activeLandmark &&
       !roomModalOpen &&
-      !emoteWheelOpen
+      !emoteWheelOpen &&
+      !chatOpen
     ) {
       return;
     }
@@ -604,6 +649,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       if (e.key !== 'Escape') return;
       stopOpenWorldVoice();
       if (roomModalOpen) setRoomModalOpen(false);
+      else if (chatOpen) onToggleChat?.(false);
       else if (emoteWheelOpen) setEmoteWheelOpen(false);
       else if (activeLandmark) onCloseLandmark();
       else if (activeOpenNpc) onCloseOpenNpc();
@@ -615,12 +661,14 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [
     roomModalOpen,
+    chatOpen,
     emoteWheelOpen,
     activeLandmark,
     activeOpenNpc,
     activeEventChallenge,
     activeBlockade,
     busMapOpen,
+    onToggleChat,
     onCloseLandmark,
     onCloseOpenNpc,
     onCloseEventChallenge,
@@ -859,8 +907,8 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       title={graphicsTooltip}
       aria-label="Cycle view distance and graphics quality"
       className={`${
-        compactTopLeft ? 'h-7 px-2.5 rounded-xl text-[10px]' : 'h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl text-[10px] sm:text-[11px]'
-      } sm:backdrop-blur-md border shadow-lg flex items-center gap-1.5 font-extrabold font-latin cursor-pointer transition active:scale-95 ${
+        compactTopLeft ? 'h-7 px-2.5 rounded-xl text-[10px]' : 'h-8 px-2 sm:h-9 sm:px-3 rounded-xl text-[10px] sm:text-[11px]'
+      } sm:backdrop-blur-md border shadow-lg flex items-center gap-1 sm:gap-1.5 font-extrabold font-latin cursor-pointer transition active:scale-95 ${
         graphicsMode === 'auto'
           ? 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#D8DCE6] border-white/14'
           : resolvedQualityTier === 'ultra'
@@ -1008,56 +1056,77 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           data-testid="openworld-town-badge"
           className="fixed top-[60px] left-2.5 z-30 max-w-[calc(100vw-96px)] flex flex-col items-start gap-1.5 pointer-events-none no-print"
         >
-          <button
-            type="button"
-            onClick={() => {
-              playClick();
-              onToggleBusMap(true);
-            }}
-            className="pointer-events-auto rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition max-w-full"
-          >
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: townMeta.accentHex }}
-            />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`text-[11px] sm:text-xs font-bold text-[#F5F2EC] truncate ${
-                    isMy ? 'font-my-heading' : ''
-                  }`}
-                >
-                  {isMy ? townMeta.nameMy : townMeta.nameEn}
-                </span>
-                <span className="hidden sm:inline font-jp text-[10px] font-semibold text-[#F0B44C] shrink-0">
-                  {townMeta.nameJp}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-[10px] font-bold font-latin text-[#A1A6B4]">
-                <span className="inline-flex items-center gap-0.5 text-[#F0B44C]">
-                  <Coins className="w-3 h-3" strokeWidth={2.2} />
-                  ¥{progress.yen.toLocaleString()}
-                </span>
-                <span className="inline-flex items-center gap-0.5 text-[#28C295]">
-                  <CheckCircle2 className="w-3 h-3" strokeWidth={2.2} />
-                  {completedQuestCount}/{SITUATION_QUESTS.length}
-                </span>
-                <span className="inline-flex items-center gap-0.5 text-[#F0B44C]">
-                  <Stamp className="w-3 h-3" strokeWidth={2.2} />
-                  {collectedLandmarkCount}/{DISCOVERY_LANDMARKS.length}
-                </span>
-                {collectedScrollCount > 0 && (
-                  <span className="inline-flex items-center gap-0.5 text-[#38BDF8]">
-                    <ScrollText className="w-3 h-3" strokeWidth={2.2} />
-                    {collectedScrollCount}
+          {/* Row 1: Town Badge + Compact '?' Tutorial Replay Button side-by-side (never wraps onto event banner!) */}
+          <div className="pointer-events-auto flex items-center gap-1.5 max-w-full">
+            <button
+              type="button"
+              onClick={() => {
+                playClick();
+                onToggleBusMap(true);
+              }}
+              className="rounded-2xl bg-[#12141A]/88 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 px-2.5 sm:px-3 py-1.5 shadow-lg flex items-center gap-2 text-left cursor-pointer transition min-w-0 max-w-full"
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: townMeta.accentHex }}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`text-[11px] sm:text-xs font-bold text-[#F5F2EC] truncate ${
+                      isMy ? 'font-my-heading' : ''
+                    }`}
+                  >
+                    {isMy ? townMeta.nameMy : townMeta.nameEn}
                   </span>
-                )}
+                  <span className="hidden sm:inline font-jp text-[10px] font-semibold text-[#F0B44C] shrink-0">
+                    {townMeta.nameJp}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] font-bold font-latin text-[#A1A6B4]">
+                  <span className="inline-flex items-center gap-0.5 text-[#F0B44C]">
+                    <Coins className="w-3 h-3" strokeWidth={2.2} />
+                    ¥{progress.yen.toLocaleString()}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-[#28C295]">
+                    <CheckCircle2 className="w-3 h-3" strokeWidth={2.2} />
+                    {completedQuestCount}/{SITUATION_QUESTS.length}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-[#F0B44C]">
+                    <Stamp className="w-3 h-3" strokeWidth={2.2} />
+                    {collectedLandmarkCount}/{DISCOVERY_LANDMARKS.length}
+                  </span>
+                  {collectedScrollCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[#38BDF8]">
+                      <ScrollText className="w-3 h-3" strokeWidth={2.2} />
+                      {collectedScrollCount}
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          </button>
+            </button>
 
-          {/* Compact Open-World Multiplayer + KP Gems Boutique + Sky Leaderboard Strip */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+            {onOpenTutorial && (
+              <button
+                type="button"
+                data-testid="ow-help-tutorial-btn"
+                onClick={() => {
+                  playClick();
+                  setEmoteWheelOpen(false);
+                  if (chatOpen) onToggleChat?.(false);
+                  onOpenTutorial();
+                }}
+                className="h-8 w-8 rounded-xl bg-[#151822]/94 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#F0B44C]/55 shadow-lg flex items-center justify-center text-[#F0B44C] shrink-0 cursor-pointer transition active:scale-95"
+                title={isMy ? 'ခလုတ်လမ်းညွှန် ပြန်ကြည့်ရန်' : 'Replay Controls Tutorial'}
+                aria-label={isMy ? 'ခလုတ်လမ်းညွှန် ပြန်ကြည့်ရန်' : 'Replay Controls Tutorial'}
+              >
+                <HelpCircle className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+              </button>
+            )}
+          </div>
+
+          {/* Row 2: Single-Line Open-World Multiplayer + KP Gems Boutique + Sky Leaderboard Strip */}
+          <div className="pointer-events-auto flex flex-nowrap items-center gap-1 max-w-full">
             {/* Online Status + Real Friends Count + Friend Room Code Pill */}
             <button
               type="button"
@@ -1069,7 +1138,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 }
                 setRoomModalOpen(true);
               }}
-              className={`h-7 px-2 rounded-xl bg-[#12141A]/92 hover:bg-[#1B1E27] sm:backdrop-blur-md border shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin cursor-pointer transition ${
+              className={`h-7 px-1.5 sm:px-2 rounded-xl bg-[#12141A]/92 hover:bg-[#1B1E27] sm:backdrop-blur-md border shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin cursor-pointer transition min-w-0 shrink ${
                 onlineState.status === 'connected'
                   ? 'border-[#28C295]/55 text-[#D8F5EC]'
                   : onlineState.status === 'connecting'
@@ -1098,18 +1167,18 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 strokeWidth={2.3}
               />
               {onlineState.status === 'connected' ? (
-                <span>
+                <span className="shrink-0">
                   {onlineState.realPeerCount > 0
                     ? `${onlineState.realPeerCount + 1} Live`
                     : `${Math.max(1, onlineState.totalVisibleCount)}`}
                 </span>
               ) : onlineState.status === 'connecting' ? (
-                <span>...</span>
+                <span className="shrink-0">...</span>
               ) : (
-                <span>Offline</span>
+                <span className="shrink-0">Offline</span>
               )}
-              <span className="text-[#6E7485]">|</span>
-              <span className="text-[#F0B44C]">{roomCode}</span>
+              <span className="text-[#6E7485] shrink-0">|</span>
+              <span className="text-[#F0B44C] truncate max-w-[74px] sm:max-w-none">{roomCode}</span>
             </button>
 
             {/* KP Gems & Style Boutique Pill */}
@@ -1120,7 +1189,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenBoutique('outfits');
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#38BDF8]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#7DD3FC] cursor-pointer transition"
+              className="h-7 px-1.5 sm:px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#38BDF8]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#7DD3FC] shrink-0 cursor-pointer transition"
               title={isMy ? 'ကျိုတို ဖက်ရှင်နှင့် Emote ဆိုင် ဖွင့်မည်' : 'Open Style & Emote Boutique'}
             >
               <Gem className="w-3 h-3 text-[#38BDF8] shrink-0" strokeWidth={2.3} />
@@ -1137,7 +1206,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 onOpenLeaderboard();
               }}
-              className="h-7 px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#F0B44C]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#F0B44C] cursor-pointer transition"
+              className="h-7 px-1.5 sm:px-2 rounded-xl bg-[#12141A]/88 hover:bg-[#1B1E27] sm:backdrop-blur-md border border-[#F0B44C]/45 shadow-md flex items-center gap-1 text-[10px] font-extrabold font-latin text-[#F0B44C] shrink-0 cursor-pointer transition"
               title={
                 isMy
                   ? `ကျိုတို ထိပ်တန်းစာရင်း (#${myLeaderboardRank}/${totalLeaderboardPlayers})`
@@ -1179,7 +1248,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           2. TOWN ARRIVAL CINEMATIC BANNER (3.2s transient)
          ==================================================================== */}
       {townArrivalBanner && !worldBoundaryToast && !liveEvent && !activeInterior && !anyModalOpen && (
-        <div className="fixed top-[142px] left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[90vw] no-print">
+        <div className="fixed top-[148px] left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[90vw] no-print">
           <div className="kp-toast-in px-4 py-2 rounded-2xl bg-[#12141A]/92 border border-[#F0B44C]/45 shadow-2xl sm:backdrop-blur-md text-center">
             <div className="font-jp text-[11px] font-bold text-[#F0B44C]">
               {TOWN_MAP[townArrivalBanner].nameJp}
@@ -1201,7 +1270,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             data-testid="world-boundary-toast"
             data-edge={worldBoundaryToast}
             className={`fixed left-1/2 -translate-x-1/2 z-35 pointer-events-none w-[calc(100%-24px)] max-w-[400px] no-print ${
-              liveEvent ? 'top-[214px]' : 'top-[142px]'
+              liveEvent ? 'top-[220px]' : 'top-[148px]'
             }`}
           >
             <div
@@ -1254,7 +1323,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       {liveEvent && !activeInterior && !anyModalOpen && (
         <div
           data-testid="popup-event-banner"
-          className="fixed top-[142px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[360px] pointer-events-auto no-print"
+          className="fixed top-[148px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[360px] pointer-events-auto no-print"
         >
           <div className="rounded-2xl bg-[#1B1E27]/95 sm:backdrop-blur-md border border-[#E5534B]/70 shadow-2xl px-3 py-2.5 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#E5534B]/20 text-[#E5534B] flex items-center justify-center shrink-0">
@@ -1361,20 +1430,143 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       )}
 
       {/* ====================================================================
+          3C. LIVE MULTIPLAYER CHAT DRAWER (ANCHORED CLEANLY ABOVE JOYSTICK & ACTION ROW)
+         ==================================================================== */}
+      {chatOpen && inOpenWorld && !activeInterior && !anyModalOpen && (
+        <div
+          data-testid="live-chat-drawer"
+          className="fixed inset-x-3 bottom-[220px] sm:inset-x-auto sm:right-3 sm:bottom-[208px] sm:w-[340px] z-35 pointer-events-auto rounded-2xl bg-[#151822]/96 sm:backdrop-blur-md border border-[#28C295]/50 p-2.5 shadow-2xl space-y-2 no-print"
+        >
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <MessageSquare className="w-3.5 h-3.5 text-[#28C295] shrink-0" strokeWidth={2.4} />
+              <span className={`text-[11px] font-extrabold text-[#F5F2EC] truncate ${isMy ? 'font-my-heading' : 'font-latin'}`}>
+                Live Chat (3D Bubble)
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[#28C295]/18 text-[#6EE7C8] text-[9px] font-extrabold font-latin shrink-0">
+                {roomCode}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playClick();
+                onToggleChat?.(false);
+              }}
+              aria-label="Close live chat"
+              className="w-6 h-6 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={2.3} />
+            </button>
+          </div>
+
+          {/* Compact Scrollable Mini Feed (keeps upper 3D scene & 3D chat bubbles clearly visible!) */}
+          <div className="rounded-xl bg-[#0D0F14]/95 border border-white/8 p-2 max-h-[96px] sm:max-h-[124px] min-h-[54px] overflow-y-auto space-y-1.5">
+            {chatMessages.length === 0 ? (
+              <p className={`text-[11px] text-[#8E95A6] text-center py-2.5 px-2 leading-relaxed ${isMy ? 'font-my-body' : ''}`}>
+                {isMy
+                  ? 'စာပို့လိုက်ရင် ခေါင်းပေါ်မှာ 3D Chat Bubble ပေါ်ပြီး သူငယ်ချင်းတွေ မြင်ရပါမယ်!'
+                  : 'Send a message to show a 3D chat bubble above your head!'}
+              </p>
+            ) : (
+              chatMessages.map((m, idx) => (
+                <div
+                  key={`${m.id}_${m.ts}_${idx}`}
+                  data-testid="live-chat-msg"
+                  data-is-self={m.isSelf ? 'true' : 'false'}
+                  className={`rounded-lg px-2 py-1 text-[11px] leading-snug border break-words ${
+                    m.isSelf
+                      ? 'bg-[#241E12]/90 border-[#F0B44C]/35 text-[#F5F2EC]'
+                      : 'bg-[#10241E]/90 border-[#28C295]/35 text-[#E8F8F2]'
+                  }`}
+                >
+                  <span
+                    className={`font-extrabold mr-1.5 ${
+                      m.isSelf ? 'text-[#F0B44C]' : 'text-[#28C295]'
+                    }`}
+                  >
+                    {m.name}:
+                  </span>
+                  <span className="font-my-body">{m.text}</span>
+                </div>
+              ))
+            )}
+            <div ref={chatFeedEndRef} />
+          </div>
+
+          {/* 1-Tap Quick Chat Chips */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+            {QUICK_CHAT_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => {
+                  playClick();
+                  onSendChat?.(chip);
+                }}
+                className="whitespace-nowrap px-2 py-1 rounded-full bg-[#242836] hover:bg-[#2E3342] border border-white/12 text-[10px] font-bold text-[#F5F2EC] font-my-body cursor-pointer shrink-0 transition active:scale-95"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          {/* Text Input + Send Button */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = chatDraft.trim();
+              if (!trimmed) return;
+              playClick();
+              onSendChat?.(trimmed);
+              setChatDraft('');
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              data-testid="live-chat-input"
+              value={chatDraft}
+              onChange={(e) => setChatDraft(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') {
+                  onToggleChat?.(false);
+                }
+              }}
+              maxLength={120}
+              placeholder={isMy ? 'စာတိုရိုက်ပါ... (3D Bubble)' : 'Type a chat message...'}
+              className="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-[#0D0F14] border border-white/14 text-xs text-[#F5F2EC] placeholder:text-[#7E8596] font-my-body focus:outline-none focus:border-[#28C295]"
+            />
+            <button
+              type="submit"
+              data-testid="live-chat-send-btn"
+              disabled={!chatDraft.trim()}
+              aria-label="Send chat message"
+              className="h-9 px-3 rounded-xl bg-[#28C295] hover:bg-[#32d4a5] disabled:opacity-45 disabled:cursor-not-allowed text-[#071C15] text-xs font-extrabold flex items-center justify-center gap-1 shrink-0 cursor-pointer transition active:scale-95"
+            >
+              <Send className="w-3.5 h-3.5" strokeWidth={2.4} />
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ====================================================================
           4. COMPACT RIGHT-SIDE GTA ACTION CLUSTER (NEVER OVERLAPS LEFT JOYSTICK)
          ==================================================================== */}
       {(showOpenWorldControls ||
         Boolean(nearbyLandmark) ||
         nearbyBoutique ||
         nearbyLeaderboard ||
-        Boolean(nearbyJoinableDance)) &&
+        Boolean(nearbyJoinableDance) ||
+        Boolean(nearbySocialTarget)) &&
         !anyModalOpen && (
         <div
           data-testid="gta-action-controls"
           className="fixed right-3 bottom-[96px] z-30 flex flex-col items-end gap-2 pointer-events-none no-print"
         >
           {/* Emote Wheel Popover Drawer (1-tap Owned Free/Coin/Legendary Emotes) */}
-          {emoteWheelOpen && inOpenWorld && !activeInterior && (
+          {emoteWheelOpen && !chatOpen && inOpenWorld && !activeInterior && (
             <div
               data-testid="emote-wheel-drawer"
               className="pointer-events-auto w-[252px] sm:w-[292px] rounded-2xl bg-[#141720]/96 sm:backdrop-blur-xl border border-white/15 p-2.5 shadow-2xl space-y-2"
@@ -1425,8 +1617,48 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             </div>
           )}
 
+          {/* 1-Tap 1v1 SSW Battle Pill for Nearby Real Players & Fake Player NPCs */}
+          {nearbySocialTarget && inOpenWorld && !activeInterior && !chatOpen && (
+            <button
+              type="button"
+              data-testid="nearby-duel-pill"
+              data-target-id={nearbySocialTarget.target.id}
+              data-is-companion={nearbySocialTarget.target.isCompanion ? 'true' : 'false'}
+              onClick={() => {
+                playClick();
+                onChallengeNearbySocial?.(nearbySocialTarget.target);
+              }}
+              className="pointer-events-auto max-w-[232px] sm:max-w-[288px] rounded-2xl bg-[#221C10]/96 hover:bg-[#2E2514] sm:backdrop-blur-md border-2 border-[#F0B44C] px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+            >
+              <div className="w-8 h-8 rounded-xl bg-[#F0B44C]/22 text-[#F0B44C] flex items-center justify-center shrink-0">
+                <Swords className="w-4 h-4" strokeWidth={2.4} />
+              </div>
+              <div className="min-w-0">
+                <div className={`text-xs font-extrabold text-[#F5F2EC] leading-tight truncate ${isMy ? 'font-my-heading' : ''}`}>
+                  {isMy
+                    ? `1v1 စိန်ခေါ် • ${nearbySocialTarget.target.name}`
+                    : `1v1 Duel • ${nearbySocialTarget.target.name}`}
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-bold font-latin">
+                  {!nearbySocialTarget.target.isCompanion ? (
+                    <span className="px-1.5 py-0.2 rounded bg-[#28C295]/22 text-[#6EE7C8] font-extrabold">
+                      LIVE
+                    </span>
+                  ) : (
+                    <span className="px-1.5 py-0.2 rounded bg-[#F0B44C]/22 text-[#F0B44C] font-extrabold">
+                      LV {nearbySocialTarget.target.level}
+                    </span>
+                  )}
+                  <span className="text-[#D8DCE6] truncate">
+                    {Math.max(1, Math.round(nearbySocialTarget.distanceMeters))}m • SSW Quiz
+                  </span>
+                </div>
+              </div>
+            </button>
+          )}
+
           {/* Contextual Prompt: Join Nearby Neon Boombox Dance */}
-          {nearbyJoinableDance && inOpenWorld && !activeInterior && (
+          {nearbyJoinableDance && inOpenWorld && !activeInterior && !chatOpen && (
             <button
               type="button"
               data-testid="join-dance-pill"
@@ -1451,7 +1683,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           )}
 
           {/* Contextual Prompt: Enter Town 1 Style & Emote Boutique */}
-          {nearbyBoutique && inOpenWorld && !activeInterior && (
+          {nearbyBoutique && inOpenWorld && !activeInterior && !chatOpen && (
             <button
               type="button"
               data-testid="enter-boutique-pill"
@@ -1476,7 +1708,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           )}
 
           {/* Contextual Prompt: Open Town 1 36m Sky-High Leaderboard */}
-          {nearbyLeaderboard && inOpenWorld && !activeInterior && (
+          {nearbyLeaderboard && inOpenWorld && !activeInterior && !chatOpen && (
             <button
               type="button"
               data-testid="open-leaderboard-pill"
@@ -1500,7 +1732,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             </button>
           )}
           {/* Discovery Sightseeing Landmark Prompt Pill */}
-          {nearbyLandmark && !activeInterior && (() => {
+          {nearbyLandmark && !activeInterior && !chatOpen && (() => {
             const stampCollected = Boolean(progress.collectedLandmarks[nearbyLandmark.id]);
             const borderHex = stampCollected ? '#28C295' : nearbyLandmark.accentHex;
             return (
@@ -1556,7 +1788,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           })()}
 
           {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / Live Event) */}
-          {showOpenWorldControls && contextualAction && (
+          {showOpenWorldControls && contextualAction && !chatOpen && (
             <button
               type="button"
               data-testid={`ctx-action-${contextualAction.kind}`}
@@ -1605,29 +1837,59 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             </button>
           )}
 
-          {/* Slim Utility Row: Emote Wheel (Towns 1-5) + View Distance / Graphics Quality Cycle Pill */}
+          {/* Slim Utility Row: Live Chat + Emote Wheel (Towns 1-5) + View Distance / Graphics Quality Cycle Pill */}
           {showOpenWorldControls && !activeInterior && (
             <div className="pointer-events-auto flex items-center gap-1.5">
               {inOpenWorld && (
-                <button
-                  type="button"
-                  data-testid="emote-wheel-btn"
-                  onClick={() => {
-                    playClick();
-                    setEmoteWheelOpen((open) => !open);
-                  }}
-                  className={`h-8 px-2.5 sm:h-9 sm:px-3 rounded-xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
-                    emoteWheelOpen
-                      ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
-                      : 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#F5F2EC] border-[#F0B44C]/40'
-                  }`}
-                  title={isMy ? 'Emote ဟန်ပန်များ ပြသမည်' : 'Open Quick Emote Wheel'}
-                >
-                  <Smile className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
-                  <span className={isMy ? 'font-my-heading' : 'font-latin'}>
-                    {isMy ? 'Emote' : 'Emotes'}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="live-chat-btn"
+                    onClick={() => {
+                      playClick();
+                      setEmoteWheelOpen(false);
+                      onToggleChat?.(!chatOpen);
+                    }}
+                    className={`relative h-8 px-2 sm:h-9 sm:px-3 rounded-xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
+                      chatOpen
+                        ? 'bg-[#28C295] text-[#071C15] border-[#6EE7C8]'
+                        : 'bg-[#151822]/92 hover:bg-[#1B1E27] text-[#F5F2EC] border-[#28C295]/45'
+                    }`}
+                    title={isMy ? 'Live Chat စကားပြောမည် (3D Bubble)' : 'Open Live Chat (3D Bubble)'}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                    <span className="font-latin">Chat</span>
+                    {unreadChatCount > 0 && !chatOpen && (
+                      <span
+                        data-testid="live-chat-unread-badge"
+                        className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#28C295] text-[#071C15] text-[10px] font-extrabold font-latin flex items-center justify-center ring-2 ring-[#12141A] shadow-md"
+                      >
+                        {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="emote-wheel-btn"
+                    onClick={() => {
+                      playClick();
+                      if (chatOpen) onToggleChat?.(false);
+                      setEmoteWheelOpen((open) => !open);
+                    }}
+                    className={`h-8 px-2 sm:h-9 sm:px-3 rounded-xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold cursor-pointer transition active:scale-95 ${
+                      emoteWheelOpen
+                        ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
+                        : 'bg-[#12141A]/86 hover:bg-[#1B1E27] text-[#F5F2EC] border-[#F0B44C]/40'
+                    }`}
+                    title={isMy ? 'Emote ဟန်ပန်များ ပြသမည်' : 'Open Quick Emote Wheel'}
+                  >
+                    <Smile className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                    <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                      {isMy ? 'Emote' : 'Emotes'}
+                    </span>
+                  </button>
+                </>
               )}
               {renderGraphicsCycleButton(false)}
             </div>

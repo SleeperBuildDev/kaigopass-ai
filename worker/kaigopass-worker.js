@@ -1024,7 +1024,9 @@ function deterministicKeigoGrade(
 }
 
 function stripEmojis(str) {
-  return String(str || "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").trim();
+  return String(str || "")
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/gu, "")
+    .trim();
 }
 
 // ===== FREE-PLAN SQLITE DURABLE OBJECT: KYOTO MULTIPLAYER ROOM (HIBERNATION API) =====
@@ -1034,6 +1036,12 @@ function clampNum(val, min, max, fallback = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+
+function normalizeYaw(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.atan2(Math.sin(n), Math.cos(n)) * 100) / 100;
 }
 
 export class KyotoRoomDO {
@@ -1082,6 +1090,7 @@ export class KyotoRoomDO {
       spd: 0,
       bike: false,
       town: "town1",
+      lastChatAt: 0,
     });
 
     return new Response(null, { status: 101, webSocket: client });
@@ -1132,6 +1141,7 @@ export class KyotoRoomDO {
       spd: 0,
       bike: false,
       town: "town1",
+      lastChatAt: 0,
     };
 
     const type = String(msg.t || "");
@@ -1165,10 +1175,11 @@ export class KyotoRoomDO {
         x: clampNum(msg.x, -420, 420, 0),
         y: clampNum(msg.y, -10, 80, 0),
         z: clampNum(msg.z, -120, 480, 24),
-        yaw: clampNum(msg.yaw, -10, 10, 0),
+        yaw: normalizeYaw(msg.yaw, 0),
         spd: 0,
         bike: Boolean(msg.bike),
         town: cleanTown,
+        lastChatAt: Number(meta.lastChatAt || 0),
       };
       ws.serializeAttachment(nextMeta);
 
@@ -1226,7 +1237,7 @@ export class KyotoRoomDO {
       meta.x = clampNum(msg.x, -420, 420, meta.x);
       meta.y = clampNum(msg.y, -10, 80, meta.y);
       meta.z = clampNum(msg.z, -120, 480, meta.z);
-      meta.yaw = clampNum(msg.yaw, -10, 10, meta.yaw);
+      meta.yaw = normalizeYaw(msg.yaw, meta.yaw);
       meta.spd = clampNum(msg.spd, 0, 40, 0);
       meta.bike = Boolean(msg.bike);
       if (msg.town) meta.town = String(msg.town).slice(0, 16);
@@ -1242,6 +1253,28 @@ export class KyotoRoomDO {
         spd: meta.spd,
         bike: meta.bike,
         town: meta.town,
+      });
+      return;
+    }
+
+    if (type === "chat") {
+      const now = Date.now();
+      const lastChatAt = Number(meta.lastChatAt || 0);
+      if (now - lastChatAt < 500) return;
+      const cleanText = stripEmojis(String(msg.text || ""))
+        .replace(/[\r\n\t]+/g, " ")
+        .normalize("NFC")
+        .trim()
+        .slice(0, 120);
+      if (!cleanText) return;
+      meta.lastChatAt = now;
+      ws.serializeAttachment(meta);
+      this.broadcast(ws, {
+        t: "chat",
+        id: meta.id,
+        name: meta.name,
+        text: cleanText,
+        ts: now,
       });
       return;
     }

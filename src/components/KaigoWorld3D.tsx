@@ -60,8 +60,12 @@ import {
 } from '../openworld/avatarEffects';
 import {
   SocialMultiplayerWorld,
+  createPlayerChatBubbleHelper,
+  type ChatMessageEvent,
   type JoinableDancePrompt,
+  type NearbySocialPrompt,
   type OnlineMultiplayerState,
+  type PlayerChatBubbleHandle,
   type SocialPlayerIdentity,
   type SocialPlayerTarget,
 } from '../openworld/ambientCompanions';
@@ -83,6 +87,8 @@ export type {
   SocialPlayerTarget,
   JoinableDancePrompt,
   MultiplayerStatus,
+  ChatMessageEvent,
+  NearbySocialPrompt,
 };
 
 export interface EmoteCommand {
@@ -127,7 +133,8 @@ export interface OpenWorldCommand {
     | 'walk_south_to_openworld'
     | 'guide_to_event'
     | 'complete_event'
-    | 'trigger_event_now';
+    | 'trigger_event_now'
+    | 'send_chat';
   door?: BuildingDoorDef;
   floor?: number;
   townId?: TownId;
@@ -135,6 +142,7 @@ export interface OpenWorldCommand {
   z?: number;
   passed?: boolean;
   eventId?: string;
+  text?: string;
   seq: number;
 }
 
@@ -203,6 +211,10 @@ export interface KaigoWorld3DProps {
   onNearbyJoinableDanceChange?: (dance: JoinableDancePrompt | null) => void;
   onTapSocialPlayer?: (player: SocialPlayerTarget) => void;
   onIncomingDuelEvent?: (evt: DuelEvent) => void;
+  vpnWarningAcknowledged?: boolean;
+  onApproachTown1Gate?: () => void;
+  onRemoteChat?: (msg: ChatMessageEvent) => void;
+  onNearbySocialTargetChange?: (nearby: NearbySocialPrompt | null) => void;
 }
 
 // ============================================================================
@@ -252,6 +264,8 @@ const SCREEN_SAKURA_PETALS: ReadonlyArray<{
     opacity: 0.72 + (i % 3) * 0.1,
   };
 });
+
+const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 function hitsObstacle(obstacles: readonly Obstacle[], x: number, z: number, radius: number): boolean {
   for (let i = 0; i < obstacles.length; i++) {
@@ -438,7 +452,7 @@ function createTownNavigator(obstacles: readonly Obstacle[], startX: number, sta
       return heading;
     },
     set heading(h: number) {
-      heading = h;
+      heading = wrapAngle(h);
     },
     get speed() {
       return speed;
@@ -540,7 +554,7 @@ function createTownNavigator(obstacles: readonly Obstacle[], startX: number, sta
         const targetHeading = Math.atan2(vel.x, vel.y);
         let diff = targetHeading - heading;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        heading += diff * (1 - Math.exp(-dt * 14));
+        heading = wrapAngle(heading + diff * (1 - Math.exp(-dt * 14)));
       }
 
       return speed;
@@ -615,6 +629,195 @@ function createMamachariBikeMesh(toonKit: ReturnType<typeof createToonKit>): THR
   return bikeGroup;
 }
 
+interface VpnSignpostHandle {
+  group: THREE.Group;
+  frameMesh: THREE.Mesh;
+  texture: THREE.CanvasTexture;
+  redraw: () => void;
+  dispose: () => void;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawVpnSignCanvas(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // Dark Kyoto lacquer signboard panel with thin golden frame
+  drawRoundedRectPath(ctx, 6, 6, w - 12, h - 12, 22);
+  const bgGrad = ctx.createLinearGradient(0, 6, 0, h - 6);
+  bgGrad.addColorStop(0, '#1B2030');
+  bgGrad.addColorStop(1, '#121521');
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#F0B44C';
+  ctx.stroke();
+
+  // Inner thin golden hairline
+  drawRoundedRectPath(ctx, 16, 16, w - 32, h - 32, 15);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(240, 180, 76, 0.45)';
+  ctx.stroke();
+
+  // Decorative Kyoto corner gold studs
+  ctx.fillStyle = '#F0B44C';
+  for (const [cx, cy] of [
+    [30, 30],
+    [w - 30, 30],
+    [30, h - 30],
+    [w - 30, h - 30],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Top emerald multiplayer pill badge
+  drawRoundedRectPath(ctx, 52, 28, w - 104, 48, 24);
+  ctx.fillStyle = 'rgba(40, 194, 149, 0.16)';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(40, 194, 149, 0.68)';
+  ctx.stroke();
+
+  // Crisp glowing emerald live dot
+  ctx.beginPath();
+  ctx.arc(82, 52, 10, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(40, 194, 149, 0.30)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(82, 52, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#28C295';
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 21px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillStyle = '#38E0AD';
+  ctx.fillText('LIVE MULTIPLAYER • TOWN 1', w * 0.5 + 14, 53, w - 165);
+
+  // Subtle horizontal golden divider
+  ctx.beginPath();
+  ctx.moveTo(46, 98);
+  ctx.lineTo(w - 46, 98);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(240, 180, 76, 0.38)';
+  ctx.stroke();
+
+  // Main NFC Burmese VPN headline in luminous Kyoto gold (generous vertical clearance)
+  const mainLabel = 'VPN ဖွင့်ထားပါ!'.normalize('NFC');
+  ctx.font = '700 46px "MM Khyay", "MM Sanpya", "MM Padauk", sans-serif';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = '#F7CE76';
+  ctx.fillText(mainLabel, w * 0.5, 168, w - 64);
+
+  ctx.restore();
+}
+
+function createVpnWarningSignpost(toonKit: ReturnType<typeof createToonKit>): VpnSignpostHandle {
+  const group = new THREE.Group();
+  group.name = 'Town0VpnWarningSignpost';
+  // Mounted right beside Town 0 South Road (clear of |x|<=1.85 corridor, z=15.8 gate pillar, z=17.2 boulder, z=18.9 toro lantern & shrub)
+  group.position.set(2.65, 0, 17.85);
+
+  const v = new VoxelBuilder();
+  // Twin basalt plinths & cedar standing posts
+  for (const sx of [-0.56, 0.56]) {
+    v.box(sx, 0.11, 0, 0.2, 0.22, 0.2, KYOTO.stoneDark);
+    v.box(sx, 1.13, 0, 0.1, 1.82, 0.1, KYOTO.woodDark);
+  }
+  // Horizontal cedar support beams
+  v.box(0, 0.5, 0, 1.12, 0.09, 0.08, KYOTO.wood);
+  v.box(0, 1.28, 0, 1.26, 0.07, 0.1, KYOTO.wood);
+  // Dark wooden signboard backing + golden trim bars
+  v.box(0, 1.64, 0, 1.3, 0.68, 0.09, KYOTO.charred);
+  v.box(0, 1.99, 0, 1.34, 0.04, 0.11, KYOTO.gold);
+  v.box(0, 1.29, 0, 1.34, 0.04, 0.11, KYOTO.gold);
+  // Traditional Kyoto gabled dark-tiled mini-roof with golden ridge & finials
+  v.box(0, 2.05, 0, 1.42, 0.08, 0.16, KYOTO.woodDark);
+  v.box(0, 2.13, 0, 1.48, 0.09, 0.34, KYOTO.roof);
+  v.box(0, 2.21, 0, 1.42, 0.08, 0.22, KYOTO.roof);
+  v.box(0, 2.27, 0, 1.46, 0.055, 0.1, KYOTO.gold);
+  v.box(-0.74, 2.3, 0, 0.07, 0.08, 0.1, KYOTO.gold);
+  v.box(0.74, 2.3, 0, 0.07, 0.08, 0.1, KYOTO.gold);
+
+  const frameMesh = v.mesh(toonKit, { outline: true, px: 1.4 });
+  frameMesh.raycast = () => {};
+  group.add(frameMesh);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  drawVpnSignCanvas(canvas);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+
+  const faceGeo = new THREE.PlaneGeometry(1.22, 0.61);
+  const faceMat = new THREE.MeshBasicMaterial({
+    map: texture,
+    toneMapped: false,
+  });
+
+  // North face (-Z): faces players walking south from Town 0 toward Town 1
+  const northFace = new THREE.Mesh(faceGeo, faceMat);
+  northFace.position.set(0, 1.64, -0.052);
+  northFace.rotation.y = Math.PI;
+  northFace.raycast = () => {};
+  group.add(northFace);
+
+  // South face (+Z): also crisp and readable from Town 0 Bird's-Eye camera looking North!
+  const southFace = new THREE.Mesh(faceGeo, faceMat);
+  southFace.position.set(0, 1.64, 0.052);
+  southFace.raycast = () => {};
+  group.add(southFace);
+
+  return {
+    group,
+    frameMesh,
+    texture,
+    redraw: () => {
+      drawVpnSignCanvas(canvas);
+      texture.needsUpdate = true;
+    },
+    dispose: () => {
+      group.removeFromParent();
+      frameMesh.geometry.dispose();
+      faceGeo.dispose();
+      faceMat.dispose();
+      texture.dispose();
+    },
+  };
+}
+
 function clampLit(litLanterns: number | undefined, level: number): number {
   const raw = typeof litLanterns === 'number' && Number.isFinite(litLanterns) ? litLanterns : level;
   return Math.min(6, Math.max(1, Math.round(raw)));
@@ -676,6 +879,10 @@ export function KaigoWorld3D({
   onNearbyJoinableDanceChange,
   onTapSocialPlayer,
   onIncomingDuelEvent,
+  vpnWarningAcknowledged = false,
+  onApproachTown1Gate,
+  onRemoteChat,
+  onNearbySocialTargetChange,
 }: KaigoWorld3DProps) {
   const rootWrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -731,6 +938,10 @@ export function KaigoWorld3D({
   const onNearbyJoinableDanceChangeRef = useRef<typeof onNearbyJoinableDanceChange>(onNearbyJoinableDanceChange);
   const onTapSocialPlayerRef = useRef<typeof onTapSocialPlayer>(onTapSocialPlayer);
   const onIncomingDuelEventRef = useRef<typeof onIncomingDuelEvent>(onIncomingDuelEvent);
+  const vpnWarningAcknowledgedRef = useRef<boolean>(vpnWarningAcknowledged);
+  const onApproachTown1GateRef = useRef<typeof onApproachTown1Gate>(onApproachTown1Gate);
+  const onRemoteChatRef = useRef<typeof onRemoteChat>(onRemoteChat);
+  const onNearbySocialTargetChangeRef = useRef<typeof onNearbySocialTargetChange>(onNearbySocialTargetChange);
 
   const lastEffectSeqRef = useRef<number>(-1);
   const lastWalkSeqRef = useRef<number>(-1);
@@ -949,6 +1160,22 @@ export function KaigoWorld3D({
   }, [onIncomingDuelEvent]);
 
   useEffect(() => {
+    vpnWarningAcknowledgedRef.current = vpnWarningAcknowledged;
+  }, [vpnWarningAcknowledged]);
+
+  useEffect(() => {
+    onApproachTown1GateRef.current = onApproachTown1Gate;
+  }, [onApproachTown1Gate]);
+
+  useEffect(() => {
+    onRemoteChatRef.current = onRemoteChat;
+  }, [onRemoteChat]);
+
+  useEffect(() => {
+    onNearbySocialTargetChangeRef.current = onNearbySocialTargetChange;
+  }, [onNearbySocialTargetChange]);
+
+  useEffect(() => {
     playerIdentityRef.current = playerIdentity;
     syncPlayerIdentityRef.current?.();
   }, [playerIdentity]);
@@ -1081,6 +1308,8 @@ export function KaigoWorld3D({
     let owManager: OpenWorldManager | null = null;
     let interiorEngine: InteriorEngine | null = null;
     let localCosmetics: AvatarCosmeticController | null = null;
+    let localChatBubble: PlayerChatBubbleHandle | null = null;
+    let vpnSignpost: VpnSignpostHandle | null = null;
     let socialWorld: SocialMultiplayerWorld | null = null;
     let disposed = false;
 
@@ -1400,6 +1629,11 @@ export function KaigoWorld3D({
       enableSolidShadows(propsBundle.group);
       town0Group.add(propsBundle.group);
 
+      vpnSignpost = createVpnWarningSignpost(toonKit);
+      enableSolidShadows(vpnSignpost.frameMesh);
+      town0Group.add(vpnSignpost.group);
+      extraTextures.push(vpnSignpost.texture);
+
       npcsBundle = buildTownNpcs(toonKit);
       enableSolidShadows(npcsBundle.group);
       town0Group.add(npcsBundle.group);
@@ -1415,6 +1649,7 @@ export function KaigoWorld3D({
           drawBuildingSignCanvas(b.signCanvas, b.spec, langRef.current);
           b.signTexture.needsUpdate = true;
         }
+        vpnSignpost?.redraw();
       };
       refreshSignsRef.current = refreshSigns;
       if (document.fonts && document.fonts.ready) {
@@ -1539,6 +1774,12 @@ export function KaigoWorld3D({
             }
           },
           onDuelEvent: (evt) => onIncomingDuelEventRef.current?.(evt),
+          onRemoteChat: (msg) => onRemoteChatRef.current?.(msg),
+          onNearbySocialTargetChange: (nearby) => {
+            if (!interiorEngine?.isActive()) {
+              onNearbySocialTargetChangeRef.current?.(nearby);
+            }
+          },
         },
         {
           roomCode: roomCodeRef.current,
@@ -1705,6 +1946,7 @@ export function KaigoWorld3D({
         bubbleOffsetY: 2.02,
         initialOutfitId: previewOutfitIdRef.current ?? equippedOutfitIdRef.current,
       });
+      localChatBubble = createPlayerChatBubbleHelper(avatar.root, true);
       scene.add(avatar.root);
 
       syncOutfitRef.current = () => {
@@ -2296,6 +2538,7 @@ export function KaigoWorld3D({
         onNearbyBoutiqueChangeRef.current?.(false);
         onNearbyLeaderboardChangeRef.current?.(false);
         onNearbyJoinableDanceChangeRef.current?.(null);
+        onNearbySocialTargetChangeRef.current?.(null);
         const { spawnPos, spawnYaw } = interiorEngine.enterBuilding(
           door,
           1,
@@ -2310,7 +2553,7 @@ export function KaigoWorld3D({
 
         playerPos.set(spawnPos[0], spawnPos[1], spawnPos[2]);
         playerVel.set(0, 0);
-        playerHeading = spawnYaw;
+        playerHeading = wrapAngle(spawnYaw);
         gtaYaw = 0; // behind player on +Z looking North into the cozy interior!
         gtaPitch = 0.28;
         avatar.root.position.copy(playerPos);
@@ -2338,9 +2581,9 @@ export function KaigoWorld3D({
           const gy = owManager.getGroundY(res.exitPos[0], res.exitPos[2]);
           playerPos.set(res.exitPos[0], gy, res.exitPos[2]);
           playerVel.set(0, 0);
-          playerHeading = res.exitYaw;
+          playerHeading = wrapAngle(res.exitYaw);
           // Place GTA camera smoothly behind player's facing direction
-          gtaYaw = res.exitYaw + Math.PI;
+          gtaYaw = wrapAngle(res.exitYaw + Math.PI);
           gtaPitch = 0.28;
           avatar.root.position.copy(playerPos);
           avatar.root.rotation.y = playerHeading;
@@ -2357,7 +2600,7 @@ export function KaigoWorld3D({
           onNearbyOpenNpcRef.current?.(null);
           playerPos.set(res.spawnPos[0], res.spawnPos[1], res.spawnPos[2]);
           playerVel.set(0, 0);
-          playerHeading = res.spawnYaw;
+          playerHeading = wrapAngle(res.spawnYaw);
           gtaYaw = 0;
           avatar.root.position.copy(playerPos);
           avatar.root.rotation.y = playerHeading;
@@ -2385,10 +2628,10 @@ export function KaigoWorld3D({
             latchedBasis.active = false;
             playerPos.set(res.pos[0], res.pos[1], res.pos[2]);
             playerVel.set(0, 0);
-            playerHeading = res.yaw;
+            playerHeading = wrapAngle(res.yaw);
             if (targetTownId === 'town0') {
               navigator.pos.set(res.pos[0], res.pos[2]);
-              navigator.heading = res.yaw;
+              navigator.heading = playerHeading;
             } else {
               // Frame each town's signature hero landmark straight ahead on arrival!
               const arrivalYawMap: Record<Exclude<TownId, 'town0'>, number> = {
@@ -2398,8 +2641,8 @@ export function KaigoWorld3D({
                 town4: Math.PI + 0.14,
                 town5: -Math.PI * 0.5,
               };
-              gtaYaw = arrivalYawMap[targetTownId];
-              playerHeading = gtaYaw + Math.PI;
+              gtaYaw = wrapAngle(arrivalYawMap[targetTownId]);
+              playerHeading = wrapAngle(gtaYaw + Math.PI);
               gtaPitch = 0.28;
             }
             avatar.root.position.copy(playerPos);
@@ -2430,8 +2673,8 @@ export function KaigoWorld3D({
             latchedBasis.active = false;
             playerPos.set(spawnX, sy, spawnZ);
             playerVel.set(0, 0);
-            playerHeading = Math.atan2(tx - spawnX, tz - spawnZ);
-            gtaYaw = playerHeading + Math.PI;
+            playerHeading = wrapAngle(Math.atan2(tx - spawnX, tz - spawnZ));
+            gtaYaw = wrapAngle(playerHeading + Math.PI);
             gtaPitch = 0.28;
             avatar.root.position.copy(playerPos);
             avatar.root.rotation.y = playerHeading;
@@ -2481,6 +2724,12 @@ export function KaigoWorld3D({
           if (cmd.passed) fireCelebration('levelup');
         } else if (cmd.type === 'trigger_event_now') {
           owManager.triggerPopupEventNow(cmd.eventId);
+        } else if (cmd.type === 'send_chat' && typeof cmd.text === 'string') {
+          const clean = cmd.text.normalize('NFC').trim();
+          if (clean) {
+            localChatBubble?.showMessage(clean);
+            socialWorld?.sendChat(clean);
+          }
         }
       };
 
@@ -2557,7 +2806,7 @@ export function KaigoWorld3D({
 
         if (dist <= 2.15) {
           navigator.stop();
-          navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+          navigator.heading = wrapAngle(Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y));
           playerHeading = navigator.heading;
           npcsBundle.setTalkingNpc(npcId);
           onTalkNpcRef.current?.(profile);
@@ -2575,7 +2824,7 @@ export function KaigoWorld3D({
         navigator.goTo(tx, tz, (arrived) => {
           if (arrived && activeStationRef.current === 'home' && npcsBundle) {
             if (npcsBundle.getNpcPosition(npcId, npcPosVec)) {
-              navigator.heading = Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y);
+              navigator.heading = wrapAngle(Math.atan2(npcPosVec.x - navigator.pos.x, npcPosVec.z - navigator.pos.y));
               playerHeading = navigator.heading;
             }
             npcsBundle.setTalkingNpc(npcId);
@@ -2737,7 +2986,7 @@ export function KaigoWorld3D({
           if (isDragging) {
             const stepX = e.clientX - lastOrbitX;
             const stepY = e.clientY - lastOrbitY;
-            gtaYaw -= stepX * 0.0068;
+            gtaYaw = wrapAngle(gtaYaw - stepX * 0.0068);
             gtaPitch = THREE.MathUtils.clamp(gtaPitch + stepY * 0.0048, 0.14, 0.72);
             // Active GTA orbit unlatches any prior cross-camera basis so steering tracks the new view!
             latchedBasis.active = false;
@@ -2912,6 +3161,7 @@ export function KaigoWorld3D({
       let lastEventLiveFlag = false;
       let lastRenderedMs = 0;
       let slowFrameStreak = 0;
+      let lastVpnGatePromptElapsed = -10;
 
       const tickFrame = (timestamp: number) => {
         if (!timer || !renderer || !scene) return;
@@ -3050,7 +3300,7 @@ export function KaigoWorld3D({
             const th = Math.atan2(playerVel.x, playerVel.y);
             let diff = th - playerHeading;
             diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-            playerHeading += diff * (1 - Math.exp(-dt * 14));
+            playerHeading = wrapAngle(playerHeading + diff * (1 - Math.exp(-dt * 14)));
           }
 
           const intRes = interiorEngine.update(dt, elapsed, playerPos.x, playerPos.z, {
@@ -3066,7 +3316,7 @@ export function KaigoWorld3D({
               onNearbyOpenNpcRef.current?.(null);
               playerPos.set(...intRes.autoTransition.spawnPos);
               playerVel.set(0, 0);
-              playerHeading = intRes.autoTransition.spawnYaw ?? Math.PI;
+              playerHeading = wrapAngle(intRes.autoTransition.spawnYaw ?? Math.PI);
               computeDesiredCamera(true);
             }
           }
@@ -3074,9 +3324,21 @@ export function KaigoWorld3D({
         } else if (isInTown0Box(playerPos.x, playerPos.z) && navigator.isAutoWalking && !hasManualInput) {
           // Town 0 A* Auto-Walk (e.g. tapping a building, NPC, or bottom dock)
           playerSpeed = navigator.update(dt, null);
+          if (!vpnWarningAcknowledgedRef.current && navigator.pos.y >= 18.4) {
+            navigator.pos.y = 18.3;
+            navigator.vel.set(0, 0);
+            navigator.stop();
+            owAutoWaypoints = [];
+            owAutoOnArrive = null;
+            playerSpeed = 0;
+            if (elapsed - lastVpnGatePromptElapsed >= 1.2) {
+              lastVpnGatePromptElapsed = elapsed;
+              onApproachTown1GateRef.current?.();
+            }
+          }
           playerPos.set(navigator.pos.x, 0, navigator.pos.y);
           playerVel.copy(navigator.vel);
-          playerHeading = navigator.heading;
+          playerHeading = wrapAngle(navigator.heading);
         } else {
           navigator.stop();
           let desX = 0;
@@ -3111,12 +3373,33 @@ export function KaigoWorld3D({
           const curX = playerPos.x;
           const curZ = playerPos.z;
           const candX = curX + playerVel.x * dt;
-          const candZ = curZ + playerVel.y * dt;
+          let candZ = curZ + playerVel.y * dt;
+
+          // Pre-Town-1 Walk Border Intercept: pause right in front of 3D Kyoto VPN Signpost until acknowledged!
+          if (
+            curZ <= 20.4 &&
+            isInTown0Box(curX, curZ) &&
+            !vpnWarningAcknowledgedRef.current &&
+            candZ >= 18.4
+          ) {
+            candZ = 18.3;
+            if (playerVel.y > 0) playerVel.y = 0;
+            navigator.stop();
+            owAutoWaypoints = [];
+            owAutoOnArrive = null;
+            if (elapsed - lastVpnGatePromptElapsed >= 1.2) {
+              lastVpnGatePromptElapsed = elapsed;
+              onApproachTown1GateRef.current?.();
+            }
+          }
 
           if (isInTown0Box(curX, curZ) && isInTown0Box(candX, candZ)) {
             // Inside Town 0 ONLY (|x| <= 21.2, -20.5 <= z <= 20.4) with open South Road corridor (|x| <= 1.85)
             let nx = THREE.MathUtils.clamp(candX, TOWN_BOUNDS.minX, TOWN_BOUNDS.maxX);
             let nz = THREE.MathUtils.clamp(candZ, TOWN_BOUNDS.minZ, 20.4);
+            if (!vpnWarningAcknowledgedRef.current && nz >= 18.4) {
+              nz = 18.3;
+            }
             if (hitsObstacle(obstacles, nx, curZ, PLAYER_RADIUS)) {
               nx = curX;
               playerVel.x *= 0.2;
@@ -3150,7 +3433,7 @@ export function KaigoWorld3D({
             const th = Math.atan2(playerVel.x, playerVel.y);
             let diff = th - playerHeading;
             diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-            playerHeading += diff * (1 - Math.exp(-dt * 14));
+            playerHeading = wrapAngle(playerHeading + diff * (1 - Math.exp(-dt * 14)));
             navigator.heading = playerHeading;
           }
         }
@@ -3164,6 +3447,7 @@ export function KaigoWorld3D({
         avatar.root.rotation.y = playerHeading;
         avatar.update(dt, mamachariBike.visible ? playerSpeed * 0.45 : playerSpeed, elapsed);
         localCosmetics?.update(dt, elapsed, playerSpeed);
+        localChatBubble?.update(dt);
 
         if (playerSpeed > 0.28) {
           stepDistAccum += playerSpeed * dt;
@@ -3278,7 +3562,7 @@ export function KaigoWorld3D({
         const moved =
           Math.abs(playerPos.x - lastReportedX) > 0.04 ||
           Math.abs(playerPos.z - lastReportedZ) > 0.04 ||
-          Math.abs(playerHeading - lastReportedHeading) > 0.06;
+          Math.abs(wrapAngle(playerHeading - lastReportedHeading)) > 0.06;
         if (moveEmitCooldown <= 0 && (moved || Number.isNaN(lastReportedX))) {
           moveEmitCooldown = 0.06;
           lastReportedX = playerPos.x;
@@ -3316,6 +3600,7 @@ export function KaigoWorld3D({
           el.dataset.cameraPitch = gtaPitch.toFixed(3);
           el.dataset.playerX = playerPos.x.toFixed(2);
           el.dataset.playerZ = playerPos.z.toFixed(2);
+          el.dataset.playerHeading = playerHeading.toFixed(3);
           el.dataset.currentTown = currentOpenTown;
           el.dataset.interiorActive = inInterior ? '1' : '0';
           el.dataset.interiorFloor = inInterior ? String(interiorEngine?.getCurrentFloor() ?? 1) : '0';
@@ -3529,7 +3814,9 @@ export function KaigoWorld3D({
         timer.dispose();
       }
 
+      localChatBubble?.dispose();
       localCosmetics?.dispose();
+      vpnSignpost?.dispose();
       socialWorld?.dispose();
       interiorEngine?.dispose();
       owManager?.dispose();
