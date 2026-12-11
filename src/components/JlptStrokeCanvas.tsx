@@ -16,11 +16,27 @@ import type { KanjiStrokeSpec } from '../data/jlptTypes';
 import { speakJapanese } from '../lib/speech';
 import { playClick, playCorrect, playWrong } from '../lib/gameAudio';
 
+export interface StrokeCanvasGradeSummary {
+  score: number;
+  passed: boolean;
+  feedback_my: string;
+  feedback_en: string;
+  countDiff: number;
+  reversedStrokes: number[];
+  weakStrokes: number[];
+}
+
 export interface JlptStrokeCanvasProps {
   spec: KanjiStrokeSpec;
   onGraded?: (score: number, passed: boolean) => void;
+  onGradeSummary?: (summary: StrokeCanvasGradeSummary | null) => void;
+  onStrokeCountChange?: (count: number, expectedCount: number) => void;
+  gradeSignal?: number;
+  clearSignal?: number;
   showEnHints?: boolean;
   alreadyPassed?: boolean;
+  compact?: boolean;
+  hideGradeButton?: boolean;
 }
 
 type Pt = [number, number];
@@ -390,15 +406,32 @@ function drawArrowHead(
   ctx.restore();
 }
 
+function conciseMy(text: string, maxChars: number): string {
+  const clean = (text || '').trim();
+  if (clean.length <= maxChars) return clean;
+  let end = Math.max(1, maxChars - 1);
+  // Never slice in the middle of a Myanmar combining mark / virama
+  while (end > 1 && /[\u102B-\u103F\u1056-\u1059\u105E-\u1060\u1062-\u1064\u1067-\u106D\u1071-\u1074\u1082-\u108D\u108F\u109A-\u109D]/.test(clean[end])) {
+    end -= 1;
+  }
+  return `${clean.slice(0, end).trimEnd()}…`;
+}
+
 export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
   spec,
   onGraded,
+  onGradeSummary,
+  onStrokeCountChange,
+  gradeSignal = 0,
+  clearSignal = 0,
   showEnHints = false,
   alreadyPassed = false,
+  compact = false,
+  hideGradeButton = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [canvasSize, setCanvasSize] = useState(280);
+  const [canvasSize, setCanvasSize] = useState(compact ? 220 : 280);
 
   const [userStrokes, setUserStrokes] = useState<Pt[][]>([]);
   const [activeStroke, setActiveStroke] = useState<Pt[] | null>(null);
@@ -410,6 +443,8 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
   const [animProgress, setAnimProgress] = useState<number | null>(null);
 
   const [gradeResult, setGradeResult] = useState<CanvasGradeResult | null>(null);
+  const lastGradeSignalRef = useRef(gradeSignal);
+  const lastClearSignalRef = useRef(clearSignal);
 
   const refStrokes = useMemo<Pt[][]>(
     () =>
@@ -435,7 +470,18 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
     setUserStrokes([]);
     setActiveStroke(null);
     setGradeResult(null);
-  }, [spec.char, stopAnimation]);
+    lastGradeSignalRef.current = gradeSignal;
+    lastClearSignalRef.current = clearSignal;
+    onGradeSummary?.(null);
+  }, [spec.char, stopAnimation]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onStrokeCountChangeRef = useRef(onStrokeCountChange);
+  onStrokeCountChangeRef.current = onStrokeCountChange;
+
+  // Notify parent whenever drawn stroke count changes
+  useEffect(() => {
+    onStrokeCountChangeRef.current?.(userStrokes.length, refStrokes.length);
+  }, [userStrokes.length, refStrokes.length]);
 
   // Cleanup animation on unmount
   useEffect(() => {
@@ -447,25 +493,41 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
     };
   }, []);
 
-  // Measure responsive square container width (240..320px)
+  // Measure responsive square container width & viewport height
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
       const w = Math.floor(el.getBoundingClientRect().width);
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      if (compact) {
+        const capW = Math.max(168, (w > 100 ? w : vw - 48) - 4);
+        if (vw < 640) {
+          const mobileTarget = Math.min(220, Math.floor(vh * 0.3));
+          setCanvasSize(Math.max(168, Math.min(mobileTarget, capW)));
+        } else {
+          const desktopTarget = Math.min(260, Math.floor(vh * 0.33));
+          setCanvasSize(Math.max(196, Math.min(desktopTarget, capW)));
+        }
+        return;
+      }
       if (w > 120) {
         setCanvasSize(Math.max(230, Math.min(320, w)));
       }
     };
     measure();
+    window.addEventListener('resize', measure);
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(measure);
       ro.observe(el);
-      return () => ro.disconnect();
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', measure);
+      };
     }
-    window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, []);
+  }, [compact]);
 
   // Draw the entire high-DPI canvas whenever state or animation frame updates
   useEffect(() => {
@@ -727,9 +789,16 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
       stopAnimation();
     }
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without an active pointer ID
+    }
     activePointerIdRef.current = e.pointerId;
-    setGradeResult(null);
+    if (gradeResult) {
+      setGradeResult(null);
+      onGradeSummary?.(null);
+    }
     const pt = getPointerPt(e);
     setActiveStroke([pt]);
   };
@@ -758,18 +827,20 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
     playClick();
     stopAnimation();
     setGradeResult(null);
+    onGradeSummary?.(null);
     setUserStrokes((prev) => prev.slice(0, -1));
   };
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     playClick();
     stopAnimation();
     setGradeResult(null);
+    onGradeSummary?.(null);
     setUserStrokes([]);
     setActiveStroke(null);
-  };
+  }, [onGradeSummary, stopAnimation]);
 
-  const handleGrade = () => {
+  const handleGrade = useCallback(() => {
     stopAnimation();
     const result = gradeUserStrokes(spec.strokes, userStrokes);
     setGradeResult(result);
@@ -779,7 +850,219 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
       playWrong();
     }
     onGraded?.(result.score, result.passed);
-  };
+    onGradeSummary?.({
+      score: result.score,
+      passed: result.passed,
+      feedback_my: result.feedback_my,
+      feedback_en: result.feedback_en,
+      countDiff: result.countDiff,
+      reversedStrokes: result.reversedStrokes,
+      weakStrokes: result.weakStrokes,
+    });
+  }, [onGradeSummary, onGraded, spec.strokes, stopAnimation, userStrokes]);
+
+  // Allow parent Duolingo sticky bottom bar to trigger Check / Clear cleanly
+  useEffect(() => {
+    if (gradeSignal !== lastGradeSignalRef.current) {
+      lastGradeSignalRef.current = gradeSignal;
+      if (gradeSignal > 0) {
+        handleGrade();
+      }
+    }
+  }, [gradeSignal, handleGrade]);
+
+  useEffect(() => {
+    if (clearSignal !== lastClearSignalRef.current) {
+      lastClearSignalRef.current = clearSignal;
+      if (clearSignal > 0) {
+        handleClear();
+      }
+    }
+  }, [clearSignal, handleClear]);
+
+  if (compact) {
+    return (
+      <div className="w-full max-w-[440px] mx-auto rounded-[22px] bg-[#1B1E27] border border-[#2E3342] px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col items-center gap-2.5 shadow-xl">
+        {/* Compact Character Header */}
+        <div className="w-full flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#0D0F14] border border-[#2E3342] flex items-center justify-center shrink-0 relative">
+              <span className="font-jp text-2xl sm:text-3xl font-extrabold text-[#F5F2EC] leading-none">
+                {spec.char}
+              </span>
+              {(alreadyPassed || gradeResult?.passed) && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#28C295] text-[#081C15] flex items-center justify-center">
+                  <CheckCircle2 className="w-3 h-3" strokeWidth={2.6} />
+                </span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="font-my-heading text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
+                {conciseMy(spec.meaning_my, 32)}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#A1A6B4]">
+                <span className="font-jp">
+                  <strong className="text-[#28C295] font-latin mr-0.5">On:</strong>
+                  {conciseMy(spec.onyomi || '—', 10)}
+                </span>
+                <span className="font-jp">
+                  <strong className="text-[#F0B44C] font-latin mr-0.5">Kun:</strong>
+                  {conciseMy(spec.kunyomi || '—', 10)}
+                </span>
+                <span className="font-latin text-[#6E6C67] shrink-0">
+                  {refStrokes.length} str
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              playClick();
+              speakJapanese(spec.work_word_ja || spec.char, 0.85);
+            }}
+            className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+            aria-label="Play kanji audio"
+          >
+            <Volume2 className="w-4 h-4" strokeWidth={2.2} />
+          </button>
+        </div>
+
+        {/* Centered Responsive Square Touch Canvas */}
+        <div ref={containerRef} className="w-full flex justify-center">
+          <div
+            className="relative box-content rounded-2xl overflow-hidden border-2 border-[#2E3342] bg-[#0D0F14] shadow-inner"
+            style={{ width: canvasSize, height: canvasSize }}
+          >
+            <canvas
+              ref={canvasRef}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={finishPointerStroke}
+              onPointerCancel={finishPointerStroke}
+              style={{
+                width: canvasSize,
+                height: canvasSize,
+                touchAction: 'none',
+              }}
+              className="block cursor-crosshair select-none"
+            />
+            <div className="pointer-events-none absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#12141A]/85 border border-[#2E3342] text-[10px] font-bold font-latin text-[#F5F2EC]">
+              {isAnimating
+                ? 'ANIMATING'
+                : `${userStrokes.length} / ${refStrokes.length}`}
+            </div>
+            {gradeResult && (
+              <div
+                className={`pointer-events-none absolute top-1.5 right-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold font-latin border ${
+                  gradeResult.passed
+                    ? 'bg-[#132A23]/95 border-[#28C295]/60 text-[#28C295]'
+                    : 'bg-[#2D151B]/95 border-[#E5534B]/60 text-[#FF8F8C]'
+                }`}
+              >
+                {gradeResult.score}%
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Compact 1-Row Toolbar: Animate, Ghost, Undo, Clear */}
+        <div className="w-full max-w-[340px] grid grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={startStrokeAnimation}
+            className={`h-9 px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              isAnimating
+                ? 'bg-[#F0B44C] text-[#1F1504]'
+                : 'bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C]'
+            }`}
+          >
+            {isAnimating ? (
+              <Square className="w-3 h-3 shrink-0" strokeWidth={2.4} />
+            ) : (
+              <Play className="w-3 h-3 shrink-0" strokeWidth={2.4} />
+            )}
+            <span className="font-latin truncate">
+              {isAnimating ? 'Stop' : 'Animate'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playClick();
+              setShowGhost((g) => !g);
+            }}
+            className={`h-9 px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              showGhost
+                ? 'bg-[#242836] text-[#28C295] border border-[#28C295]/30'
+                : 'bg-[#0D0F14] text-[#A1A6B4] border border-[#2E3342]'
+            }`}
+          >
+            {showGhost ? (
+              <Eye className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+            ) : (
+              <EyeOff className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+            )}
+            <span className="font-latin truncate">Ghost</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={userStrokes.length === 0}
+            onClick={handleUndo}
+            className="h-9 px-1.5 rounded-xl bg-[#0D0F14] border border-[#2E3342] text-[11px] font-bold text-[#A1A6B4] hover:text-[#F5F2EC] disabled:opacity-40 flex items-center justify-center gap-1 cursor-pointer transition"
+          >
+            <Undo2 className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+            <span className="font-latin truncate">Undo</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={userStrokes.length === 0 && !gradeResult}
+            onClick={handleClear}
+            className="h-9 px-1.5 rounded-xl bg-[#0D0F14] border border-[#2E3342] text-[11px] font-bold text-[#A1A6B4] hover:text-[#FF8F8C] disabled:opacity-40 flex items-center justify-center gap-1 cursor-pointer transition"
+          >
+            <Trash2 className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+            <span className="font-latin truncate">Clear</span>
+          </button>
+        </div>
+
+        {/* Concise 1-Line Radical / Work Word Caption */}
+        <div className="w-full rounded-xl bg-[#0D0F14] border border-[#2E3342] px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-my-body text-[#A1A6B4] leading-snug">
+            <span className="text-[#F0B44C] font-semibold">
+              {conciseMy(spec.radical_my, 24)}
+            </span>
+            {spec.work_word_ja ? (
+              <>
+                <span className="mx-1.5 text-[#6E6C67]">·</span>
+                <span className="font-jp font-bold text-[#F5F2EC]">
+                  {spec.work_word_ja}
+                </span>
+                <span className="ml-1 text-[#28C295]">
+                  ({conciseMy(spec.work_word_my, 18)})
+                </span>
+              </>
+            ) : null}
+          </span>
+        </div>
+
+        {!hideGradeButton && (
+          <button
+            type="button"
+            disabled={userStrokes.length === 0}
+            onClick={handleGrade}
+            className="btn-tactile btn-jade w-full max-w-[340px] min-h-[44px] text-xs font-bold flex items-center justify-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={2.3} />
+            <span className="font-my-heading">စစ်ဆေးမယ်</span>
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-4 sm:p-5 space-y-4">
@@ -845,7 +1128,7 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
         <div className="space-y-3">
           <div ref={containerRef} className="w-full max-w-[310px] mx-auto">
             <div
-              className="relative rounded-2xl overflow-hidden border-2 border-[#2E3342] bg-[#0D0F14] shadow-inner mx-auto"
+              className="relative box-content rounded-2xl overflow-hidden border-2 border-[#2E3342] bg-[#0D0F14] shadow-inner mx-auto"
               style={{ width: canvasSize, height: canvasSize }}
             >
               <canvas
