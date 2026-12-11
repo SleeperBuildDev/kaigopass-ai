@@ -173,7 +173,16 @@ import { AuthModal } from './components/AuthModal';
 import { ExamSimulator, EXAM_SECTORS } from './components/ExamSimulator';
 import { KeigoDojo } from './components/KeigoDojo';
 import { VocabAndResume } from './components/VocabAndResume';
-import { KpayUpgrade } from './components/KpayUpgrade';
+import { KpayUpgrade, type UpgradeTrackTab } from './components/KpayUpgrade';
+import {
+  JlptAcademyModal,
+  type JlptAcademySkillTab,
+} from './components/JlptAcademyModal';
+import {
+  TOWN0_JLPT_BUILDINGS,
+  type Town0JlptBuildingMeta,
+  type Town0JlptLevel,
+} from './openworld/towns/town0JlptCampus';
 
 interface BuildingMeta {
   id: BuildingId;
@@ -480,6 +489,13 @@ export default function App() {
   const [installOpen, setInstallOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [jlptModal, setJlptModal] = useState<{
+    open: boolean;
+    level: Town0JlptLevel;
+    skill: JlptAcademySkillTab;
+  }>({ open: false, level: 'N5', skill: 'overview' });
+  const [upgradeFocusTrack, setUpgradeFocusTrack] = useState<UpgradeTrackTab>('ssw_pro');
+  const [nearbyJlptDoor, setNearbyJlptDoor] = useState<Town0JlptBuildingMeta | null>(null);
   const [deferredPrompt, setDeferredPrompt] = useState<{ prompt: () => Promise<void> } | null>(
     null,
   );
@@ -721,10 +737,10 @@ export default function App() {
     kyotoBgm.setPeriod(resolvedPeriod);
   }, [resolvedPeriod]);
 
-  // Keep BGM softer while inside study rooms or active timed exams
+  // Keep BGM softer while inside study rooms, JLPT Academy modal, or active timed exams
   useEffect(() => {
-    kyotoBgm.setQuietMode(station !== 'home' || examQuizActive);
-  }, [station, examQuizActive]);
+    kyotoBgm.setQuietMode(station !== 'home' || examQuizActive || jlptModal.open);
+  }, [station, examQuizActive, jlptModal.open]);
 
   const showToastNotice = useCallback((nextToast: Omit<ToastNotice, 'id'>, durationMs = 2400) => {
     if (toastTimerRef.current !== null) {
@@ -778,7 +794,10 @@ export default function App() {
   }, []);
 
   const handleEnterBuilding = useCallback(
-    (building: BuildingId) => {
+    (building: BuildingId, preserveUpgradeTrack = false) => {
+      if (building === 'pro' && !preserveUpgradeTrack) {
+        setUpgradeFocusTrack('ssw_pro');
+      }
       unlockAudio();
       stopOpenWorldVoice();
       setActiveOpenNpc(null);
@@ -801,6 +820,36 @@ export default function App() {
       });
     },
     [runIrisTransition],
+  );
+
+  const handleOpenJlptAcademy = useCallback(
+    (level: Town0JlptLevel = 'N5', skill: JlptAcademySkillTab = 'overview') => {
+      unlockAudio();
+      playClick();
+      stopOpenWorldVoice();
+      setActiveNpc(null);
+      setActiveOpenNpc(null);
+      setActiveLandmark(null);
+      setActiveEventChallenge(null);
+      setActiveBlockade(null);
+      setBusMapOpen(false);
+      setBoutiqueOpen(false);
+      setPreviewOutfitId(null);
+      setLeaderboardOpen(false);
+      setChatOpen(false);
+      setProfileOpen(false);
+      setJlptModal({ open: true, level, skill });
+    },
+    [],
+  );
+
+  const handleOpenUpgradeForTrack = useCallback(
+    (track: UpgradeTrackTab) => {
+      setUpgradeFocusTrack(track);
+      setJlptModal((prev) => ({ ...prev, open: false }));
+      handleEnterBuilding('pro', true);
+    },
+    [handleEnterBuilding],
   );
 
   const handleExitToTown = useCallback(() => {
@@ -1219,6 +1268,29 @@ export default function App() {
     [student?.phone, studentToken, gameState.xp],
   );
 
+  const handleJlptRewardEarned = useCallback(
+    (xp: number, coins: number) => {
+      const safeXp = Math.max(0, Math.round(xp || 0));
+      const safeCoins = Math.max(0, Math.round(coins || 0));
+      const nextXpEstimate = gameState.xp + safeXp;
+      if (safeXp > 0) {
+        handleGameEvent('correct', safeXp);
+      }
+      if (safeCoins > 0 || safeXp > 0) {
+        setOwProgress((prev) => {
+          const next: OpenWorldProgress = {
+            ...prev,
+            yen: prev.yen + safeCoins,
+          };
+          saveOpenWorldProgress(next);
+          syncRpgToServer(next, nextXpEstimate);
+          return next;
+        });
+      }
+    },
+    [gameState.xp, handleGameEvent, syncRpgToServer],
+  );
+
   const handleTriggerEmote = useCallback((emoteId: string) => {
     setEmoteCommand((prev) => ({ seq: (prev?.seq || 0) + 1, emoteId }));
   }, []);
@@ -1429,7 +1501,8 @@ export default function App() {
       boutiqueOpen ||
       leaderboardOpen ||
       activeDuel ||
-      activeInterior,
+      activeInterior ||
+      jlptModal.open,
   );
 
   useEffect(() => {
@@ -1657,6 +1730,9 @@ export default function App() {
     mergeServerStudentIntoProgress(data.student);
     if (data.attempts) setAttempts(data.attempts);
     if (data.payments) setPayments(data.payments);
+    if (data.student?.phone && data.token) {
+      void syncStudentProfile(data.student.phone, data.token);
+    }
   }
 
   function handleLogout() {
@@ -1686,9 +1762,9 @@ export default function App() {
   const periodMeta = DAY_PERIOD_META[resolvedPeriod];
   const PeriodIcon = periodMeta.icon;
 
-  // Map updated orthogonal town coords (x in [-17..17], z in [-13.5..16]) to 72x72 minimap
-  const toMiniX = (wx: number) => Math.max(8, Math.min(64, 36 + (wx / 17) * 26));
-  const toMiniY = (wz: number) => Math.max(8, Math.min(64, 36 + (wz / 16) * 26));
+  // Map expanded Town 0 campus coords (x in [-21..21], z in [-21..20.5]) to 72x72 minimap
+  const toMiniX = (wx: number) => Math.max(6, Math.min(66, 36 + (wx / 21) * 29));
+  const toMiniY = (wz: number) => Math.max(6, Math.min(66, 36 + (wz / 21) * 29));
   const playerMiniX = toMiniX(playerSnap.x);
   const playerMiniY = toMiniY(playerSnap.z);
   const playerDeg = (playerSnap.heading * 180) / Math.PI;
@@ -1744,7 +1820,8 @@ export default function App() {
             !busMapOpen &&
             !boutiqueOpen &&
             !leaderboardOpen &&
-            !activeDuel
+            !activeDuel &&
+            !jlptModal.open
           }
           renderPaused={Boolean(
             installOpen ||
@@ -1756,10 +1833,13 @@ export default function App() {
             activeEventChallenge ||
             activeBlockade ||
             activeLandmark ||
+            jlptModal.open ||
             (boutiqueOpen && !previewOutfitId)
           )}
           onEnterBuilding={handleEnterBuilding}
           onNearbyBuildingChange={setNearbyBuilding}
+          onNearbyJlptDoorChange={setNearbyJlptDoor}
+          onSelectJlptStation={(lv, skill) => handleOpenJlptAcademy(lv, skill)}
           onPlayerMove={handlePlayerMove}
           onDayPeriodResolved={setResolvedPeriod}
           onTalkNpc={handleTalkNpc}
@@ -1843,34 +1923,49 @@ export default function App() {
         <>
           {/* 1. Top Floating Game Bar (56px, mobile-first zero overflow) */}
           <header className="fixed top-0 inset-x-0 z-30 h-14 px-2.5 sm:px-3 flex items-center justify-between gap-1.5 pointer-events-none no-print">
-            {/* Left Pill: Brand + LV + XP + Streak (never clips on 360px phones) */}
-            <button
-              type="button"
-              onClick={() => {
-                playClick();
-                setProfileOpen(true);
-              }}
-              className="pointer-events-auto relative h-10 pl-1.5 pr-2.5 rounded-2xl bg-[#12141A]/90 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition shrink-0"
-            >
-              <img
-                src="./icons/icon-192.png"
-                alt="KaigoPass AI"
-                className="w-7 h-7 rounded-lg shrink-0"
-              />
-              <span className="px-1.5 py-0.5 rounded-md bg-[#F0B44C]/18 text-[#F0B44C] text-[11px] font-extrabold font-latin shrink-0">
-                LV {rankInfo.level}
-              </span>
-              <span className="text-[11px] sm:text-xs font-bold font-latin text-[#28C295] shrink-0">
-                {rankInfo.xp} XP
-              </span>
-              <span className="hidden sm:inline-flex items-center gap-0.5 text-xs font-bold font-latin text-[#F0B44C] shrink-0">
-                <Flame className="w-3.5 h-3.5" strokeWidth={2.2} />
-                {Math.max(1, gameState.streakDays)}d
-              </span>
-              {claimableQuestCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#E5534B] ring-2 ring-[#12141A]" />
-              )}
-            </button>
+            {/* Left Cluster: Brand + LV/XP Pill + Compact JLPT N5-N1 Academy Quick Pill */}
+            <div className="pointer-events-auto flex items-center gap-1.5 min-w-0 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  setProfileOpen(true);
+                }}
+                className="relative h-10 pl-1.5 pr-2 sm:pr-2.5 rounded-2xl bg-[#12141A]/90 hover:bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-1.5 cursor-pointer transition shrink-0"
+              >
+                <img
+                  src="./icons/icon-192.png"
+                  alt="KaigoPass AI"
+                  className="w-7 h-7 rounded-lg shrink-0"
+                />
+                <span className="px-1.5 py-0.5 rounded-md bg-[#F0B44C]/18 text-[#F0B44C] text-[11px] font-extrabold font-latin shrink-0">
+                  LV {rankInfo.level}
+                </span>
+                <span className="text-[11px] sm:text-xs font-bold font-latin text-[#28C295] shrink-0">
+                  {rankInfo.xp} XP
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-0.5 text-xs font-bold font-latin text-[#F0B44C] shrink-0">
+                  <Flame className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  {Math.max(1, gameState.streakDays)}d
+                </span>
+                {claimableQuestCount > 0 && (
+                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#E5534B] ring-2 ring-[#12141A]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="topnav-jlpt-btn"
+                onClick={() => handleOpenJlptAcademy('N5', 'overview')}
+                title={isMy ? 'JLPT N5–N1 ဂျပန်အလုပ်အကိုင် စာသင်ခန်း' : 'Open Work-in-Japan JLPT N5-N1 Academy'}
+                className="h-10 px-2 sm:px-3 rounded-2xl bg-[#1C1726]/92 hover:bg-[#272038] sm:backdrop-blur-md border border-[#F0B44C]/50 shadow-lg flex items-center gap-1 cursor-pointer transition shrink-0"
+              >
+                <GraduationCap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#F0B44C] shrink-0" strokeWidth={2.3} />
+                <span className="text-[10px] sm:text-xs font-extrabold font-latin text-[#F5F2EC] whitespace-nowrap">
+                  JLPT<span className="hidden xs:inline sm:inline"> N5–N1</span>
+                </span>
+              </button>
+            </div>
 
             {/* Right Pill: 4-Cycle Time Switcher + Mute + MY/EN + Install + Avatar */}
             <div className="pointer-events-auto h-10 px-1 rounded-2xl bg-[#12141A]/92 sm:backdrop-blur-md border border-white/10 shadow-lg flex items-center gap-0.5 sm:gap-1 shrink-0">
@@ -1991,22 +2086,51 @@ export default function App() {
             </div>
           </header>
 
-          {/* 2. Tiny Corner Town / 6-Town Open-World Radar Minimap (hidden inside 3D interiors) */}
+          {/* 2. Tiny Corner Expanded Town 0 / 6-Town Open-World Radar Minimap (hidden inside 3D interiors) */}
           {!activeInterior && !inOpenWorld && (
             <div
+              data-testid="town0-minimap"
               aria-hidden="true"
               className="fixed top-16 right-3 z-20 w-[72px] h-[72px] rounded-2xl bg-[#12141A]/92 sm:backdrop-blur-md border border-white/10 shadow-lg pointer-events-none no-print overflow-hidden"
             >
               <svg width="72" height="72" viewBox="0 0 72 72" fill="none">
+                {/* Expanded JLPT Campus Northern Promenade + West/East Sakura Boulevards */}
+                <line x1="10" y1="15.5" x2="62" y2="15.5" stroke="#454B62" strokeWidth="2.4" />
+                <line x1="10.5" y1="15.5" x2="10.5" y2="54" stroke="#3B4156" strokeWidth="2" />
+                <line x1="61.5" y1="15.5" x2="61.5" y2="54" stroke="#3B4156" strokeWidth="2" />
                 {/* Orthogonal Kyoto Village Roads */}
-                <line x1="36" y1="14" x2="36" y2="66" stroke="#2E3342" strokeWidth="2.2" />
-                <line x1="12" y1="40" x2="60" y2="40" stroke="#2E3342" strokeWidth="2.2" />
-                <line x1="12" y1="54" x2="60" y2="54" stroke="#2E3342" strokeWidth="2" />
-                <circle cx="36" cy="40" r="4.8" fill="#1B1E27" stroke="#2E3342" strokeWidth="1.5" />
+                <line x1="36" y1="18" x2="36" y2="66" stroke="#2E3342" strokeWidth="2" />
+                <line x1="10.5" y1="39.5" x2="61.5" y2="39.5" stroke="#2E3342" strokeWidth="2" />
+                <line x1="10.5" y1="52" x2="61.5" y2="52" stroke="#2E3342" strokeWidth="1.8" />
+                <circle cx="36" cy="39.5" r="4.2" fill="#1B1E27" stroke="#2E3342" strokeWidth="1.3" />
                 {/* South Open-World Gateway Arrow Indicator */}
                 <polygon points="36,70 32,64 40,64" fill="#28C295" />
 
-                {/* 5 Colored Building Dots */}
+                {/* 5 Color-Coded JLPT N5-N1 Campus Buildings along Northern Promenade */}
+                {TOWN0_JLPT_BUILDINGS.map((jb) => {
+                  const cx = toMiniX(jb.x);
+                  const cy = toMiniY(jb.z);
+                  const isNear = nearbyJlptDoor?.id === jb.id;
+                  return (
+                    <g key={jb.id} data-jlpt-minimap={jb.level}>
+                      {isNear && (
+                        <circle cx={cx} cy={cy} r="5.2" fill={jb.minimapColor} fillOpacity="0.34" />
+                      )}
+                      <rect
+                        x={cx - 3}
+                        y={cy - 2.6}
+                        width="6"
+                        height="5.2"
+                        rx="1.4"
+                        fill={jb.minimapColor}
+                        stroke="#12141A"
+                        strokeWidth="0.7"
+                      />
+                    </g>
+                  );
+                })}
+
+                {/* 5 Original Town 0 Colored Building Dots */}
                 {TOWN_BUILDINGS.map((b) => {
                   const cx = toMiniX(b.mapX);
                   const cy = toMiniY(b.mapZ);
@@ -2014,17 +2138,17 @@ export default function App() {
                   return (
                     <g key={b.id}>
                       {isRec && (
-                        <circle cx={cx} cy={cy} r="5.5" fill={b.accent} fillOpacity="0.28" />
+                        <circle cx={cx} cy={cy} r="5" fill={b.accent} fillOpacity="0.26" />
                       )}
-                      <circle cx={cx} cy={cy} r="3.4" fill={b.accent} />
+                      <circle cx={cx} cy={cy} r="3" fill={b.accent} />
                     </g>
                   );
                 })}
 
                 {/* Live Player Dot & Heading Pointer */}
                 <g transform={`translate(${playerMiniX}, ${playerMiniY}) rotate(${playerDeg})`}>
-                  <polygon points="0,6 -3,-2 3,-2" fill="#F5F2EC" fillOpacity="0.88" />
-                  <circle cx="0" cy="0" r="2.8" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.2" />
+                  <polygon points="0,5.5 -2.8,-2 2.8,-2" fill="#F5F2EC" fillOpacity="0.9" />
+                  <circle cx="0" cy="0" r="2.6" fill="#28C295" stroke="#F5F2EC" strokeWidth="1.1" />
                 </g>
               </svg>
             </div>
@@ -2171,7 +2295,7 @@ export default function App() {
           })()}
 
           {/* 3A. Doorway Entry Prompt Card (when standing near a building door and not in NPC dialogue) */}
-          {nearbyMeta && !activeNpc && (
+          {nearbyMeta && !activeNpc && !nearbyJlptDoor && (
             <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
               <div className="rounded-[24px] bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
                 <div className="flex items-start gap-3">
@@ -2222,7 +2346,7 @@ export default function App() {
           )}
 
           {/* 3B. Nearby NPC Talk Prompt Card (when near an NPC and not at a building door) */}
-          {nearbyNpc && !nearbyMeta && !activeNpc && (
+          {nearbyNpc && !nearbyMeta && !activeNpc && !nearbyJlptDoor && (
             <div className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print">
               <div className="rounded-[24px] bg-[#1B1E27]/95 sm:backdrop-blur-md border border-white/10 p-4 shadow-2xl space-y-3">
                 <div className="flex items-center gap-3">
@@ -2265,7 +2389,7 @@ export default function App() {
             </div>
           )}
 
-          {/* 3C. Maya-Style Illustrated NPC Dialogue Sheet */}
+          {/* 3C. Illustrated NPC Dialogue Sheet */}
           {activeNpc && activeNpcLine && (
             <div className="fixed bottom-0 inset-x-0 z-40 px-3 pb-3 sm:pb-5 safe-bottom no-print">
               <div className="feedback-drawer-enter max-w-lg mx-auto rounded-[26px] bg-[#1B1E27]/96 sm:backdrop-blur-md border border-white/10 p-4 sm:p-5 shadow-2xl space-y-3.5">
@@ -2531,7 +2655,7 @@ export default function App() {
           )}
 
           {/* 4. Bottom Town 0 Walk Dock (hidden in Open World, 3D Interiors, GTA mode, or when dialogs are open) */}
-          {hasJoinedTown && !vpnWarningOpen && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && (
+          {hasJoinedTown && !vpnWarningOpen && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && !jlptModal.open && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
@@ -2622,7 +2746,9 @@ export default function App() {
               chatMessages={chatMessages}
               unreadChatCount={unreadChatCount}
               chatOpen={chatOpen}
-              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel) || vpnWarningOpen}
+              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel) || vpnWarningOpen || jlptModal.open}
+              student={student}
+              nearbyJlptDoor={nearbyJlptDoor}
               nearbyOpenDoor={nearbyOpenDoor}
               nearbyOpenNpc={nearbyOpenNpc}
               nearbyLandmark={nearbyLandmark}
@@ -2673,7 +2799,7 @@ export default function App() {
               onCompleteSituationQuest={handleCompleteSituationQuest}
               onCompletePopupEvent={handleCompletePopupEvent}
               onCloseBlockade={() => setActiveBlockade(null)}
-              onOpenProUpgrade={() => handleEnterBuilding('pro')}
+              onOpenProUpgrade={() => handleOpenUpgradeForTrack('ssw_pro')}
               onToggleBusMap={setBusMapOpen}
               onFastTravelTown={(townId) => sendOpenWorldCmd({ type: 'fast_travel', townId })}
               onSelectLockedTown={(blk) => setActiveBlockade(blk)}
@@ -2682,6 +2808,15 @@ export default function App() {
               onSendChat={handleSendLiveChat}
               onChallengeNearbySocial={handleTapSocialPlayer}
               onOpenTutorial={handleReplayTutorial}
+              onWalkToJlptBuilding={(level) => {
+                setHasMoved(true);
+                sendOpenWorldCmd({ type: 'walk_to_jlpt', jlptLevel: level, autoEnter: false });
+              }}
+              onEnterJlptBuilding={(level) => {
+                setHasMoved(true);
+                sendOpenWorldCmd({ type: 'enter_jlpt_interior', jlptLevel: level });
+              }}
+              onOpenJlptAcademy={(level, skill) => handleOpenJlptAcademy(level, skill ?? 'overview')}
             />
           )}
 
@@ -2733,16 +2868,26 @@ export default function App() {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  setLang(lang === 'my' ? 'en' : 'my');
-                }}
-                className="h-9 px-3 rounded-xl bg-[#1B1E27] hover:bg-[#242836] text-xs font-bold text-[#F5F2EC] cursor-pointer transition shrink-0"
-              >
-                {lang === 'my' ? 'EN' : 'မြန်မာ'}
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleOpenJlptAcademy('N5', 'overview')}
+                  className="h-9 px-2.5 rounded-xl bg-[#1C1726] hover:bg-[#272038] border border-[#F0B44C]/45 text-xs font-extrabold font-latin text-[#F0B44C] flex items-center gap-1 cursor-pointer transition shrink-0"
+                >
+                  <GraduationCap className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                  <span>JLPT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setLang(lang === 'my' ? 'en' : 'my');
+                  }}
+                  className="h-9 px-3 rounded-xl bg-[#1B1E27] hover:bg-[#242836] text-xs font-bold text-[#F5F2EC] cursor-pointer transition shrink-0"
+                >
+                  {lang === 'my' ? 'EN' : 'မြန်မာ'}
+                </button>
+              </div>
             </header>
           )}
 
@@ -2765,7 +2910,7 @@ export default function App() {
                 unitScores={unitScores}
                 onSessionActiveChange={setExamQuizActive}
                 onUnitCompleted={handleUnitCompleted}
-                onRequireUpgrade={() => handleEnterBuilding('pro')}
+                onRequireUpgrade={() => handleOpenUpgradeForTrack('ssw_pro')}
                 onAttemptSaved={() =>
                   student && studentToken && syncStudentProfile(student.phone, studentToken)
                 }
@@ -2778,7 +2923,7 @@ export default function App() {
                 scenarios={KEIGO_SCENARIOS}
                 lang={lang}
                 student={student}
-                onRequireUpgrade={() => handleEnterBuilding('pro')}
+                onRequireUpgrade={() => handleOpenUpgradeForTrack('ssw_pro')}
                 onGameEvent={handleGameEvent}
               />
             )}
@@ -2790,7 +2935,7 @@ export default function App() {
                 student={student}
                 initialSubTab={station === 'resume' ? 'resume' : 'vocab'}
                 onSubTabChange={(sub) => setStation(sub)}
-                onRequireUpgrade={() => handleEnterBuilding('pro')}
+                onRequireUpgrade={() => handleOpenUpgradeForTrack('ssw_pro')}
                 onGameEvent={handleGameEvent}
               />
             )}
@@ -2801,6 +2946,7 @@ export default function App() {
                 settings={settings}
                 student={student}
                 payments={payments}
+                focusTrack={upgradeFocusTrack}
                 questionCount={totalQuestionDisplay}
                 lessonCount={LESSON_MODULES.length}
                 keigoCount={KEIGO_SCENARIOS.length}
@@ -2812,6 +2958,7 @@ export default function App() {
                 onStudentUpdated={(s) => {
                   setStudent(s);
                   localStorage.setItem('kp_student', JSON.stringify(s));
+                  mergeServerStudentIntoProgress(s);
                 }}
               />
             )}
@@ -3078,7 +3225,7 @@ export default function App() {
           onPaymentSubmitted={() =>
             student && studentToken && syncStudentProfile(student.phone, studentToken)
           }
-          onOpenProUpgrade={() => handleEnterBuilding('pro')}
+          onOpenProUpgrade={() => handleOpenUpgradeForTrack('ssw_pro')}
           onClose={() => {
             setPreviewOutfitId(null);
             setBoutiqueOpen(false);
@@ -3155,6 +3302,17 @@ export default function App() {
           onClose={() => setLeaderboardOpen(false)}
         />
       )}
+
+      {/* Work-in-Japan 4-Skill JLPT N5-N1 Academy Modal */}
+      <JlptAcademyModal
+        isOpen={jlptModal.open}
+        initialLevel={jlptModal.level}
+        initialSkill={jlptModal.skill}
+        student={student}
+        onClose={() => setJlptModal((prev) => ({ ...prev, open: false }))}
+        onOpenUpgrade={(trackCode) => handleOpenUpgradeForTrack(trackCode)}
+        onRewardEarned={handleJlptRewardEarned}
+      />
 
       {/* Modals */}
       <InstallSheet

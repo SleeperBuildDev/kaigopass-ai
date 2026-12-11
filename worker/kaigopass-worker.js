@@ -51,6 +51,18 @@ const DEFAULT_SETTINGS = {
   price_exam60_mmk: "95000",
   price_diaspora_mmk: "180000",
   price_school_mmk: "600000",
+  price_jlpt_n5_30_mmk: "15000",
+  price_jlpt_n5_90_mmk: "39000",
+  price_jlpt_n4_30_mmk: "20000",
+  price_jlpt_n4_90_mmk: "55000",
+  price_jlpt_n3_30_mmk: "29000",
+  price_jlpt_n3_120_mmk: "79000",
+  price_jlpt_n2_30_mmk: "39000",
+  price_jlpt_n2_120_mmk: "109000",
+  price_jlpt_n1_30_mmk: "49000",
+  price_jlpt_n1_150_mmk: "139000",
+  price_all_access_30_mmk: "69000",
+  price_all_access_90_mmk: "180000",
   support_telegram: "https://t.me/kaigopassmm",
   support_facebook: "https://www.facebook.com",
   support_viber: "09-790-000-000",
@@ -59,6 +71,90 @@ const DEFAULT_SETTINGS = {
   gemini_api_key: "",
   admin_pin_hash: "",
 };
+
+const TRACK_CODES = [
+  "ssw_pro",
+  "jlpt_n5",
+  "jlpt_n4",
+  "jlpt_n3",
+  "jlpt_n2",
+  "jlpt_n1",
+  "all_access",
+];
+
+const VALID_TRACK_SET = new Set(TRACK_CODES);
+const VALID_JLPT_LEVELS = new Set(["N5", "N4", "N3", "N2", "N1"]);
+
+const PLAN_TRACK_CATALOG = {
+  // Legacy SSW Pro plans (100% preserved)
+  monthly: { track_code: "ssw_pro", days: 30, grantsLegacyPro: true, bonusGems: 300 },
+  exam60: { track_code: "ssw_pro", days: 60, grantsLegacyPro: true, bonusGems: 300 },
+  diaspora: { track_code: "ssw_pro", days: 90, grantsLegacyPro: true, bonusGems: 300 },
+  trial7: { track_code: "ssw_pro", days: 7, grantsLegacyPro: true, bonusGems: 0 },
+  ssw_pro: { track_code: "ssw_pro", days: 30, grantsLegacyPro: true, bonusGems: 300 },
+  ssw_pro_30: { track_code: "ssw_pro", days: 30, grantsLegacyPro: true, bonusGems: 300 },
+  ssw_pro_60: { track_code: "ssw_pro", days: 60, grantsLegacyPro: true, bonusGems: 300 },
+  ssw_pro_90: { track_code: "ssw_pro", days: 90, grantsLegacyPro: true, bonusGems: 300 },
+  // Modular JLPT N5-N1 tracks
+  jlpt_n5: { track_code: "jlpt_n5", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n5_30: { track_code: "jlpt_n5", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n5_90: { track_code: "jlpt_n5", days: 90, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n4: { track_code: "jlpt_n4", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n4_30: { track_code: "jlpt_n4", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n4_90: { track_code: "jlpt_n4", days: 90, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n3: { track_code: "jlpt_n3", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n3_30: { track_code: "jlpt_n3", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n3_120: { track_code: "jlpt_n3", days: 120, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n2: { track_code: "jlpt_n2", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n2_30: { track_code: "jlpt_n2", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n2_120: { track_code: "jlpt_n2", days: 120, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n1: { track_code: "jlpt_n1", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n1_30: { track_code: "jlpt_n1", days: 30, grantsLegacyPro: false, bonusGems: 0 },
+  jlpt_n1_150: { track_code: "jlpt_n1", days: 150, grantsLegacyPro: false, bonusGems: 0 },
+  // VIP All-Access (SSW + N5-N1 + Bonus Gems)
+  all_access: { track_code: "all_access", days: 30, grantsLegacyPro: true, bonusGems: 300 },
+  all_access_30: { track_code: "all_access", days: 30, grantsLegacyPro: true, bonusGems: 300 },
+  all_access_90: { track_code: "all_access", days: 90, grantsLegacyPro: true, bonusGems: 300 },
+};
+
+function resolvePlanTrack(planId, fallbackDays = 30) {
+  const key = String(planId || "monthly").trim().toLowerCase();
+  if (PLAN_TRACK_CATALOG[key]) {
+    return PLAN_TRACK_CATALOG[key];
+  }
+  const dynJlpt = key.match(/^(jlpt_n[1-5])_(\d{1,3})$/);
+  if (dynJlpt) {
+    return {
+      track_code: dynJlpt[1],
+      days: Math.max(1, Math.min(365, Number(dynJlpt[2]) || fallbackDays)),
+      grantsLegacyPro: false,
+      bonusGems: 0,
+    };
+  }
+  const dynAll = key.match(/^(all_access|ssw_pro)_(\d{1,3})$/);
+  if (dynAll) {
+    return {
+      track_code: dynAll[1],
+      days: Math.max(1, Math.min(365, Number(dynAll[2]) || fallbackDays)),
+      grantsLegacyPro: true,
+      bonusGems: 300,
+    };
+  }
+  return { track_code: "ssw_pro", days: fallbackDays, grantsLegacyPro: true, bonusGems: 300 };
+}
+
+function trackLabelMy(trackCode) {
+  const map = {
+    ssw_pro: "SSW Pro",
+    jlpt_n5: "JLPT N5",
+    jlpt_n4: "JLPT N4",
+    jlpt_n3: "JLPT N3",
+    jlpt_n2: "JLPT N2",
+    jlpt_n1: "JLPT N1",
+    all_access: "VIP All-Access (N5-N1 + SSW)",
+  };
+  return map[trackCode] || "Pro";
+}
 
 async function getSettingsMap(db) {
   const rows = await db.prepare("SELECT key, value FROM settings").all();
@@ -172,7 +268,179 @@ async function ensureRpgSchema(db) {
   } catch (_) {
     // Table already exists
   }
+  const jlptTables = [
+    `CREATE TABLE IF NOT EXISTS student_subscriptions (
+      student_id INTEGER,
+      track_code TEXT,
+      status TEXT,
+      expires_at TEXT,
+      updated_at TEXT,
+      PRIMARY KEY (student_id, track_code)
+    )`,
+    `CREATE TABLE IF NOT EXISTS jlpt_progress (
+      student_id INTEGER,
+      level TEXT,
+      progress_json TEXT,
+      updated_at TEXT,
+      PRIMARY KEY (student_id, level)
+    )`,
+    `CREATE TABLE IF NOT EXISTS ai_usage_daily (
+      student_id INTEGER,
+      day_key TEXT,
+      writing_count INTEGER DEFAULT 0,
+      speaking_count INTEGER DEFAULT 0,
+      PRIMARY KEY (student_id, day_key)
+    )`,
+  ];
+  for (const ddl of jlptTables) {
+    try {
+      await db.prepare(ddl).run();
+    } catch (_) {
+      // Idempotent D1 migration
+    }
+  }
   rpgSchemaMigrated = true;
+}
+
+async function findStudentByPhone(db, phone) {
+  try {
+    return await db.prepare("SELECT rowid AS _rowid, * FROM students WHERE phone = ?").bind(phone).first();
+  } catch (_) {
+    return await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+  }
+}
+
+function getStudentNumericId(stu) {
+  if (!stu) return 0;
+  const idNum = Number(stu.id);
+  if (Number.isInteger(idNum) && idNum > 0) return idNum;
+  const rowNum = Number(stu._rowid);
+  if (Number.isInteger(rowNum) && rowNum > 0) return rowNum;
+  const p = normalizePhone(stu.phone);
+  let h = 2166136261;
+  for (let i = 0; i < p.length; i++) {
+    h = Math.imul(h ^ p.charCodeAt(i), 16777619) >>> 0;
+  }
+  return (h % 2000000000) + 1;
+}
+
+function getGuestUsageId(request) {
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For") ||
+    "guest";
+  let h = 2166136261;
+  for (let i = 0; i < ip.length; i++) {
+    h = Math.imul(h ^ ip.charCodeAt(i), 16777619) >>> 0;
+  }
+  return -((h % 2000000000) + 1);
+}
+
+function getMyanmarDayKey() {
+  return new Date(Date.now() + 6.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+async function getStudentSubRows(db, studentId) {
+  if (!db || !studentId) return [];
+  try {
+    const res = await db
+      .prepare("SELECT track_code, status, expires_at, updated_at FROM student_subscriptions WHERE student_id = ?")
+      .bind(studentId)
+      .all();
+    return res.results || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function buildSubscriptionsMap(student, subRows = []) {
+  const now = new Date();
+  const subs = {};
+  for (const tc of TRACK_CODES) {
+    subs[tc] = { active: false, expires_at: null };
+  }
+  for (const r of subRows || []) {
+    const tc = String(r.track_code || "");
+    if (!VALID_TRACK_SET.has(tc)) continue;
+    const isAct =
+      r.status === "active" &&
+      Boolean(r.expires_at) &&
+      new Date(r.expires_at) > now;
+    subs[tc] = {
+      active: isAct,
+      expires_at: r.expires_at || null,
+    };
+  }
+  // Backwards compatibility: sync active legacy student.plan into ssw_pro / all_access
+  if (isPlanActive(student)) {
+    const legacyTrack = resolvePlanTrack(student.plan).track_code;
+    const targetTrack = VALID_TRACK_SET.has(legacyTrack) ? legacyTrack : "ssw_pro";
+    const cur = subs[targetTrack];
+    const legacyExp = student.plan_expires_at;
+    if (!cur.active || (cur.expires_at && new Date(legacyExp) > new Date(cur.expires_at))) {
+      subs[targetTrack] = { active: true, expires_at: legacyExp };
+    }
+  }
+  return subs;
+}
+
+async function upsertStudentSubscription(db, studentId, trackCode, days, revoke = false) {
+  const ts = nowIso();
+  if (revoke || Number(days) <= 0) {
+    await db
+      .prepare(
+        "INSERT OR REPLACE INTO student_subscriptions (student_id, track_code, status, expires_at, updated_at) VALUES (?, ?, 'revoked', NULL, ?)"
+      )
+      .bind(studentId, trackCode, ts)
+      .run();
+    return { status: "revoked", expires_at: null };
+  }
+  const existing = await db
+    .prepare("SELECT status, expires_at FROM student_subscriptions WHERE student_id = ? AND track_code = ?")
+    .bind(studentId, trackCode)
+    .first();
+  const baseExp = existing && existing.status === "active" ? existing.expires_at : null;
+  const newExp = addDaysIso(days, baseExp);
+  await db
+    .prepare(
+      "INSERT OR REPLACE INTO student_subscriptions (student_id, track_code, status, expires_at, updated_at) VALUES (?, ?, 'active', ?, ?)"
+    )
+    .bind(studentId, trackCode, newExp, ts)
+    .run();
+  return { status: "active", expires_at: newExp };
+}
+
+async function checkAndIncrementAiUsage(db, studentId, kind, dailyLimit) {
+  const dayKey = getMyanmarDayKey();
+  const col = kind === "speaking" ? "speaking_count" : "writing_count";
+  try {
+    const row = await db
+      .prepare("SELECT writing_count, speaking_count FROM ai_usage_daily WHERE student_id = ? AND day_key = ?")
+      .bind(studentId, dayKey)
+      .first();
+    const current = Number(row?.[col] ?? 0);
+    if (current >= dailyLimit) {
+      return { allowed: false, used: current, limit: dailyLimit, dayKey };
+    }
+    if (!row) {
+      const wInit = kind === "writing" ? 1 : 0;
+      const sInit = kind === "speaking" ? 1 : 0;
+      await db
+        .prepare(
+          "INSERT OR REPLACE INTO ai_usage_daily (student_id, day_key, writing_count, speaking_count) VALUES (?, ?, ?, ?)"
+        )
+        .bind(studentId, dayKey, wInit, sInit)
+        .run();
+    } else {
+      await db
+        .prepare(`UPDATE ai_usage_daily SET ${col} = COALESCE(${col}, 0) + 1 WHERE student_id = ? AND day_key = ?`)
+        .bind(studentId, dayKey)
+        .run();
+    }
+    return { allowed: true, used: current + 1, limit: dailyLimit, dayKey };
+  } catch (_) {
+    return { allowed: true, used: 0, limit: dailyLimit, dayKey };
+  }
 }
 
 function makePublicId(phone) {
@@ -198,8 +466,28 @@ function safeJsonArray(raw, fallback) {
   return [...fallback];
 }
 
-function formatStudentPublic(s) {
-  const active = isPlanActive(s);
+function formatStudentPublic(s, subRows = []) {
+  const subscriptions = buildSubscriptionsMap(s, subRows);
+  const legacyActive = isPlanActive(s);
+  const active = Boolean(
+    legacyActive ||
+    subscriptions.ssw_pro?.active ||
+    subscriptions.all_access?.active
+  );
+  const effectivePlan = legacyActive
+    ? s.plan
+    : subscriptions.all_access?.active
+      ? "all_access"
+      : subscriptions.ssw_pro?.active
+        ? "ssw_pro"
+        : "free";
+  const effectiveExpires = legacyActive
+    ? s.plan_expires_at
+    : subscriptions.all_access?.active
+      ? subscriptions.all_access.expires_at
+      : subscriptions.ssw_pro?.active
+        ? subscriptions.ssw_pro.expires_at
+        : s.plan_expires_at;
   const ownedOutfits = safeJsonArray(s.owned_outfits, DEFAULT_OWNED_OUTFITS);
   const ownedEmotes = safeJsonArray(s.owned_emotes, DEFAULT_OWNED_EMOTES);
   if (active && !ownedOutfits.includes("golden_sensei")) ownedOutfits.push("golden_sensei");
@@ -209,9 +497,10 @@ function formatStudentPublic(s) {
     public_id: makePublicId(s.phone),
     name: s.name,
     sector: s.sector,
-    plan: active ? s.plan : "free",
+    plan: effectivePlan,
     is_pro: active,
-    plan_expires_at: s.plan_expires_at,
+    plan_expires_at: effectiveExpires,
+    subscriptions,
     total_exams: Number(s.total_exams ?? 0),
     best_score: Number(s.best_score ?? 0),
     streak_days: Number(s.streak_days ?? 1),
@@ -227,12 +516,14 @@ function formatStudentPublic(s) {
   };
 }
 
+async function formatStudentWithSubs(db, s) {
+  const sid = getStudentNumericId(s);
+  const subRows = await getStudentSubRows(db, sid);
+  return formatStudentPublic(s, subRows);
+}
+
 function planDays(planId) {
-  if (planId === "monthly") return 30;
-  if (planId === "exam60") return 60;
-  if (planId === "diaspora") return 90;
-  if (planId === "trial7") return 7;
-  return 30;
+  return resolvePlanTrack(planId, 30).days;
 }
 
 // ===== STRICT KEIGO GRADER ENGINE v2 (Zero-Emoji, NFC Burmese + English) =====
@@ -1029,6 +1320,530 @@ function stripEmojis(str) {
     .trim();
 }
 
+// ===== WORK-IN-JAPAN JLPT N5-N1 WRITING GRADER & AI SENSEI CHAT ENGINES (Zero-Emoji) =====
+
+function normalizeJlptLevel(raw) {
+  const up = String(raw || "N5").trim().toUpperCase();
+  return VALID_JLPT_LEVELS.has(up) ? up : "N5";
+}
+
+function precheckJapaneseInput(rawInput, level = "N5") {
+  const raw = String(rawInput || "").trim();
+  if (!raw || stripPunct(raw).length === 0) {
+    return {
+      blocked: true,
+      reason: "empty",
+      score: 0,
+      workingText: "",
+      jpLen: 0,
+      convertedFromRomaji: false,
+      feedback_my: "ဂျပန်စာဖြင့် အရင်ဖြေဆိုပေးပါ။",
+      feedback_en: "Please enter your Japanese answer first.",
+    };
+  }
+  const jpMatches = raw.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g) || [];
+  const myMatches = raw.match(/[\u1000-\u109F]/g) || [];
+  const allowedLatin = /\b(?:N[1-5]|SSW|JFT|LINE|SOP|IT|PR|NDA|HSP|HR|CEO|AM|PM|5S|HACCP|1F|2F|3F|PC|URL|OK|NG)\b/gi;
+  const latinLeftover = raw.replace(allowedLatin, "").match(/[A-Za-z]/g) || [];
+
+  let workingText = raw;
+  let convertedFromRomaji = false;
+
+  if (jpMatches.length === 0) {
+    if (myMatches.length > 0) {
+      return {
+        blocked: true,
+        reason: "non_japanese",
+        score: 5,
+        workingText: "",
+        jpLen: 0,
+        convertedFromRomaji: false,
+        feedback_my: "မြန်မာစာဖြင့် ရိုက်ထည့်ထားပါသည်။ ဂျပန်စာ (Hiragana / Katakana / Kanji) ဖြင့် ဖြေဆိုပေးပါ။",
+        feedback_en: "Burmese text detected. Please answer in Japanese script (Hiragana, Katakana, or Kanji).",
+      };
+    }
+    const romaji = level === "N5" ? tryStrictRomajiToHiragana(raw) : null;
+    if (!romaji) {
+      return {
+        blocked: true,
+        reason: "non_japanese",
+        score: 0,
+        workingText: "",
+        jpLen: 0,
+        convertedFromRomaji: false,
+        feedback_my: "ဂျပန်စာ မဟုတ်သော စာသား (အင်္ဂလိပ်စာ သို့မဟုတ် အဓိပ္ပာယ်မရှိသော စာလုံး) ဖြစ်နေပါသည်။ ဂျပန်ဘာသာဖြင့် ဖြေဆိုပါ။",
+        feedback_en: "Non-Japanese text or gibberish detected. Please reply in proper Japanese.",
+      };
+    }
+    workingText = romaji;
+    convertedFromRomaji = true;
+  } else {
+    const foreignCount = latinLeftover.length + myMatches.length;
+    const jpRatio = jpMatches.length / Math.max(1, jpMatches.length + foreignCount);
+    if (jpRatio < 0.6) {
+      return {
+        blocked: true,
+        reason: "non_japanese",
+        score: 12,
+        workingText: "",
+        jpLen: jpMatches.length,
+        convertedFromRomaji: false,
+        feedback_my: "ဂျပန်စာမဟုတ်သော စကားလုံးများ များစွာရောနှောနေပါသည်။ ဂျပန်ဝါကျအပြည့်အစုံဖြင့် ဖြေဆိုပါ။",
+        feedback_en: "Too many non-Japanese characters mixed in. Please write or speak in complete Japanese.",
+      };
+    }
+  }
+
+  const jpOnly = (workingText.match(/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/g) || []).join("");
+  const jpLen = jpOnly.length;
+  const uniqueJp = new Set(jpOnly.split("")).size;
+  if ((jpLen >= 5 && uniqueJp <= 2) || /(.{1,3})\1{3,}/.test(jpOnly)) {
+    return {
+      blocked: true,
+      reason: "spam",
+      score: 10,
+      workingText,
+      jpLen,
+      convertedFromRomaji,
+      feedback_my: "ထပ်တလဲလဲရိုက်ထားသော အဓိပ္ပာယ်မရှိသည့် စာသားဖြစ်နေပါသည်။ အခြေအနေနှင့်ကိုက်ညီသော ဂျပန်ဝါကျ ရေးသားပါ။",
+      feedback_en: "Repeated/spam characters detected. Please write a genuine Japanese sentence.",
+    };
+  }
+
+  return {
+    blocked: false,
+    reason: "ok",
+    score: 0,
+    workingText,
+    jpLen,
+    convertedFromRomaji,
+    feedback_my: "",
+    feedback_en: "",
+  };
+}
+
+function detectRudeOrCasual(text) {
+  const rudeTerms = [
+    "お前", "てめえ", "うるさい", "だまれ", "黙れ",
+    "バカ", "アホ", "知らん", "ムリ", "無理だ", "嫌だ", "食う",
+  ];
+  const casualRegexes = [
+    /(?:^|[、。\s!！?？])(うん|ううん|いいよ|わかった|分かった|ごめん|じゃね|バイバイ|やばい|ヤバい|マジ|ちがう|違う|知らない|しらん|やめて|だめ|ダメ|やだ|いやだ|ばか|あほ|おまえ|あんた)(?=$|[、。\s!！?？ねよぞさだ])/g,
+    /(だよ|だね|だぜ|だぞ|じゃん|っす|なのよ|ってば|しろ|行け|ないよ|あるよ|いるよ|するよ)(?=$|[、。\s!！?？])/g,
+  ];
+  const found = [];
+  for (const r of rudeTerms) {
+    if (text.includes(r) && !found.includes(r)) found.push(r);
+  }
+  for (const re of casualRegexes) {
+    const ms = text.match(re) || [];
+    for (const m of ms) {
+      const c = stripPunct(m);
+      if (c && !found.includes(c)) found.push(c);
+    }
+  }
+  return found;
+}
+
+function deterministicWritingGrade({
+  level = "N5",
+  task_type = "work_message",
+  prompt_my = "",
+  prompt_ja = "",
+  model_answer_ja = "",
+  required_patterns = [],
+  user_text_ja = "",
+}) {
+  const lvl = normalizeJlptLevel(level);
+  const patterns = Array.isArray(required_patterns)
+    ? required_patterns.map((p) => String(p || "").trim()).filter(Boolean)
+    : [];
+  const modelJa = stripEmojis(model_answer_ja || "");
+  const pre = precheckJapaneseInput(user_text_ja, lvl);
+
+  if (pre.blocked) {
+    return {
+      blocked: true,
+      score: pre.score,
+      passed: false,
+      grammar_score: pre.score,
+      naturalness_score: pre.score,
+      politeness_score: pre.score,
+      feedback_my: pre.feedback_my,
+      feedback_en: pre.feedback_en,
+      corrected_ja: modelJa || "申し訳ございませんが、確認いたします。",
+      key_fix_my:
+        patterns.length > 0
+          ? `လိုအပ်သော သဒ္ဒါပုံစံများ (${patterns.join(" / ")}) ကို ထည့်သွင်း၍ ဂျပန်လို ရေးသားပါ။`
+          : "ဂျပန်လုပ်ငန်းခွင်သုံး ယဉ်ကျေးသော ဝါကျအပြည့်အစုံ (です・ます) ဖြင့် ရေးသားပါ။",
+      graded_by: "rubric-writing-v1",
+    };
+  }
+
+  const text = pre.workingText;
+  const jpLen = pre.jpLen;
+  const canonUser = toCanonicalHiragana(text);
+  const canonModel = toCanonicalHiragana(modelJa);
+
+  const minLenByLevel = { N5: 10, N4: 16, N3: 24, N2: 34, N1: 42 };
+  const targetMinLen = minLenByLevel[lvl] || 14;
+
+  // Match required patterns (flexible: exact, stripped tilde, canonical hiragana)
+  const matched = [];
+  const missing = [];
+  for (const pat of patterns) {
+    const cleanPat = pat.replace(/^[〜~・\s]+|[〜~・\s]+$/g, "");
+    const parts = cleanPat.split(/[・/／\s]+/).filter((x) => x.length >= 1);
+    const canonPat = toCanonicalHiragana(cleanPat);
+    const hit =
+      (cleanPat && text.includes(cleanPat)) ||
+      (canonPat.length >= 2 && canonUser.includes(canonPat)) ||
+      (parts.length > 0 &&
+        parts.some(
+          (pt) =>
+            pt.length >= 2 &&
+            (text.includes(pt) || canonUser.includes(toCanonicalHiragana(pt)))
+        ));
+    if (hit) matched.push(pat);
+    else missing.push(pat);
+  }
+
+  const foundCasual = detectRudeOrCasual(text);
+  const keigoMarkers = [
+    "いたします", "いたしました", "ございます", "おります", "申し訳", "恐れ入りますが",
+    "お手数ですが", "承知", "よろしくお願い", "ご確認", "ご報告", "いただけます",
+    "でしょうか", "存じます", "幸いです", "失礼いたします", "お疲れ様です", "お世話になって",
+  ];
+  const politeEndings = ["ます", "ました", "ません", "ましょう", "です", "でした", "ください", "でしょうか"];
+  const keigoCount = keigoMarkers.filter((k) => text.includes(k) || canonUser.includes(toCanonicalHiragana(k))).length;
+  const politeCount = politeEndings.filter((k) => text.includes(k)).length;
+  const hasParticles = /[はがをにでへとからまで]/.test(text);
+  const hasPunct = /[。、]/.test(text);
+
+  const stems = extractScenarioStems(modelJa, prompt_ja);
+  let stemHits = 0;
+  for (const st of stems) {
+    if (text.includes(st) || canonUser.includes(st)) stemHits++;
+  }
+  const stemRatio = stems.length > 0 ? Math.min(1, stemHits / Math.max(2, Math.ceil(stems.length * 0.45))) : 0.5;
+  const bgSim = modelJa ? bigramSimilarity(canonUser, canonModel) : 0.35;
+
+  const patternRatio = patterns.length > 0 ? matched.length / patterns.length : 0.65;
+  const lengthRatio = Math.min(1, jpLen / targetMinLen);
+
+  // Sub-scores (0-100)
+  let grammarScore = Math.round(
+    28 +
+      patternRatio * 42 +
+      (hasParticles ? 14 : 0) +
+      lengthRatio * 12 +
+      (hasPunct ? 4 : 0)
+  );
+  let naturalnessScore = Math.round(
+    24 +
+      stemRatio * 34 +
+      Math.min(1, bgSim * 2.1) * 26 +
+      lengthRatio * 16
+  );
+  let politenessScore = 30;
+  if (lvl === "N5" || lvl === "N4") {
+    politenessScore = Math.min(100, 32 + politeCount * 18 + keigoCount * 14);
+  } else {
+    politenessScore = Math.min(100, 24 + politeCount * 12 + keigoCount * 20);
+  }
+
+  if (foundCasual.length > 0) {
+    politenessScore = Math.max(15, politenessScore - foundCasual.length * 28);
+    grammarScore = Math.max(25, grammarScore - 10);
+  }
+  if (jpLen < Math.max(6, Math.floor(targetMinLen * 0.45))) {
+    grammarScore = Math.min(grammarScore, 52);
+    naturalnessScore = Math.min(naturalnessScore, 48);
+  }
+  if (patterns.length > 0 && matched.length === 0 && stemHits === 0 && bgSim < 0.14) {
+    grammarScore = Math.min(grammarScore, 34);
+    naturalnessScore = Math.min(naturalnessScore, 30);
+  }
+
+  grammarScore = Math.max(10, Math.min(100, grammarScore));
+  naturalnessScore = Math.max(10, Math.min(100, naturalnessScore));
+  politenessScore = Math.max(10, Math.min(100, politenessScore));
+
+  let score = Math.round(grammarScore * 0.4 + naturalnessScore * 0.3 + politenessScore * 0.3);
+  if (foundCasual.length > 0 && keigoCount === 0) {
+    score = Math.min(score, 54);
+  }
+  if (jpLen < 6) {
+    score = Math.min(score, 42);
+  }
+  const passed = score >= 68;
+
+  let feedback_my = "";
+  let feedback_en = "";
+  let key_fix_my = "";
+
+  if (foundCasual.length > 0) {
+    feedback_my = `လုပ်ငန်းခွင်သုံးစာတွင် သာမန်/ရိုင်းသောစကား (${foundCasual.slice(0, 3).join(" / ")}) ပါဝင်နေပါသည်။ ${lvl} အဆင့် ဂျပန်လုပ်ငန်းခွင်တွင် ယဉ်ကျေးသော です・ます သို့မဟုတ် Keigo ဖြင့်သာ ရေးသားရပါမည်။`;
+    feedback_en = `Casual phrasing (${foundCasual.slice(0, 3).join(", ")}) detected. Japan workplace ${lvl} ${task_type} writing requires polite register.`;
+    key_fix_my = `သာမန်အသုံးအနှုန်းများကို ဖယ်ရှားပြီး ${missing.length > 0 ? missing.slice(0, 3).join(" / ") : "です・ます / いたします"} ဖြင့် ပြန်လည်ရေးသားပါ။`;
+  } else if (score >= 85) {
+    feedback_my = `အလွန်ကောင်းမွန်ပါသည်။ ${lvl} အဆင့် ဂျပန်လုပ်ငန်းခွင်တွင် တိုက်ရိုက်အသုံးပြုနိုင်သော သဒ္ဒါ၊ ယဉ်ကျေးမှုနှင့် သဘာဝကျမှု ပြည့်စုံပါသည်။`;
+    feedback_en = `Excellent ${lvl} workplace Japanese! Grammar, natural flow, and politeness are ready for real jobs in Japan.`;
+    key_fix_my =
+      missing.length > 0
+        ? `ပိုမိုပြည့်စုံစေရန် ${missing.slice(0, 2).join(" / ")} ပုံစံကိုပါ ထည့်သွင်းလေ့ကျင့်ကြည့်ပါ။`
+        : "စံပြအဖြေနှင့် နှိုင်းယှဉ်ပြီး ခန်းဂျီးစာလုံးပေါင်းနှင့် စာပိုဒ်ဖွဲ့စည်းပုံကို ထပ်မံလေ့လာပါ။";
+  } else if (passed) {
+    feedback_my = `ကောင်းမွန်ပါသည်။ ${lvl} အောင်မှတ် ရရှိပြီး ဆိုလိုရင်းရှင်းလင်းပါသည်။ လုပ်ငန်းခွင်အဆင့် ပိုမိုသပ်ရပ်စေရန် အောက်ပါအချက်ကို ပြင်ဆင်ကြည့်ပါ။`;
+    feedback_en = `Good pass at ${lvl} level! Meaning is clear; polish the missing patterns for supervisor-grade accuracy.`;
+    key_fix_my =
+      missing.length > 0
+        ? `ထပ်ဖြည့်သင့်သော သဒ္ဒါပုံစံများ - ${missing.slice(0, 3).join(" / ")}။`
+        : "ဝါကျအဆုံးသတ် ယဉ်ကျေးမှုနှင့် လုပ်ငန်းခွင်ဝေါဟာရများကို စံပြအဖြေအတိုင်း ထပ်မံတိုးမြှင့်ပါ။";
+  } else {
+    feedback_my = `${lvl} အဆင့် အောင်မှတ် (68+) မပြည့်သေးပါ။ စာကြောင်းတိုလွန်းခြင်း သို့မဟုတ် အဓိကသဒ္ဒါပုံစံများ မပါဝင်သေးခြင်း ဖြစ်နိုင်ပါသည်။`;
+    feedback_en = `Below ${lvl} pass threshold (68+). Expand into a complete workplace Japanese response using the required patterns.`;
+    key_fix_my =
+      missing.length > 0
+        ? `မဖြစ်မနေ ထည့်သွင်းရမည့် ပုံစံများ - ${missing.slice(0, 3).join(" / ")}။${prompt_my ? "" : ""}`
+        : `အနည်းဆုံး ဂျပန်စာလုံး ${targetMinLen} လုံးခန့်ဖြင့် ယဉ်ကျေးသော ဝါကျအပြည့်အစုံ ရေးသားပါ။`;
+  }
+
+  return {
+    blocked: false,
+    score,
+    passed,
+    grammar_score: grammarScore,
+    naturalness_score: naturalnessScore,
+    politeness_score: politenessScore,
+    feedback_my: stripEmojis(feedback_my),
+    feedback_en: stripEmojis(feedback_en),
+    corrected_ja: modelJa || text,
+    key_fix_my: stripEmojis(key_fix_my),
+    graded_by: "rubric-writing-v1",
+  };
+}
+
+function deterministicSenseiTurn({
+  level = "N5",
+  industry = "all",
+  scenario_title = "",
+  role_persona = "",
+  history = [],
+  user_text_ja = "",
+  turn_index = 0,
+  expected_markers = [],
+  model_reply_ja = "",
+}) {
+  const lvl = normalizeJlptLevel(level);
+  const turn = Math.max(0, Math.round(Number(turn_index || 0)));
+  const markers = Array.isArray(expected_markers)
+    ? expected_markers.map((m) => String(m || "").trim()).filter(Boolean)
+    : [];
+  const pre = precheckJapaneseInput(user_text_ja, lvl);
+
+  const industryHintMy = {
+    care: "介護 (သက်ကြီးရွယ်အိုစောင့်ရှောက်ရေး)",
+    hospitality: "外食・宿泊 (စားသောက်ဆိုင်/ဟိုတယ်)",
+    factory: "製造・物流 (စက်ရုံ/ကုန်စည်ပို့ဆောင်ရေး)",
+    construction: "建設・農業 (ဆောက်လုပ်ရေး/စိုက်ပျိုးရေး)",
+    it_office: "IT・技人国 (ရုံး/အင်ဂျင်နီယာ)",
+    all: "ဂျပန်လုပ်ငန်းခွင်",
+  }[String(industry || "all")] || "ဂျပန်လုပ်ငန်းခွင်";
+
+  if (pre.blocked) {
+    const gentleByLevel = {
+      N5: {
+        ja: "すみません、もう一度ゆっくり日本語で言ってください。",
+        rd: "すみません、もういちどゆっくりにほんごでいってください。",
+        my: "တောင်းပန်ပါတယ်၊ ဂျပန်လို ဖြည်းဖြည်းချင်း နောက်တစ်ခေါက် ပြောပြပေးပါ။",
+      },
+      N4: {
+        ja: "すみません、日本語でもう一度はっきり教えていただけますか。",
+        rd: "すみません、にほんごでもういちどはっきりおしえていただけますか。",
+        my: "တောင်းပန်ပါတယ်၊ ဂျပန်လို ရှင်းရှင်းလင်းလင်း နောက်တစ်ခေါက် ပြောပြပေးနိုင်မလား။",
+      },
+      N3: {
+        ja: "恐れ入りますが、日本語で状況をもう一度ご説明いただけますか。",
+        rd: "おそれいりますが、にほんごでじょうきょうをもういちどごせつめいいただけますか。",
+        my: "အားနာပါတယ်၊ အခြေအနေကို ဂျပန်လို နောက်တစ်ခေါက် ရှင်းပြပေးနိုင်မလား။",
+      },
+      N2: {
+        ja: "恐れ入りますが、敬語を使って日本語で改めてご回答いただけますでしょうか。",
+        rd: "おそれいりますが、けいごをつかってにほんごであらためてごかいとういただけますでしょうか。",
+        my: "အားနာပါတယ်၊ ယဉ်ကျေးသော Keigo ဖြင့် ဂျပန်လို ပြန်လည်ဖြေကြားပေးနိုင်မလား။",
+      },
+      N1: {
+        ja: "恐れ入りますが、ビジネス日本語にて要点を明確にお伝えいただけますでしょうか。",
+        rd: "おそれいりますが、びじねすにほんごにてようてんをめいかくにおつたえいただけますでしょうか。",
+        my: "အားနာပါတယ်၊ လုပ်ငန်းသုံး ဂျပန်ဘာသာဖြင့် အဓိကအချက်ကို ရှင်းလင်းစွာ ပြန်ပြောပေးပါ။",
+      },
+    }[lvl];
+    return {
+      blocked: true,
+      reply_ja: gentleByLevel.ja,
+      reply_reading: gentleByLevel.rd,
+      reply_my: gentleByLevel.my,
+      coaching_my: pre.feedback_my,
+      score: pre.score,
+      passed_turn: false,
+      next_hint_my:
+        markers.length > 0
+          ? `ဤအဆင့်အတွက် အသုံးဝင်သော စကားစုများ - ${markers.slice(0, 3).join(" / ")}။`
+          : `${lvl} အဆင့် ${industryHintMy} တွင် ယဉ်ကျေးသော です・ます ဝါကျဖြင့် ပြန်ဖြေကြည့်ပါ။`,
+      graded_by: "sensei-engine-v1",
+    };
+  }
+
+  const text = pre.workingText;
+  const jpLen = pre.jpLen;
+  const canonUser = toCanonicalHiragana(text);
+  const foundCasual = detectRudeOrCasual(text);
+
+  const politeHits = ["ます", "ました", "ません", "ましょう", "です", "でした", "ください", "でしょうか"].filter((p) =>
+    text.includes(p)
+  ).length;
+  const keigoHits = [
+    "いたします", "ございます", "おります", "申し訳", "承知", "かしこまりました",
+    "恐れ入りますが", "よろしくお願い", "お疲れ様", "失礼いたします", "いただけます",
+  ].filter((p) => text.includes(p) || canonUser.includes(toCanonicalHiragana(p))).length;
+
+  let markerHits = 0;
+  const missingMarkers = [];
+  for (const m of markers) {
+    const cm = toCanonicalHiragana(m);
+    if (text.includes(m) || (cm.length >= 2 && canonUser.includes(cm))) {
+      markerHits++;
+    } else {
+      missingMarkers.push(m);
+    }
+  }
+
+  const markerScore = markers.length > 0 ? Math.round((markerHits / markers.length) * 32) : 22;
+  const politeScore = lvl === "N5" || lvl === "N4"
+    ? Math.min(30, politeHits * 14 + keigoHits * 12)
+    : Math.min(34, politeHits * 10 + keigoHits * 16);
+  const lengthScore = jpLen >= 26 ? 24 : jpLen >= 16 ? 20 : jpLen >= 10 ? 15 : jpLen >= 6 ? 9 : 4;
+  const modelSim = model_reply_ja ? Math.round(Math.min(14, bigramSimilarity(canonUser, toCanonicalHiragana(model_reply_ja)) * 28)) : 10;
+
+  let score = 14 + markerScore + politeScore + lengthScore + modelSim;
+  if (foundCasual.length > 0 && keigoHits === 0) {
+    score = Math.min(46, score - 28);
+  }
+  if (politeHits === 0 && keigoHits === 0) {
+    score = Math.min(48, score - 20);
+  }
+  if (jpLen < 5) {
+    score = Math.min(44, score);
+  }
+  score = Math.max(12, Math.min(100, Math.round(score)));
+  const passedTurn = score >= 65;
+
+  const followUps = {
+    N5: [
+      {
+        ja: "はい、よく分かりました。次にお仕事で気をつけることを教えてください。",
+        rd: "はい、よくわかりました。つぎにおしごとできをつけることをおしえてください。",
+        my: "ဟုတ်ကဲ့၊ ကောင်းကောင်းနားလည်ပါပြီ။ နောက်တစ်ခုအနေနဲ့ အလုပ်မှာ သတိထားရမယ့်အချက်ကို ပြောပြပေးပါ။",
+        hint: "「安全に気をつけます」「時間を守ります」 စသည့် ရိုးရှင်းသော ます-form ဖြင့် ဖြေကြည့်ပါ။",
+      },
+      {
+        ja: "いいですね。では、明日もよろしくお願いします。何か質問はありますか。",
+        rd: "いいですね。では、あしたもよろしくおねがいします。なにかしつもんはありますか。",
+        my: "ကောင်းပါတယ်။ ဒါဆို မနက်ဖြန်လည်း ကြိုးစားပေးပါဦး။ မေးစရာတစ်ခုခု ရှိပါသလား။",
+        hint: "「はい、ありがとうございます。よろしくお願いします。」 ဟု ယဉ်ကျေးစွာ အဆုံးသတ်နှုတ်ဆက်ပါ။",
+      },
+    ],
+    N4: [
+      {
+        ja: "承知しました。もし作業中に分からないことがあったら、どうしますか。",
+        rd: "しょうちしました。もしさぎょうちゅうにわからないことがあったら、どうしますか。",
+        my: "နားလည်ပါပြီ။ အလုပ်လုပ်နေစဉ် နားမလည်တာရှိလာရင် ဘယ်လိုလုပ်မလဲ။",
+        hint: "「すぐ先輩に報告・相談します」「確認してから行います」 (報連相) ကို ထည့်ပြောပါ။",
+      },
+      {
+        ja: "しっかり答えられましたね。シフトや体調管理について一言お願いします。",
+        rd: "しっかりこたえられましたね。しふとやたいちょうかんりについてひとことおねがいします。",
+        my: "သေချာဖြေဆိုနိုင်ပါတယ်။ အလုပ်ချိန်ဇယားနဲ့ ကျန်းမာရေးဂရုစိုက်မှုအကြောင်း တစ်ခွန်းလောက် ပြောပြပေးပါ။",
+        hint: "「体調管理に気をつけて、毎日元気に頑張ります」 ဟု ယုံကြည်မှုရှိရှိ ဖြေဆိုပါ။",
+      },
+    ],
+    N3: [
+      {
+        ja: "なるほど、よく整理できていますね。再発防止のためにどんな工夫ができますか。",
+        rd: "なるほど、よくせいりできていますね。さいはつぼうしのためにどんなくふうができますか。",
+        my: "ဟုတ်ကဲ့၊ စနစ်တကျရှင်းပြနိုင်ပါတယ်။ နောက်ထပ်မဖြစ်အောင် ဘယ်လိုနည်းလမ်းတွေ လုပ်ဆောင်နိုင်မလဲ။",
+        hint: "「〜ようにします」「チェックリストを確認することで〜」 ဖြင့် ဖြေရှင်းချက်တင်ပြပါ။",
+      },
+      {
+        ja: "チームリーダーとして頼もしいですね。最後に今後の目標を教えてください。",
+        rd: "ちーむりーだーとしてたのもしいですね。さいごにこんごのもくひょうをおしえてください。",
+        my: "အဖွဲ့ခေါင်းဆောင်အနေနဲ့ အားကိုးရပါတယ်။ နောက်ဆုံးအနေနဲ့ ရှေ့ဆက်ရည်မှန်းချက်ကို ပြောပြပေးပါ။",
+        hint: "「特定技能2号や資格取得を目指して貢献したいです」 ဟု ဖြေဆိုပါ။",
+      },
+    ],
+    N2: [
+      {
+        ja: "ご説明ありがとうございます。コストやスケジュールの面で懸念点はございますか。",
+        rd: "ごせつめいありがとうございます。こすとやすけじゅーるのめんできねんてんはございますか。",
+        my: "ရှင်းပြပေးမှုအတွက် ကျေးဇူးတင်ပါတယ်။ ကုန်ကျစရိတ်နဲ့ အချိန်ဇယားပိုင်းမှာ စိုးရိမ်စရာအချက် ရှိပါသလား။",
+        hint: "「恐れ入りますが、一点だけご相談がございます」「〜を踏まえて調整いたします」 ဟု ဖြေပါ။",
+      },
+      {
+        ja: "大変的確なご提案でした。それでは最終確認として今後の進め方をお聞かせください。",
+        rd: "たいへんてきかくなごていあんでした。それではさいしゅうかくにんとしてこんごのすすめかたをおきかせください。",
+        my: "အလွန်တိကျကောင်းမွန်တဲ့ အကြံပြုချက်ပါ။ နောက်ဆုံးအတည်ပြုချက်အနေနဲ့ ရှေ့ဆက်လုပ်ငန်းစဉ်ကို ပြောပြပေးပါ။",
+        hint: "「承知いたしました。本日中に資料を共有いたします」 ဟု Business Keigo ဖြင့် အဆုံးသတ်ပါ။",
+      },
+    ],
+    N1: [
+      {
+        ja: "興味深い視点ですね。先方の要望と弊社のリスクをどう折り合いをつけるお考えですか。",
+        rd: "きょうみぶかいしてんですね。せんぽうのようぼうとへいしゃのりすくをどうおりあいをつけるおかんがえですか。",
+        my: "စိတ်ဝင်စားစရာ အမြင်ပါပဲ။ တစ်ဖက်ကုမ္ပဏီရဲ့ တောင်းဆိုချက်နဲ့ ကျွန်တော်တို့ဘက်က အန္တရာယ်ကို ဘယ်လိုညှိနှိုင်းမလဲ။",
+        hint: "「双方にとってメリットがある形を模索しつつ、段階的な合意をご提案いたします」 ဖြင့် ဖြေပါ။",
+      },
+      {
+        ja: "説得力のあるご見解です。本日の協議内容を踏まえ、最終的な合意事項をまとめていただけますか。",
+        rd: "せっとくりょくのあるごけんかいです。ほんじつのきょうぎないようをふまえ、さいしゅうてきなごういじこうをまとめていただけますか。",
+        my: "ယုံကြည်စိတ်ချရတဲ့ သုံးသပ်ချက်ပါ။ ဒီနေ့ဆွေးနွေးချက်တွေအပေါ် အခြေခံပြီး နောက်ဆုံးသဘောတူညီချက်ကို အကျဉ်းချုပ်ပေးပါ။",
+        hint: "「本日の議論を踏まえ、〜をもって合意とさせていただきたく存じます」 ဟု Executive Keigo ဖြင့် ပိတ်ပါ။",
+      },
+    ],
+  };
+
+  const bank = followUps[lvl] || followUps.N5;
+  const pick = bank[turn % bank.length];
+
+  let coaching_my = "";
+  if (foundCasual.length > 0) {
+    coaching_my = `သာမန်စကား (${foundCasual.slice(0, 2).join(" / ")}) ပါဝင်နေပါသည်။ ${lvl} ${industryHintMy} အင်တာဗျူးတွင် ယဉ်ကျေးသော です・ます သို့မဟုတ် Keigo ဖြင့်သာ ပြောဆိုပါ။`;
+  } else if (passedTurn) {
+    coaching_my =
+      missingMarkers.length > 0
+        ? `အလှည့်အောင်မြင်ပါသည် (${score}/100)။ ${lvl} အဆင့် ပိုမိုသဘာဝကျစေရန် ${missingMarkers.slice(0, 2).join(" / ")} ကိုပါ ထည့်ပြောကြည့်ပါ။`
+        : `အလွန်ကောင်းမွန်ပါသည် (${score}/100)။ ${scenario_title ? `「${scenario_title}」` : industryHintMy} အတွက် ယဉ်ကျေးပြီး ရှင်းလင်းသော ဂျပန်စကားပြောဖြစ်ပါသည်။`;
+  } else {
+    coaching_my = `အဖြေတိုလွန်းနေခြင်း သို့မဟုတ် ယဉ်ကျေးမှုအဆုံးသတ် မပြည့်စုံသေးပါ (${score}/100)။ ${missingMarkers.length > 0 ? `${missingMarkers.slice(0, 2).join(" / ")} ကို ထည့်၍ ` : ""}ဝါကျအပြည့်အစုံ ပြန်ပြောကြည့်ပါ။`;
+  }
+
+  return {
+    blocked: false,
+    reply_ja: stripEmojis(pick.ja),
+    reply_reading: stripEmojis(pick.rd),
+    reply_my: stripEmojis(pick.my),
+    coaching_my: stripEmojis(coaching_my),
+    score,
+    passed_turn: passedTurn,
+    next_hint_my: stripEmojis(
+      !passedTurn && missingMarkers.length > 0
+        ? `အကြံပြုစကားစု - ${missingMarkers.slice(0, 3).join(" / ")} ဖြင့် ထပ်မံပြောကြည့်ပါ။`
+        : pick.hint
+    ),
+    graded_by: "sensei-engine-v1",
+  };
+}
+
 // ===== FREE-PLAN SQLITE DURABLE OBJECT: KYOTO MULTIPLAYER ROOM (HIBERNATION API) =====
 const MAX_ROOM_PLAYERS = 24;
 
@@ -1450,14 +2265,15 @@ export default {
           return json({ ok: false, error: "ဖုန်းနံပါတ်၊ အမည် နှင့် PIN ဂဏန်း ၄ လုံးအထက် ဖြည့်သွင်းပေးပါ။" }, 400);
         }
 
-        const existing = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const existing = await findStudentByPhone(db, phone);
         const pinHash = await sha256("stu-pin:" + phone + ":" + pin);
         if (existing) {
           if (existing.pin_hash !== pinHash) {
             return json({ ok: false, error: "ဤဖုန်းနံပါတ်ဖြင့် အကောင့်ဖွင့်ပြီးသားဖြစ်ပါသည်။ Login ဝင်ရောက်ပါ။" }, 409);
           }
           const token = await makeStudentToken(phone, pinHash);
-          return json({ ok: true, token, student: formatStudentPublic(existing) });
+          const studentPub = await formatStudentWithSubs(db, existing);
+          return json({ ok: true, token, student: studentPub });
         }
 
         const ts = nowIso();
@@ -1465,9 +2281,10 @@ export default {
           "INSERT INTO students (phone, name, pin_hash, sector, plan, plan_expires_at, total_exams, best_score, streak_days, created_at, last_active_at) VALUES (?, ?, ?, ?, 'free', NULL, 0, 0, 1, ?, ?)"
         ).bind(phone, name, pinHash, sector, ts, ts).run();
 
-        const created = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const created = await findStudentByPhone(db, phone);
         const token = await makeStudentToken(phone, pinHash);
-        return json({ ok: true, token, student: formatStudentPublic(created) });
+        const studentPub = await formatStudentWithSubs(db, created);
+        return json({ ok: true, token, student: studentPub });
       }
 
       if (path === "/api/auth/login" && request.method === "POST") {
@@ -1477,7 +2294,7 @@ export default {
         if (phone.length < 7 || pin.length < 4) {
           return json({ ok: false, error: "ဖုန်းနံပါတ်နှင့် PIN မှန်ကန်စွာ ဖြည့်သွင်းပါ။" }, 400);
         }
-        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const stu = await findStudentByPhone(db, phone);
         if (!stu) {
           return json({ ok: false, error: "အကောင့်မတွေ့ရှိပါ။ အကောင့်အသစ် ဖွင့်လှစ်ပါ။" }, 404);
         }
@@ -1489,10 +2306,11 @@ export default {
         const token = await makeStudentToken(phone, pinHash);
         const attempts = await db.prepare("SELECT * FROM exam_attempts WHERE student_phone = ? ORDER BY created_at DESC LIMIT 20").bind(phone).all();
         const payments = await db.prepare("SELECT order_code, plan_id, amount_mmk, kpay_tx_id, sender_name, status, admin_note, created_at, reviewed_at FROM payments WHERE student_phone = ? ORDER BY created_at DESC LIMIT 10").bind(phone).all();
+        const studentPub = await formatStudentWithSubs(db, stu);
         return json({
           ok: true,
           token,
-          student: formatStudentPublic(stu),
+          student: studentPub,
           attempts: attempts.results || [],
           payments: payments.results || [],
         });
@@ -1502,16 +2320,17 @@ export default {
       if (path === "/api/student/me" && request.method === "GET") {
         const phone = normalizePhone(url.searchParams.get("phone"));
         const tok = request.headers.get("X-Student-Token") || "";
-        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const stu = await findStudentByPhone(db, phone);
         if (!stu) return json({ ok: false, error: "Student not found" }, 404);
         const expected = await makeStudentToken(phone, stu.pin_hash);
         if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
 
         const attempts = await db.prepare("SELECT * FROM exam_attempts WHERE student_phone = ? ORDER BY created_at DESC LIMIT 20").bind(phone).all();
         const payments = await db.prepare("SELECT order_code, plan_id, amount_mmk, kpay_tx_id, sender_name, status, admin_note, created_at, reviewed_at FROM payments WHERE student_phone = ? ORDER BY created_at DESC LIMIT 10").bind(phone).all();
+        const studentPub = await formatStudentWithSubs(db, stu);
         return json({
           ok: true,
-          student: formatStudentPublic(stu),
+          student: studentPub,
           attempts: attempts.results || [],
           payments: payments.results || [],
         });
@@ -1519,9 +2338,24 @@ export default {
 
       // 4b. Public Top-100 Leaderboard (Real Students from D1, zero phone PII exposed)
       if (path === "/api/leaderboard" && request.method === "GET") {
-        const rows = await db.prepare(
-          "SELECT phone, name, sector, plan, plan_expires_at, COALESCE(xp, 0) AS xp, COALESCE(duel_wins, 0) AS duel_wins, COALESCE(equipped_outfit, 'starter_trainee') AS equipped_outfit FROM students ORDER BY COALESCE(xp, 0) DESC, COALESCE(duel_wins, 0) DESC LIMIT 100"
-        ).all();
+        let rows;
+        try {
+          rows = await db.prepare(
+            "SELECT rowid AS _rowid, phone, name, sector, plan, plan_expires_at, COALESCE(xp, 0) AS xp, COALESCE(duel_wins, 0) AS duel_wins, COALESCE(equipped_outfit, 'starter_trainee') AS equipped_outfit FROM students ORDER BY COALESCE(xp, 0) DESC, COALESCE(duel_wins, 0) DESC LIMIT 100"
+          ).all();
+        } catch (_) {
+          rows = await db.prepare(
+            "SELECT phone, name, sector, plan, plan_expires_at, COALESCE(xp, 0) AS xp, COALESCE(duel_wins, 0) AS duel_wins, COALESCE(equipped_outfit, 'starter_trainee') AS equipped_outfit FROM students ORDER BY COALESCE(xp, 0) DESC, COALESCE(duel_wins, 0) DESC LIMIT 100"
+          ).all();
+        }
+        const proSubIds = new Set();
+        try {
+          const nowStr = nowIso();
+          const subRes = await db.prepare(
+            "SELECT student_id FROM student_subscriptions WHERE status = 'active' AND track_code IN ('ssw_pro', 'all_access') AND expires_at > ?"
+          ).bind(nowStr).all();
+          for (const sr of subRes.results || []) proSubIds.add(Number(sr.student_id));
+        } catch (_) {}
         const entries = (rows.results || []).map((r) => ({
           id: makePublicId(r.phone),
           name: stripEmojis(r.name || "Kyoto Trainee") || "Kyoto Trainee",
@@ -1529,7 +2363,7 @@ export default {
           xp: Math.max(0, Number(r.xp || 0)),
           duel_wins: Math.max(0, Number(r.duel_wins || 0)),
           equipped_outfit: String(r.equipped_outfit || "starter_trainee"),
-          is_pro: isPlanActive(r),
+          is_pro: isPlanActive(r) || proSubIds.has(getStudentNumericId(r)),
         }));
         return json({ ok: true, entries });
       }
@@ -1539,12 +2373,14 @@ export default {
         const body = await request.json();
         const phone = normalizePhone(body.phone);
         const tok = request.headers.get("X-Student-Token") || "";
-        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const stu = await findStudentByPhone(db, phone);
         if (!stu) return json({ ok: false, error: "Student not found" }, 404);
         const expected = await makeStudentToken(phone, stu.pin_hash);
         if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
 
-        const activePro = isPlanActive(stu);
+        const subRows = await getStudentSubRows(db, getStudentNumericId(stu));
+        const subsMap = buildSubscriptionsMap(stu, subRows);
+        const activePro = Boolean(isPlanActive(stu) || subsMap.ssw_pro?.active || subsMap.all_access?.active);
         const nextXp = Math.max(
           Number(stu.xp || 0),
           Math.min(500000, Math.round(Number(body.xp ?? stu.xp ?? 0)))
@@ -1598,8 +2434,8 @@ export default {
           phone
         ).run();
 
-        const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
-        return json({ ok: true, student: formatStudentPublic(updated) });
+        const updated = await findStudentByPhone(db, phone);
+        return json({ ok: true, student: formatStudentPublic(updated, subRows) });
       }
 
       // 4d. Server-Authoritative Cosmetic Purchase (Atomic Coins / KP Gems Deduction)
@@ -1610,7 +2446,7 @@ export default {
         const itemId = String(body.item_id || "").trim();
         const tok = request.headers.get("X-Student-Token") || "";
 
-        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const stu = await findStudentByPhone(db, phone);
         if (!stu) return json({ ok: false, error: "Student not found" }, 404);
         const expected = await makeStudentToken(phone, stu.pin_hash);
         if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
@@ -1619,7 +2455,9 @@ export default {
         const rule = rulesMap[itemId];
         if (!rule) return json({ ok: false, error: "Cosmetic item not found" }, 404);
 
-        const activePro = isPlanActive(stu);
+        const subRows = await getStudentSubRows(db, getStudentNumericId(stu));
+        const subsMap = buildSubscriptionsMap(stu, subRows);
+        const activePro = Boolean(isPlanActive(stu) || subsMap.ssw_pro?.active || subsMap.all_access?.active);
         const ownedList = kind === "emote"
           ? safeJsonArray(stu.owned_emotes, DEFAULT_OWNED_EMOTES)
           : safeJsonArray(stu.owned_outfits, DEFAULT_OWNED_OUTFITS);
@@ -1634,8 +2472,8 @@ export default {
             await db.prepare("UPDATE students SET equipped_outfit = ?, last_active_at = ? WHERE phone = ?")
               .bind(itemId, nowIso(), phone).run();
           }
-          const latest = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
-          const pub = formatStudentPublic(latest);
+          const latest = await findStudentByPhone(db, phone);
+          const pub = formatStudentPublic(latest, subRows);
           return json({
             ok: true,
             already_owned: true,
@@ -1678,8 +2516,8 @@ export default {
           }
         }
 
-        const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
-        const pub = formatStudentPublic(updated);
+        const updated = await findStudentByPhone(db, phone);
+        const pub = formatStudentPublic(updated, subRows);
         return json({
           ok: true,
           student: pub,
@@ -1688,6 +2526,73 @@ export default {
           owned_outfits: pub.owned_outfits,
           owned_emotes: pub.owned_emotes,
         });
+      }
+
+      // 4e. JLPT 4-Skill Progress + FSRS Deck Sync (GET / POST)
+      if (path === "/api/jlpt/progress" && request.method === "GET") {
+        const phone = normalizePhone(url.searchParams.get("phone"));
+        const tok = request.headers.get("X-Student-Token") || "";
+        const reqLevel = url.searchParams.get("level");
+        const stu = await findStudentByPhone(db, phone);
+        if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+        const expected = await makeStudentToken(phone, stu.pin_hash);
+        if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
+
+        const sid = getStudentNumericId(stu);
+        let res;
+        if (reqLevel && VALID_JLPT_LEVELS.has(reqLevel.toUpperCase())) {
+          res = await db
+            .prepare("SELECT level, progress_json, updated_at FROM jlpt_progress WHERE student_id = ? AND level = ?")
+            .bind(sid, reqLevel.toUpperCase())
+            .all();
+        } else {
+          res = await db
+            .prepare("SELECT level, progress_json, updated_at FROM jlpt_progress WHERE student_id = ?")
+            .bind(sid)
+            .all();
+        }
+        const progress = {};
+        const updatedAtByLevel = {};
+        for (const row of res.results || []) {
+          try {
+            progress[row.level] = JSON.parse(row.progress_json || "{}");
+          } catch (_) {
+            progress[row.level] = {};
+          }
+          updatedAtByLevel[row.level] = row.updated_at;
+        }
+        return json({ ok: true, progress, updated_at_by_level: updatedAtByLevel });
+      }
+
+      if (path === "/api/jlpt/progress" && request.method === "POST") {
+        const body = await request.json();
+        const phone = normalizePhone(body.phone || body.student_phone);
+        const tok = request.headers.get("X-Student-Token") || "";
+        const level = normalizeJlptLevel(body.level);
+        if (!VALID_JLPT_LEVELS.has(String(body.level || "").trim().toUpperCase())) {
+          return json({ ok: false, error: "Valid JLPT level (N5-N1) is required" }, 400);
+        }
+        const stu = await findStudentByPhone(db, phone);
+        if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+        const expected = await makeStudentToken(phone, stu.pin_hash);
+        if (tok !== expected) return json({ ok: false, error: "Unauthorized" }, 401);
+
+        const rawData = body.data ?? body.progress ?? body.progress_json ?? {};
+        const serialized = typeof rawData === "string" ? rawData : JSON.stringify(rawData);
+        if (serialized.length > 250000) {
+          return json({ ok: false, error: "JLPT progress payload too large" }, 413);
+        }
+
+        const sid = getStudentNumericId(stu);
+        const ts = nowIso();
+        await db
+          .prepare(
+            "INSERT OR REPLACE INTO jlpt_progress (student_id, level, progress_json, updated_at) VALUES (?, ?, ?, ?)"
+          )
+          .bind(sid, level, serialized, ts)
+          .run();
+        await db.prepare("UPDATE students SET last_active_at = ? WHERE phone = ?").bind(ts, phone).run();
+        return json({ ok: true, level, updated_at: ts });
       }
 
       // 5. Save Exam Attempt
@@ -1715,12 +2620,12 @@ export default {
         return json({ ok: true, score_pct: scorePct, passed: Boolean(passed) });
       }
 
-      // 6. Submit KBZPay Slip Order
+      // 6. Submit KBZPay Slip Order (Supports SSW Pro, JLPT N5-N1 Tracks, VIP All-Access & KP Gem Packs)
       if (path === "/api/payments/submit" && request.method === "POST") {
         const body = await request.json();
         const phone = normalizePhone(body.student_phone);
         const name = String(body.student_name || "").trim() || "Student";
-        const planId = String(body.plan_id || "monthly");
+        const planId = String(body.plan_id || "monthly").trim().toLowerCase();
         const amountMmk = Number(body.amount_mmk || 45000);
         const kpayTxId = String(body.kpay_tx_id || "").replace(/[^0-9A-Za-z]/g, "").trim();
         const senderName = String(body.sender_name || "").trim();
@@ -1741,18 +2646,21 @@ export default {
         ).bind(orderCode, phone, name, planId, amountMmk, kpayTxId, senderName, slipImage, isDup, ts).run();
 
         const isGemPack = Boolean(GEM_PACK_AMOUNTS[planId]);
+        const resolved = isGemPack ? null : resolvePlanTrack(planId);
+        const messageMy = isGemPack
+          ? "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး KP Gems များ ထည့်သွင်းပေးပါမည်။"
+          : `KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး ${trackLabelMy(resolved.track_code)} ဖွင့်ပေးပါမည်။`;
         return json({
           ok: true,
           order_code: orderCode,
+          track_code: resolved ? resolved.track_code : "gems",
           status: "pending",
           is_duplicate_tx: Boolean(isDup),
-          message_my: isGemPack
-            ? "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး KP Gems များ ထည့်သွင်းပေးပါမည်။"
-            : "KBZPay ငွေလွှဲပြေစာ လက်ခံရရှိပါပြီ။ Admin မှ ၁၅ မိနစ်အတွင်း စစ်ဆေးပြီး Pro အကောင့် ဖွင့်ပေးပါမည်။",
+          message_my: messageMy,
         });
       }
 
-      // 7. Redeem School / Launch Coupon Code
+      // 7. Redeem School / Launch Coupon Code (Supports Legacy SSW Pro + JLPT N5-N1 + VIP All-Access)
       if (path === "/api/coupons/redeem" && request.method === "POST") {
         const body = await request.json();
         const phone = normalizePhone(body.student_phone);
@@ -1760,7 +2668,7 @@ export default {
         if (phone.length < 7 || !code) {
           return json({ ok: false, error: "ကူပွန်ကုဒ် မှန်ကန်စွာ ထည့်သွင်းပါ။" }, 400);
         }
-        const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+        const stu = await findStudentByPhone(db, phone);
         if (!stu) return json({ ok: false, error: "အကောင့်အရင် ဝင်ရောက်ပေးပါ။" }, 404);
 
         const cpn = await db.prepare("SELECT * FROM coupons WHERE code = ? AND active = 1").bind(code).first();
@@ -1768,13 +2676,28 @@ export default {
           return json({ ok: false, error: "ကူပွန်ကုဒ် မမှန်ကန်ပါ သို့မဟုတ် အသုံးပြုခွင့် ပြည့်သွားပါပြီ။" }, 400);
         }
 
-        const newExp = addDaysIso(cpn.duration_days, stu.plan_expires_at);
-        await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
-          .bind(cpn.plan_id, newExp, nowIso(), phone).run();
+        const resolved = resolvePlanTrack(cpn.plan_id, Number(cpn.duration_days || 30));
+        const sid = getStudentNumericId(stu);
+        await upsertStudentSubscription(db, sid, resolved.track_code, cpn.duration_days, false);
+
+        if (resolved.grantsLegacyPro) {
+          const newExp = addDaysIso(cpn.duration_days, stu.plan_expires_at);
+          await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
+            .bind(cpn.plan_id, newExp, nowIso(), phone).run();
+        } else {
+          await db.prepare("UPDATE students SET last_active_at = ? WHERE phone = ?")
+            .bind(nowIso(), phone).run();
+        }
         await db.prepare("UPDATE coupons SET used_count = used_count + 1 WHERE code = ?").bind(code).run();
 
-        const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
-        return json({ ok: true, student: formatStudentPublic(updated), duration_days: cpn.duration_days });
+        const updated = await findStudentByPhone(db, phone);
+        const studentPub = await formatStudentWithSubs(db, updated);
+        return json({
+          ok: true,
+          student: studentPub,
+          track_code: resolved.track_code,
+          duration_days: cpn.duration_days,
+        });
       }
 
       // 8. AI Keigo Grader (Strict Deterministic Pre-Check + Gemini Live if configured + Rubric Engine v2)
@@ -1952,6 +2875,250 @@ Student answer: ${userText}`
         }, 501);
       }
 
+      // 8c. AI Work-in-Japan JLPT N5-N1 Writing Grader (Strict Pre-Check + Daily Limit 25 + Gemini 2.5 Flash + Rubric Fallback)
+      if (path === "/api/ai/grade-writing" && request.method === "POST") {
+        const body = await request.json();
+        const level = normalizeJlptLevel(body.level);
+        const taskType = String(body.task_type || "work_message").slice(0, 40);
+        const promptMy = String(body.prompt_my || "").slice(0, 800);
+        const promptJa = String(body.prompt_ja || "").slice(0, 800);
+        const modelAnswerJa = String(body.model_answer_ja || "").slice(0, 1200);
+        const requiredPatterns = Array.isArray(body.required_patterns) ? body.required_patterns.slice(0, 12) : [];
+        const userTextJa = String(body.user_text_ja || "").trim().slice(0, 2500);
+
+        const rubric = deterministicWritingGrade({
+          level,
+          task_type: taskType,
+          prompt_my: promptMy,
+          prompt_ja: promptJa,
+          model_answer_ja: modelAnswerJa,
+          required_patterns: requiredPatterns,
+          user_text_ja: userTextJa,
+        });
+
+        // Always short-circuit blocked inputs (empty, non-Japanese, spam) without consuming daily AI quota
+        if (rubric.blocked) {
+          const { blocked: _b, ...cleanRubric } = rubric;
+          return json({ ok: true, result: cleanRubric });
+        }
+
+        // Resolve student ID (authenticated student or IP guest bucket) for fair-use daily limit (<= 25/day)
+        let usageId = getGuestUsageId(request);
+        const phone = normalizePhone(body.phone || body.student_phone);
+        const tok = request.headers.get("X-Student-Token") || "";
+        if (phone.length >= 7 && tok) {
+          const stu = await findStudentByPhone(db, phone);
+          if (stu && tok === (await makeStudentToken(phone, stu.pin_hash))) {
+            usageId = getStudentNumericId(stu);
+          }
+        }
+        const usage = await checkAndIncrementAiUsage(db, usageId, "writing", 25);
+        if (!usage.allowed) {
+          return json({
+            ok: false,
+            rate_limited: true,
+            usage: { used: usage.used, limit: usage.limit },
+            error: "ယနေ့အတွက် AI စာရေးစစ်ဆေးမှု (၂၅ ကြိမ်) ပြည့်သွားပါပြီ။ မနက်ဖြန် ပြန်လည်လေ့ကျင့်နိုင်ပါသည်။",
+          }, 429);
+        }
+
+        const settings = await getSettingsMap(db);
+        const apiKey = settings.gemini_api_key;
+        if (apiKey && apiKey.length > 15) {
+          try {
+            const gemRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  contents: [{
+                    parts: [{
+                      text: `You are a PhD Japanese Applied Linguistics & Work-in-Japan JLPT ${level} writing examiner for Myanmar learners.
+STRICT RULES:
+- ZERO emojis anywhere in your output.
+- All Burmese text MUST be clean NFC Myanmar Unicode, honest, practical, and tailored to real Japanese workplaces.
+- Grade strictly for JLPT ${level} (${taskType}): penalize casual Tameguchi in work messages/reports/emails, missing particles, unnatural L1 literal translations, or off-topic replies. Pass threshold is score >= 68.
+
+Return ONLY valid JSON with exact keys:
+score (int 0-100), passed (boolean), grammar_score (int 0-100), naturalness_score (int 0-100), politeness_score (int 0-100), feedback_my (string, NFC Burmese Unicode), feedback_en (string, concise English), corrected_ja (string, natural supervisor-ready Japanese rewrite), key_fix_my (string, 1-2 sentence NFC Burmese top fix).
+
+JLPT Level: ${level}
+Task Type: ${taskType}
+Prompt (Burmese): ${promptMy}
+Prompt (Japanese): ${promptJa}
+Required Patterns: ${requiredPatterns.join(", ")}
+Model Answer (Japanese): ${modelAnswerJa}
+Student Answer (Japanese): ${userTextJa}`
+                    }]
+                  }],
+                  generationConfig: { responseMimeType: "application/json", temperature: 0.2 }
+                })
+              }
+            );
+            if (gemRes.ok) {
+              const gj = await gemRes.json();
+              const rawTxt = gj?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+              const parsed = JSON.parse(rawTxt);
+              const safeGrammar = Math.max(0, Math.min(100, Math.round(Number(parsed.grammar_score ?? rubric.grammar_score))));
+              const safeNatural = Math.max(0, Math.min(100, Math.round(Number(parsed.naturalness_score ?? rubric.naturalness_score))));
+              const safePolite = Math.max(0, Math.min(100, Math.round(Number(parsed.politeness_score ?? rubric.politeness_score))));
+              let safeScore = Math.max(0, Math.min(100, Math.round(Number(parsed.score ?? rubric.score))));
+              if (rubric.score <= 45) safeScore = Math.min(safeScore, 58);
+              return json({
+                ok: true,
+                usage: { used: usage.used, limit: usage.limit },
+                result: {
+                  score: safeScore,
+                  passed: safeScore >= 68,
+                  grammar_score: safeGrammar,
+                  naturalness_score: safeNatural,
+                  politeness_score: safePolite,
+                  feedback_my: stripEmojis(parsed.feedback_my || rubric.feedback_my),
+                  feedback_en: stripEmojis(parsed.feedback_en || rubric.feedback_en),
+                  corrected_ja: stripEmojis(parsed.corrected_ja || rubric.corrected_ja),
+                  key_fix_my: stripEmojis(parsed.key_fix_my || rubric.key_fix_my),
+                  graded_by: "gemini-2.5-flash",
+                },
+              });
+            }
+          } catch (_) {
+            // Fall through cleanly to deterministic writing rubric
+          }
+        }
+
+        const { blocked: _b2, ...cleanRubric } = rubric;
+        return json({
+          ok: true,
+          usage: { used: usage.used, limit: usage.limit },
+          result: cleanRubric,
+        });
+      }
+
+      // 8d. AI Sensei Level-Constrained Work-in-Japan Interview & Roleplay Chat (Daily Limit 30 + Gemini 2.5 Flash + Fallback)
+      if (path === "/api/ai/sensei-chat" && request.method === "POST") {
+        const body = await request.json();
+        const level = normalizeJlptLevel(body.level);
+        const industry = String(body.industry || "all").slice(0, 40);
+        const scenarioTitle = String(body.scenario_title || "").slice(0, 200);
+        const rolePersona = String(body.role_persona || "Japanese Workplace Supervisor").slice(0, 200);
+        const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+        const userTextJa = String(body.user_text_ja || "").trim().slice(0, 1200);
+        const turnIndex = Math.max(0, Math.min(30, Math.round(Number(body.turn_index || 0))));
+        const expectedMarkers = Array.isArray(body.expected_markers) ? body.expected_markers.slice(0, 10) : [];
+        const modelReplyJa = String(body.model_reply_ja || "").slice(0, 600);
+
+        const fallbackTurn = deterministicSenseiTurn({
+          level,
+          industry,
+          scenario_title: scenarioTitle,
+          role_persona: rolePersona,
+          history,
+          user_text_ja: userTextJa,
+          turn_index: turnIndex,
+          expected_markers: expectedMarkers,
+          model_reply_ja: modelReplyJa,
+        });
+
+        // Do not burn daily quota on empty / non-Japanese / spam inputs
+        if (fallbackTurn.blocked) {
+          const { blocked: _b, ...cleanTurn } = fallbackTurn;
+          return json({ ok: true, result: cleanTurn });
+        }
+
+        let usageId = getGuestUsageId(request);
+        const phone = normalizePhone(body.phone || body.student_phone);
+        const tok = request.headers.get("X-Student-Token") || "";
+        if (phone.length >= 7 && tok) {
+          const stu = await findStudentByPhone(db, phone);
+          if (stu && tok === (await makeStudentToken(phone, stu.pin_hash))) {
+            usageId = getStudentNumericId(stu);
+          }
+        }
+        const usage = await checkAndIncrementAiUsage(db, usageId, "speaking", 30);
+        if (!usage.allowed) {
+          return json({
+            ok: false,
+            rate_limited: true,
+            usage: { used: usage.used, limit: usage.limit },
+            error: "ယနေ့အတွက် AI Sensei စကားပြောလေ့ကျင့်မှု (၃၀ ကြိမ်) ပြည့်သွားပါပြီ။ မနက်ဖြန် ပြန်လည်လေ့ကျင့်နိုင်ပါသည်။",
+          }, 429);
+        }
+
+        const settings = await getSettingsMap(db);
+        const apiKey = settings.gemini_api_key;
+        if (apiKey && apiKey.length > 15) {
+          try {
+            const historyText = history
+              .map((h) => `${String(h.role || "user")}: ${String(h.text_ja || h.text || "").slice(0, 240)}`)
+              .join("\n");
+            const gemRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  contents: [{
+                    parts: [{
+                      text: `You are playing "${rolePersona}" in a Work-in-Japan JLPT ${level} voice/text interview or workplace roleplay for a Myanmar learner.
+STRICT RULES:
+- ZERO emojis anywhere in your output.
+- Constrain your Japanese reply strictly to JLPT ${level} vocabulary and grammar (N5=simple です/ます, N4=SSW workplace polite, N3=team supervisor 報連相, N2=corporate Keigo, N1=executive negotiation).
+- Stay in character, react naturally to what the learner actually said, and advance the scenario cleanly.
+- Provide honest, encouraging coaching in clean NFC Myanmar Unicode (coaching_my) and a concrete next-turn tip in Burmese (next_hint_my).
+- Pass threshold for this turn is score >= 65. Fail casual/rude Tameguchi or off-topic replies.
+
+Return ONLY valid JSON with exact keys:
+reply_ja (string, natural Japanese in character), reply_reading (string, full Hiragana reading of reply_ja), reply_my (string, NFC Burmese translation of reply_ja), coaching_my (string, NFC Burmese evaluation of the learner's Japanese), score (int 0-100), passed_turn (boolean), next_hint_my (string, NFC Burmese hint for what to say next).
+
+Level: ${level}
+Industry: ${industry}
+Scenario: ${scenarioTitle}
+Turn Index: ${turnIndex}
+Expected Markers (if any): ${expectedMarkers.join(", ")}
+Recent History:
+${historyText || "(first turn)"}
+Learner said (Japanese): ${userTextJa}`
+                    }]
+                  }],
+                  generationConfig: { responseMimeType: "application/json", temperature: 0.35 }
+                })
+              }
+            );
+            if (gemRes.ok) {
+              const gj = await gemRes.json();
+              const rawTxt = gj?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+              const parsed = JSON.parse(rawTxt);
+              let safeScore = Math.max(0, Math.min(100, Math.round(Number(parsed.score ?? fallbackTurn.score))));
+              if (fallbackTurn.score <= 46) safeScore = Math.min(safeScore, 58);
+              return json({
+                ok: true,
+                usage: { used: usage.used, limit: usage.limit },
+                result: {
+                  reply_ja: stripEmojis(parsed.reply_ja || fallbackTurn.reply_ja),
+                  reply_reading: stripEmojis(parsed.reply_reading || fallbackTurn.reply_reading),
+                  reply_my: stripEmojis(parsed.reply_my || fallbackTurn.reply_my),
+                  coaching_my: stripEmojis(parsed.coaching_my || fallbackTurn.coaching_my),
+                  score: safeScore,
+                  passed_turn: safeScore >= 65,
+                  next_hint_my: stripEmojis(parsed.next_hint_my || fallbackTurn.next_hint_my),
+                  graded_by: "gemini-2.5-flash",
+                },
+              });
+            }
+          } catch (_) {
+            // Fall through cleanly to deterministic Sensei engine
+          }
+        }
+
+        const { blocked: _b2, ...cleanTurn } = fallbackTurn;
+        return json({
+          ok: true,
+          usage: { used: usage.used, limit: usage.limit },
+          result: cleanTurn,
+        });
+      }
+
       // ================= ADMIN ROUTES =================
 
       if (path === "/api/admin/login" && request.method === "POST") {
@@ -1973,7 +3140,21 @@ Student answer: ${userText}`
         // Admin Dashboard Full Load
         if (path === "/api/admin/dashboard" && request.method === "GET") {
           const paymentsRes = await db.prepare("SELECT * FROM payments ORDER BY created_at DESC LIMIT 200").all();
-          const studentsRes = await db.prepare("SELECT * FROM students ORDER BY last_active_at DESC LIMIT 300").all();
+          let studentsRes;
+          try {
+            studentsRes = await db.prepare("SELECT rowid AS _rowid, * FROM students ORDER BY last_active_at DESC LIMIT 300").all();
+          } catch (_) {
+            studentsRes = await db.prepare("SELECT * FROM students ORDER BY last_active_at DESC LIMIT 300").all();
+          }
+          const subsByStudentId = new Map();
+          try {
+            const allSubsRes = await db.prepare("SELECT student_id, track_code, status, expires_at, updated_at FROM student_subscriptions").all();
+            for (const row of allSubsRes.results || []) {
+              const sid = Number(row.student_id);
+              if (!subsByStudentId.has(sid)) subsByStudentId.set(sid, []);
+              subsByStudentId.get(sid).push(row);
+            }
+          } catch (_) {}
           const couponsRes = await db.prepare("SELECT * FROM coupons ORDER BY created_at DESC LIMIT 100").all();
           const questionsRes = await db.prepare("SELECT * FROM custom_questions ORDER BY created_at DESC LIMIT 200").all();
           const attemptsRes = await db.prepare("SELECT sector, score_pct, passed, created_at FROM exam_attempts ORDER BY created_at DESC LIMIT 500").all();
@@ -1982,7 +3163,9 @@ Student answer: ${userText}`
           delete safeSettings.admin_pin_hash;
 
           const payments = paymentsRes.results || [];
-          const students = (studentsRes.results || []).map(formatStudentPublic);
+          const students = (studentsRes.results || []).map((s) =>
+            formatStudentPublic(s, subsByStudentId.get(getStudentNumericId(s)) || [])
+          );
           const attempts = attemptsRes.results || [];
 
           const todayPrefix = nowIso().slice(0, 10);
@@ -2037,7 +3220,7 @@ Student answer: ${userText}`
           });
         }
 
-        // Approve / Reject Payment Slip (Supports BOTH Pro Passes +300 Bonus Gems AND KP Gem Packs!)
+        // Approve / Reject Payment Slip (Supports SSW Pro +300 Bonus Gems, JLPT N5-N1 Tracks, VIP All-Access & KP Gem Packs!)
         if (path === "/api/admin/payments/review" && request.method === "POST") {
           const body = await request.json();
           const orderCode = String(body.order_code || "");
@@ -2052,12 +3235,14 @@ Student answer: ${userText}`
             .bind(action, adminNote, ts, orderCode).run();
 
           let gemsAwarded = 0;
+          let activatedTrack = "";
           if (action === "approved" && !wasAlreadyApproved) {
             const gemPackAmount = GEM_PACK_AMOUNTS[pay.plan_id] || 0;
-            const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(pay.student_phone).first();
+            let stu = await findStudentByPhone(db, pay.student_phone);
 
             if (gemPackAmount > 0) {
               gemsAwarded = gemPackAmount;
+              activatedTrack = "gems";
               if (stu) {
                 await db.prepare("UPDATE students SET gems = COALESCE(gems, 0) + ?, last_active_at = ? WHERE phone = ?")
                   .bind(gemPackAmount, ts, pay.student_phone).run();
@@ -2071,26 +3256,46 @@ Student answer: ${userText}`
                 "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
               ).bind(pay.student_phone, gemPackAmount, `kpay_${pay.plan_id}`, orderCode, ts).run();
             } else {
-              // Pro Pass approval ALSO awards +300 bonus KP Gems automatically!
-              const days = planDays(pay.plan_id);
-              gemsAwarded = PRO_BONUS_GEMS;
-              if (stu) {
-                const newExp = addDaysIso(days, stu.plan_expires_at);
-                await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, gems = COALESCE(gems, 0) + ?, last_active_at = ? WHERE phone = ?")
-                  .bind(pay.plan_id, newExp, PRO_BONUS_GEMS, ts, pay.student_phone).run();
-              } else {
+              const resolved = resolvePlanTrack(pay.plan_id);
+              activatedTrack = resolved.track_code;
+              const bonusGems = resolved.bonusGems || 0;
+              gemsAwarded = bonusGems;
+
+              if (!stu) {
                 const pinHash = await sha256("stu-pin:" + pay.student_phone + ":1234");
-                const newExp = addDaysIso(days);
+                const initPlan = resolved.grantsLegacyPro ? pay.plan_id : "free";
+                const initExp = resolved.grantsLegacyPro ? addDaysIso(resolved.days) : null;
                 await db.prepare(
                   "INSERT INTO students (phone, name, pin_hash, sector, plan, plan_expires_at, total_exams, best_score, streak_days, gems, created_at, last_active_at) VALUES (?, ?, ?, 'kaigo_skills', ?, ?, 0, 0, 1, ?, ?, ?)"
-                ).bind(pay.student_phone, pay.student_name, pinHash, pay.plan_id, newExp, PRO_BONUS_GEMS, ts, ts).run();
+                ).bind(pay.student_phone, pay.student_name, pinHash, initPlan, initExp, bonusGems, ts, ts).run();
+                stu = await findStudentByPhone(db, pay.student_phone);
+              } else if (resolved.grantsLegacyPro) {
+                const newExp = addDaysIso(resolved.days, stu.plan_expires_at);
+                await db.prepare(
+                  "UPDATE students SET plan = ?, plan_expires_at = ?, gems = COALESCE(gems, 0) + ?, last_active_at = ? WHERE phone = ?"
+                ).bind(pay.plan_id, newExp, bonusGems, ts, pay.student_phone).run();
+              } else {
+                await db.prepare("UPDATE students SET last_active_at = ? WHERE phone = ?")
+                  .bind(ts, pay.student_phone).run();
               }
-              await db.prepare(
-                "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
-              ).bind(pay.student_phone, PRO_BONUS_GEMS, `pro_bonus_${pay.plan_id}`, orderCode, ts).run();
+
+              const sid = getStudentNumericId(stu);
+              await upsertStudentSubscription(db, sid, resolved.track_code, resolved.days, false);
+
+              if (bonusGems > 0) {
+                await db.prepare(
+                  "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, ?, ?)"
+                ).bind(pay.student_phone, bonusGems, `pro_bonus_${pay.plan_id}`, orderCode, ts).run();
+              }
             }
           }
-          return json({ ok: true, order_code: orderCode, status: action, gems_awarded: gemsAwarded });
+          return json({
+            ok: true,
+            order_code: orderCode,
+            status: action,
+            track_code: activatedTrack,
+            gems_awarded: gemsAwarded,
+          });
         }
 
         // Admin 1-Tap Grant / Adjust Student KP Gems
@@ -2102,7 +3307,7 @@ Student answer: ${userText}`
           if (phone.length < 7 || delta === 0) {
             return json({ ok: false, error: "Valid student phone and non-zero delta_gems required" }, 400);
           }
-          const stu = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
+          const stu = await findStudentByPhone(db, phone);
           if (!stu) return json({ ok: false, error: "Student not found" }, 404);
 
           const ts = nowIso();
@@ -2113,21 +3318,104 @@ Student answer: ${userText}`
             "INSERT INTO gem_ledger (student_phone, delta_gems, reason, ref_code, created_at) VALUES (?, ?, ?, 'admin', ?)"
           ).bind(phone, delta, reason, ts).run();
 
-          const updated = await db.prepare("SELECT * FROM students WHERE phone = ?").bind(phone).first();
-          const pub = formatStudentPublic(updated);
+          const updated = await findStudentByPhone(db, phone);
+          const pub = await formatStudentWithSubs(db, updated);
           return json({ ok: true, phone, gems: pub.gems, student: pub });
         }
 
-        // Manual Student Plan Grant / Revoke
+        // Manual Student Plan Grant / Revoke (Backwards-compatible + Modular Track Support)
         if (path === "/api/admin/students/plan" && request.method === "POST") {
           const body = await request.json();
           const phone = normalizePhone(body.phone);
-          const plan = String(body.plan || "free");
+          const plan = String(body.plan || "free").trim().toLowerCase();
           const days = Number(body.days || 30);
-          const exp = plan === "free" ? null : addDaysIso(days);
-          await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
-            .bind(plan, exp, nowIso(), phone).run();
-          return json({ ok: true, phone, plan, plan_expires_at: exp });
+          const stu = await findStudentByPhone(db, phone);
+          if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+
+          const sid = getStudentNumericId(stu);
+          const ts = nowIso();
+          let exp = null;
+
+          if (plan === "free" || days <= 0) {
+            await db.prepare("UPDATE students SET plan = 'free', plan_expires_at = NULL, last_active_at = ? WHERE phone = ?")
+              .bind(ts, phone).run();
+            await upsertStudentSubscription(db, sid, "ssw_pro", 0, true);
+            if (body.revoke_all) {
+              for (const tc of TRACK_CODES) {
+                await upsertStudentSubscription(db, sid, tc, 0, true);
+              }
+            }
+          } else {
+            const resolved = resolvePlanTrack(plan, days);
+            const effectiveDays = days > 0 ? days : resolved.days;
+            const subRes = await upsertStudentSubscription(db, sid, resolved.track_code, effectiveDays, false);
+            exp = subRes.expires_at;
+            if (resolved.grantsLegacyPro) {
+              await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
+                .bind(plan, exp, ts, phone).run();
+            } else {
+              await db.prepare("UPDATE students SET last_active_at = ? WHERE phone = ?")
+                .bind(ts, phone).run();
+            }
+          }
+          const updated = await findStudentByPhone(db, phone);
+          const pub = await formatStudentWithSubs(db, updated);
+          return json({ ok: true, phone, plan, plan_expires_at: exp, student: pub });
+        }
+
+        // Per-Level / Per-Track Subscription Grant or Revoke
+        if (path === "/api/admin/students/subscription" && request.method === "POST") {
+          const body = await request.json();
+          const phone = normalizePhone(body.phone);
+          const trackCode = String(body.track_code || "").trim().toLowerCase();
+          const action = String(body.action || "").trim().toLowerCase();
+          const days = Number(body.days ?? 30);
+
+          if (!VALID_TRACK_SET.has(trackCode)) {
+            return json({ ok: false, error: "Invalid track_code. Allowed: " + TRACK_CODES.join(", ") }, 400);
+          }
+          const stu = await findStudentByPhone(db, phone);
+          if (!stu) return json({ ok: false, error: "Student not found" }, 404);
+
+          const sid = getStudentNumericId(stu);
+          const ts = nowIso();
+          const isRevoke = action === "revoke" || days <= 0;
+          const res = await upsertStudentSubscription(db, sid, trackCode, isRevoke ? 0 : days, isRevoke);
+
+          // Keep legacy students.plan in sync when granting/revoking ssw_pro or all_access
+          if (trackCode === "ssw_pro" || trackCode === "all_access") {
+            if (!isRevoke) {
+              await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
+                .bind(trackCode === "all_access" ? "all_access" : "monthly", res.expires_at, ts, phone).run();
+            } else {
+              const otherTrack = trackCode === "all_access" ? "ssw_pro" : "all_access";
+              const otherRow = await db
+                .prepare("SELECT status, expires_at FROM student_subscriptions WHERE student_id = ? AND track_code = ?")
+                .bind(sid, otherTrack)
+                .first();
+              const otherActive = otherRow && otherRow.status === "active" && otherRow.expires_at && new Date(otherRow.expires_at) > new Date();
+              if (otherActive) {
+                await db.prepare("UPDATE students SET plan = ?, plan_expires_at = ?, last_active_at = ? WHERE phone = ?")
+                  .bind(otherTrack === "all_access" ? "all_access" : "monthly", otherRow.expires_at, ts, phone).run();
+              } else {
+                await db.prepare("UPDATE students SET plan = 'free', plan_expires_at = NULL, last_active_at = ? WHERE phone = ?")
+                  .bind(ts, phone).run();
+              }
+            }
+          } else {
+            await db.prepare("UPDATE students SET last_active_at = ? WHERE phone = ?").bind(ts, phone).run();
+          }
+
+          const updated = await findStudentByPhone(db, phone);
+          const pub = await formatStudentWithSubs(db, updated);
+          return json({
+            ok: true,
+            phone,
+            track_code: trackCode,
+            status: res.status,
+            expires_at: res.expires_at,
+            student: pub,
+          });
         }
 
         // Create Coupons (single or B2B school bulk)
@@ -2196,6 +3484,12 @@ Student answer: ${userText}`
           const allowed = [
             "brand_name", "kpay_phone", "kpay_name", "kpay_qr_image",
             "price_monthly_mmk", "price_exam60_mmk", "price_diaspora_mmk", "price_school_mmk",
+            "price_jlpt_n5_30_mmk", "price_jlpt_n5_90_mmk",
+            "price_jlpt_n4_30_mmk", "price_jlpt_n4_90_mmk",
+            "price_jlpt_n3_30_mmk", "price_jlpt_n3_120_mmk",
+            "price_jlpt_n2_30_mmk", "price_jlpt_n2_120_mmk",
+            "price_jlpt_n1_30_mmk", "price_jlpt_n1_150_mmk",
+            "price_all_access_30_mmk", "price_all_access_90_mmk",
             "support_telegram", "support_facebook", "support_viber",
             "announcement_my", "announcement_en", "gemini_api_key"
           ];

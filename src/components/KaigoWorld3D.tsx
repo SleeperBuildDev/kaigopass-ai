@@ -47,6 +47,18 @@ import {
 } from '../openworld/deviceTier';
 import { OpenWorldManager } from '../openworld/openWorldManager';
 import { InteriorEngine, type InteriorScrollDef } from '../openworld/interiorEngine';
+import {
+  TOWN0_EXPANDED_BOUNDS,
+  TOWN0_JLPT_BUILDINGS,
+  buildTown0JlptCampus,
+  type Town0JlptBuildingMeta,
+  type Town0JlptCampusBuildResult,
+  type Town0JlptLevel,
+} from '../openworld/towns/town0JlptCampus';
+import type {
+  Town0JlptInteriorStation,
+  Town0JlptStationSkill,
+} from '../openworld/town0JlptInteriors';
 import { DEFAULT_EQUIPPED_OUTFIT } from '../openworld/cosmeticsCatalog';
 import type { LeaderboardEntry } from '../openworld/leaderboardSeed';
 import {
@@ -89,6 +101,10 @@ export type {
   MultiplayerStatus,
   ChatMessageEvent,
   NearbySocialPrompt,
+  Town0JlptBuildingMeta,
+  Town0JlptLevel,
+  Town0JlptInteriorStation,
+  Town0JlptStationSkill,
 };
 
 export interface EmoteCommand {
@@ -131,11 +147,15 @@ export interface OpenWorldCommand {
     | 'teleport_to_pos'
     | 'reconnect_multiplayer'
     | 'walk_south_to_openworld'
+    | 'walk_to_jlpt'
+    | 'enter_jlpt_interior'
     | 'guide_to_event'
     | 'complete_event'
     | 'trigger_event_now'
     | 'send_chat';
   door?: BuildingDoorDef;
+  jlptLevel?: Town0JlptLevel;
+  autoEnter?: boolean;
   floor?: number;
   townId?: TownId;
   x?: number;
@@ -215,17 +235,32 @@ export interface KaigoWorld3DProps {
   onApproachTown1Gate?: () => void;
   onRemoteChat?: (msg: ChatMessageEvent) => void;
   onNearbySocialTargetChange?: (nearby: NearbySocialPrompt | null) => void;
+  // Expanded Town 0 JLPT N5-N1 Campus & 3D Interior Station Callbacks
+  onNearbyJlptDoorChange?: (door: Town0JlptBuildingMeta | null) => void;
+  onNearbyJlptStationChange?: (
+    station: Town0JlptInteriorStation | null,
+    level: Town0JlptLevel | null,
+  ) => void;
+  onSelectJlptStation?: (
+    level: Town0JlptLevel,
+    skill: Exclude<Town0JlptStationSkill, 'exit'>,
+  ) => void;
 }
 
 // ============================================================================
-// Town 0 Navigation & Collision (Maya nav.js A* + Seamless South Road Opening!)
+// Town 0 Navigation & Collision (A* Pathfinding + Expanded JLPT Campus + South Road Opening!)
 // ============================================================================
 type Obstacle =
   | { type: 'box'; minX: number; maxX: number; minZ: number; maxZ: number }
   | { type: 'circle'; x: number; z: number; r: number };
 
-// Town 0 envelope extends through the middle-bottom South Road (x: -1.85..1.85, z up to 20.5)
-const TOWN_BOUNDS = { minX: -16.8, maxX: 16.8, minZ: -13.5, maxZ: 21.2 };
+// Expanded Town 0 envelope includes JLPT N5-N1 University Campus (N/W/E) & South Road (x: -1.85..1.85, z up to 20.5)
+const TOWN_BOUNDS = {
+  minX: TOWN0_EXPANDED_BOUNDS.minX,
+  maxX: TOWN0_EXPANDED_BOUNDS.maxX,
+  minZ: TOWN0_EXPANDED_BOUNDS.minZ,
+  maxZ: TOWN0_EXPANDED_BOUNDS.maxZ,
+};
 const NAV_CELL = 0.48;
 const PLAYER_RADIUS = 0.36;
 const WALK_SPEED = 4.7;
@@ -883,6 +918,9 @@ export function KaigoWorld3D({
   onApproachTown1Gate,
   onRemoteChat,
   onNearbySocialTargetChange,
+  onNearbyJlptDoorChange,
+  onNearbyJlptStationChange,
+  onSelectJlptStation,
 }: KaigoWorld3DProps) {
   const rootWrapRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -942,6 +980,9 @@ export function KaigoWorld3D({
   const onApproachTown1GateRef = useRef<typeof onApproachTown1Gate>(onApproachTown1Gate);
   const onRemoteChatRef = useRef<typeof onRemoteChat>(onRemoteChat);
   const onNearbySocialTargetChangeRef = useRef<typeof onNearbySocialTargetChange>(onNearbySocialTargetChange);
+  const onNearbyJlptDoorRef = useRef<typeof onNearbyJlptDoorChange>(onNearbyJlptDoorChange);
+  const onNearbyJlptStationRef = useRef<typeof onNearbyJlptStationChange>(onNearbyJlptStationChange);
+  const onSelectJlptStationRef = useRef<typeof onSelectJlptStation>(onSelectJlptStation);
 
   const lastEffectSeqRef = useRef<number>(-1);
   const lastWalkSeqRef = useRef<number>(-1);
@@ -1194,6 +1235,18 @@ export function KaigoWorld3D({
   }, [onNearbySocialTargetChange]);
 
   useEffect(() => {
+    onNearbyJlptDoorRef.current = onNearbyJlptDoorChange;
+  }, [onNearbyJlptDoorChange]);
+
+  useEffect(() => {
+    onNearbyJlptStationRef.current = onNearbyJlptStationChange;
+  }, [onNearbyJlptStationChange]);
+
+  useEffect(() => {
+    onSelectJlptStationRef.current = onSelectJlptStation;
+  }, [onSelectJlptStation]);
+
+  useEffect(() => {
     playerIdentityRef.current = playerIdentity;
     syncPlayerIdentityRef.current?.();
   }, [playerIdentity]);
@@ -1323,6 +1376,7 @@ export function KaigoWorld3D({
     let resizeObserver: ResizeObserver | null = null;
     let propsBundle: TownPropsBundle | null = null;
     let npcsBundle: TownNpcsBundle | null = null;
+    let jlptCampus: Town0JlptCampusBuildResult | null = null;
     let owManager: OpenWorldManager | null = null;
     let interiorEngine: InteriorEngine | null = null;
     let localCosmetics: AvatarCosmeticController | null = null;
@@ -1570,19 +1624,21 @@ export function KaigoWorld3D({
       }
       townFlat.cyl(0, 0.068, 0.088, plazaZ, 0.34, KYOTO.gold, 12);
 
-      // Northern Vermilion Torii Gate framing Mt. Fuji
+      // Northern Vermilion Torii Gate framing Mt. Fuji & the Northern JLPT University Promenade
+      // Raised +1.4m overhead clearance (same pillar footprint ±2.34) so N3's facade & sign shine cleanly underneath!
       const addVermilionTorii = (tz: number, scale = 1.0) => {
+        const extraH = 1.4;
         for (const sx of [-2.25 * scale, 2.25 * scale]) {
           townStatic.cyl(sx, 0, 0.58 * scale, tz, 0.32 * scale, KYOTO.charred, 8, 0.26 * scale);
-          townStatic.cyl(sx, 0.52 * scale, 5.0 * scale, tz, 0.22 * scale, KYOTO.vermilion, 10, 0.19 * scale);
+          townStatic.cyl(sx, 0.52 * scale, 5.0 * scale + extraH, tz, 0.22 * scale, KYOTO.vermilion, 10, 0.19 * scale);
         }
-        townStatic.box(0, 4.05 * scale, tz, 6.1 * scale, 0.28 * scale, 0.24 * scale, KYOTO.vermilion);
-        townStatic.box(0, 5.0 * scale, tz, 6.7 * scale, 0.26 * scale, 0.4 * scale, KYOTO.vermilion);
-        townStatic.box(0, 5.26 * scale, tz, 7.25 * scale, 0.26 * scale, 0.54 * scale, KYOTO.charred);
-        townStatic.box(-3.6 * scale, 5.44 * scale, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
-        townStatic.box(3.6 * scale, 5.44 * scale, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
-        townStatic.box(0, 4.55 * scale, tz, 0.62 * scale, 0.78 * scale, 0.18 * scale, KYOTO.gold);
-        townStatic.box(0, 4.55 * scale, tz, 0.46 * scale, 0.62 * scale, 0.22 * scale, KYOTO.charred);
+        townStatic.box(0, 4.05 * scale + extraH, tz, 6.1 * scale, 0.28 * scale, 0.24 * scale, KYOTO.vermilion);
+        townStatic.box(0, 5.0 * scale + extraH, tz, 6.7 * scale, 0.26 * scale, 0.4 * scale, KYOTO.vermilion);
+        townStatic.box(0, 5.26 * scale + extraH, tz, 7.25 * scale, 0.26 * scale, 0.54 * scale, KYOTO.charred);
+        townStatic.box(-3.6 * scale, 5.44 * scale + extraH, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
+        townStatic.box(3.6 * scale, 5.44 * scale + extraH, tz, 0.44 * scale, 0.22 * scale, 0.56 * scale, KYOTO.charred);
+        townStatic.box(0, 4.55 * scale + extraH, tz, 0.62 * scale, 0.78 * scale, 0.18 * scale, KYOTO.gold);
+        townStatic.box(0, 4.55 * scale + extraH, tz, 0.46 * scale, 0.62 * scale, 0.22 * scale, KYOTO.charred);
       };
       addVermilionTorii(-14.6, 1.04);
 
@@ -1626,7 +1682,7 @@ export function KaigoWorld3D({
       };
 
       // ------------------------------------------------------------------
-      // 3. Build Town 0: 5 Walk-In Buildings + 180+ Props + 7 NPCs (Maya 100% Intact!)
+      // 3. Build Town 0: 5 Walk-In Buildings + 180+ Props + 7 NPCs (100% Intact!)
       // ------------------------------------------------------------------
       const maxAniso = Math.min(activeQualityProfile.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
       const builtBuildings: BuiltBuilding[] = buildTownBuildings(toonKit, townGlow, langRef.current);
@@ -1680,8 +1736,13 @@ export function KaigoWorld3D({
       // 4. Mount Streamed 6-Town OpenWorldManager & Multi-Floor InteriorEngine
       // ------------------------------------------------------------------
       let currentOpenTown: TownId = 'town0';
+      let currentNearbyBuilding: BuildingId | null = null;
+      let currentNearbyNpcId: string | null = null;
+      let currentNearbyNpcProfile: NpcProfile | null = null;
       let currentNearbyOpenDoor: BuildingDoorDef | null = null;
       let currentNearbyOpenNpc: WorldNpcDef | null = null;
+      let currentNearbyJlptDoor: Town0JlptBuildingMeta | null = null;
+      let currentNearbyJlptStation: Town0JlptInteriorStation | null = null;
       let lastInteriorSig = '';
 
       const emitInteriorState = (px: number, pz: number) => {
@@ -1702,7 +1763,8 @@ export function KaigoWorld3D({
               ? 'down'
               : null;
         const nearExitDoor = snap.nearbyAction?.kind === 'exit';
-        const sig = `${snap.building.id}|${snap.floor}|${snap.hasScrollRemaining ? 1 : 0}|${nearbyStair ?? ''}|${nearExitDoor ? 1 : 0}`;
+        const jlptStId = snap.nearbyJlptStation?.id ?? '';
+        const sig = `${snap.building.id}|${snap.floor}|${snap.hasScrollRemaining ? 1 : 0}|${nearbyStair ?? ''}|${nearExitDoor ? 1 : 0}|${snap.jlptLevel ?? ''}|${jlptStId}`;
         if (sig !== lastInteriorSig) {
           lastInteriorSig = sig;
           setInInteriorRender(true);
@@ -1713,6 +1775,9 @@ export function KaigoWorld3D({
             hasScrollUncollected: snap.hasScrollRemaining,
             nearbyStair,
             nearExitDoor,
+            jlptLevel: snap.jlptLevel ?? undefined,
+            jlptSubtitleMy: snap.jlptBuilding?.subtitleMy,
+            nearbyJlptStation: snap.nearbyJlptStation ?? null,
           });
         }
       };
@@ -1769,6 +1834,11 @@ export function KaigoWorld3D({
       if (leaderboardEntriesRef.current && leaderboardEntriesRef.current.length > 0) {
         owManager.updateLeaderboardEntries(leaderboardEntriesRef.current);
       }
+
+      // Mount Expanded Town 0 3D JLPT N5-N1 Work-Visa University Campus directly into Town 0!
+      jlptCampus = buildTown0JlptCampus(owManager.mats, toonKit);
+      enableSolidShadows(jlptCampus.group);
+      town0Group.add(jlptCampus.group);
 
       const resolveSelfIdentity = (): SocialPlayerIdentity => {
         const p = playerIdentityRef.current;
@@ -1836,6 +1906,12 @@ export function KaigoWorld3D({
           if (interiorEngine?.isActive()) {
             currentNearbyOpenNpc = npc;
             onNearbyOpenNpcRef.current?.(npc);
+          }
+        },
+        onNearbyJlptStationChange: (st, lv) => {
+          if (interiorEngine?.isActive()) {
+            currentNearbyJlptStation = st;
+            onNearbyJlptStationRef.current?.(st, lv);
           }
         },
       });
@@ -2001,8 +2077,27 @@ export function KaigoWorld3D({
           maxZ: c.z1,
         })),
         // South Perimeter Fence flanking the open South Road Gateway (leaving x: -1.95..1.95 WIDE OPEN!)
-        { type: 'box', minX: -17.5, maxX: -2.05, minZ: 15.5, maxZ: 21.3 },
-        { type: 'box', minX: 2.05, maxX: 17.5, minZ: 15.5, maxZ: 21.3 },
+        { type: 'box', minX: -21.2, maxX: -2.05, minZ: 15.5, maxZ: 21.3 },
+        { type: 'box', minX: 2.05, maxX: 21.2, minZ: 15.5, maxZ: 21.3 },
+        // Inner courtyard cedar fences (leaving wide Campus Archways z: 0.6..4.4 & South Cross z: 9.6..13.3 open!)
+        { type: 'box', minX: -16.32, maxX: -4.4, minZ: -13.02, maxZ: -12.78 },
+        { type: 'box', minX: 4.4, maxX: 16.32, minZ: -13.02, maxZ: -12.78 },
+        { type: 'box', minX: -16.32, maxX: -16.08, minZ: -12.9, maxZ: 0.55 },
+        { type: 'box', minX: -16.32, maxX: -16.08, minZ: 4.45, maxZ: 9.55 },
+        { type: 'box', minX: -16.32, maxX: -16.08, minZ: 13.35, maxZ: 15.6 },
+        { type: 'box', minX: 16.08, maxX: 16.32, minZ: -12.9, maxZ: 0.55 },
+        { type: 'box', minX: 16.08, maxX: 16.32, minZ: 4.45, maxZ: 9.55 },
+        { type: 'box', minX: 16.08, maxX: 16.32, minZ: 13.35, maxZ: 15.6 },
+        // Expanded Town 0 JLPT N5-N1 Campus colliders (buildings, archways, signs, benches, sakura trees, lanterns)
+        ...(jlptCampus
+          ? jlptCampus.colliders.map<Obstacle>((c) => ({
+              type: 'box',
+              minX: c.minX,
+              maxX: c.maxX,
+              minZ: c.minZ,
+              maxZ: c.maxZ,
+            }))
+          : []),
       ];
 
       const navigator = createTownNavigator(obstacles, 0, 3.2);
@@ -2117,9 +2212,11 @@ export function KaigoWorld3D({
       };
       triggerEffectRef.current = fireCelebration;
 
-      // Strict Town 0 local coordinate box helper (prevents Town 1's NW/NE parks & Mirror Lake from hitting Town 0 logic!)
+      // Strict Town 0 local coordinate box helper (matches TOWN0_EXPANDED_BOUNDS cleanly inside Town 1 outer walls!)
       const isInTown0Box = (x: number, z: number): boolean =>
-        Math.abs(x) <= 21.2 && z >= -20.5 && z <= 20.4;
+        Math.abs(x) <= TOWN0_EXPANDED_BOUNDS.town0BoxHalfX &&
+        z >= TOWN0_EXPANDED_BOUNDS.town0BoxMinZ &&
+        z <= TOWN0_EXPANDED_BOUNDS.town0BoxMaxZ;
 
       // ------------------------------------------------------------------
       // 9. Apply 4-Cycle Daytime Palette smoothly (Zero per-frame allocations!)
@@ -2447,8 +2544,24 @@ export function KaigoWorld3D({
         const aspect = camera.aspect;
         const portrait = aspect < 1;
 
+        const inTown0Now = !inInt && isInTown0Box(playerPos.x, playerPos.z);
+        const northPromenadeBlend =
+          effectiveCamera === 'birdseye' && inTown0Now
+            ? THREE.MathUtils.clamp((-12.0 - playerPos.z) / 2.2, 0, 1)
+            : 0;
+
+        const baseBirdFov = portrait ? 43 : 47;
+        const northBirdFov = portrait ? 58 : 54;
         const targetFov =
-          effectiveCamera === 'gta' ? (inInt ? (portrait ? 56 : 50) : portrait ? 52 : 50) : portrait ? 43 : 47;
+          effectiveCamera === 'gta'
+            ? inInt
+              ? portrait
+                ? 56
+                : 50
+              : portrait
+                ? 52
+                : 50
+            : THREE.MathUtils.lerp(baseBirdFov, northBirdFov, northPromenadeBlend);
         const targetNear = effectiveCamera === 'gta' || inInt ? (inInt ? 0.45 : 0.72) : 1.1;
         const targetFar = inInt ? 80 : activeQualityProfile.cameraFar;
 
@@ -2512,32 +2625,64 @@ export function KaigoWorld3D({
             }
           }
         } else {
-          // Familiar Crisp Town 0 Bird's-Eye View (also works if toggled manually in Open World!)
-          const tiltRad = THREE.MathUtils.degToRad(portrait ? 22.5 : 18.2);
+          // Familiar Crisp Town 0 Bird's-Eye View + Unobstructed Northern JLPT Promenade Framing!
+          const baseTiltRad = THREE.MathUtils.degToRad(portrait ? 22.5 : 18.2);
           const targetWidth = portrait ? 10.8 : 20.6;
           const vfov = THREE.MathUtils.degToRad(camera.fov);
           const hfov = 2 * Math.atan(Math.tan(vfov * 0.5) * aspect);
           const distW = (targetWidth * 0.5) / Math.tan(hfov * 0.5);
           const distH = ((portrait ? 12.8 : 11.6) * 0.5) / Math.tan(vfov * 0.5);
-          const dist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
+          const baseDist = portrait ? Math.max(distW, distH) : Math.max(16.0, Math.min(distW, 18.6));
 
           const leadX = THREE.MathUtils.clamp(playerVel.x * 0.28, -1.1, 1.1);
           const leadZ = THREE.MathUtils.clamp(playerVel.y * 0.26, -1.1, 1.1);
 
           const inTown0 = isInTown0Box(playerPos.x, playerPos.z);
-          const lookX = inTown0
-            ? THREE.MathUtils.clamp(playerPos.x + leadX, -10.8, 10.8)
+          const baseLookX = inTown0
+            ? THREE.MathUtils.clamp(
+                playerPos.x + leadX,
+                TOWN0_EXPANDED_BOUNDS.cameraLookMinX,
+                TOWN0_EXPANDED_BOUNDS.cameraLookMaxX,
+              )
             : playerPos.x + leadX;
-          const lookZ = inTown0
-            ? THREE.MathUtils.clamp(playerPos.z + leadZ - (portrait ? 1.45 : 2.1), -8.6, 15.2)
+          const baseLookZ = inTown0
+            ? THREE.MathUtils.clamp(
+                playerPos.z + leadZ - (portrait ? 1.45 : 2.1),
+                TOWN0_EXPANDED_BOUNDS.cameraLookMinZ,
+                TOWN0_EXPANDED_BOUNDS.cameraLookMaxZ,
+              )
             : playerPos.z + leadZ - (portrait ? 1.4 : 2.0);
+          const baseLookY = playerPos.y + (portrait ? 1.25 : 1.72);
+          const basePosY = baseLookY + Math.sin(baseTiltRad) * baseDist;
+          const basePosZ = baseLookZ + Math.cos(baseTiltRad) * baseDist;
 
-          camDesLook.set(lookX, playerPos.y + (portrait ? 1.25 : 1.72), lookZ);
-          camDesPos.set(
-            camDesLook.x,
-            camDesLook.y + Math.sin(tiltRad) * dist,
-            camDesLook.z + Math.cos(tiltRad) * dist,
-          );
+          if (northPromenadeBlend > 0.001) {
+            // Smooth elevated Northern University Promenade framing clearing Exam Hall (z >= -12.125) completely!
+            const northLookX = THREE.MathUtils.clamp(playerPos.x + leadX, -15.8, 15.8);
+            const northLookY = playerPos.y + (portrait ? 2.0 : 1.85);
+            const northLookZ = THREE.MathUtils.clamp(
+              playerPos.z + leadZ - (portrait ? 1.65 : 1.55),
+              -18.2,
+              -17.4,
+            );
+            const northPosY = portrait ? 8.5 : 7.8;
+            const northPosZ = portrait ? -10.8 : -11.1;
+
+            const smoothT = northPromenadeBlend * northPromenadeBlend * (3 - 2 * northPromenadeBlend);
+            camDesLook.set(
+              THREE.MathUtils.lerp(baseLookX, northLookX, smoothT),
+              THREE.MathUtils.lerp(baseLookY, northLookY, smoothT),
+              THREE.MathUtils.lerp(baseLookZ, northLookZ, smoothT),
+            );
+            camDesPos.set(
+              camDesLook.x,
+              THREE.MathUtils.lerp(basePosY, northPosY, smoothT),
+              THREE.MathUtils.lerp(basePosZ, northPosZ, smoothT),
+            );
+          } else {
+            camDesLook.set(baseLookX, baseLookY, baseLookZ);
+            camDesPos.set(camDesLook.x, basePosY, basePosZ);
+          }
         }
 
         if (snapInstant) {
@@ -2552,9 +2697,63 @@ export function KaigoWorld3D({
       // ------------------------------------------------------------------
       // 11. Multi-Floor Interior & Open-World Transition Helpers
       // ------------------------------------------------------------------
+      const clearLockedStickImmediate = () => {
+        lockedStickRef.current.x = 0;
+        lockedStickRef.current.y = 0;
+        lockedStickRef.current.pointerId = null;
+        if (lockedJoyKnobRef.current) lockedJoyKnobRef.current.style.transform = '';
+      };
+
+      const enterJlptBuilding = (meta: Town0JlptBuildingMeta) => {
+        if (!interiorEngine || !owManager) return;
+        navigator.stop();
+        clearLockedStickImmediate();
+        latchedBasis.active = false;
+        owAutoWaypoints = [];
+        owAutoOnArrive = null;
+        currentNearbyBuilding = null;
+        onNearbyRef.current?.(null);
+        currentNearbyNpcId = null;
+        currentNearbyNpcProfile = null;
+        onNearbyNpcRef.current?.(null);
+        currentNearbyJlptDoor = null;
+        onNearbyJlptDoorRef.current?.(null);
+        currentNearbyOpenDoor = null;
+        onNearbyOpenDoorRef.current?.(null);
+        currentNearbyOpenNpc = null;
+        onNearbyOpenNpcRef.current?.(null);
+        currentNearbyJlptStation = null;
+        onNearbyJlptStationRef.current?.(null, null);
+        onNearbyLandmarkChangeRef.current?.(null);
+        onNearbyBoutiqueChangeRef.current?.(false);
+        onNearbyLeaderboardChangeRef.current?.(false);
+        onNearbyJoinableDanceChangeRef.current?.(null);
+        onNearbySocialTargetChangeRef.current?.(null);
+
+        const { spawnPos, spawnYaw } = interiorEngine.enterJlptBuilding(meta);
+        town0Group.visible = false;
+        owManager.setPausedForInterior(true);
+        socialWorld?.setPaused(true);
+        backdrop.group.visible = false;
+        petalInst.visible = false;
+        mamachariBike.visible = false;
+
+        playerPos.set(spawnPos[0], spawnPos[1], spawnPos[2]);
+        playerVel.set(0, 0);
+        playerHeading = wrapAngle(spawnYaw);
+        gtaYaw = 0; // behind player on +Z looking North into the JLPT classroom!
+        gtaPitch = 0.28;
+        avatar.root.position.copy(playerPos);
+        avatar.root.rotation.y = playerHeading;
+        setShowLockedJoy(true);
+        computeDesiredCamera(true);
+        emitInteriorState(playerPos.x, playerPos.z);
+      };
+
       const enterOpenWorldDoor = (door: BuildingDoorDef) => {
         if (!interiorEngine || !owManager) return;
         navigator.stop();
+        clearLockedStickImmediate();
         latchedBasis.active = false;
         owAutoWaypoints = [];
         owAutoOnArrive = null;
@@ -2594,6 +2793,7 @@ export function KaigoWorld3D({
       const exitOpenWorldInterior = () => {
         if (!interiorEngine || !owManager || !interiorEngine.isActive()) return;
         const res = interiorEngine.exitBuilding();
+        clearLockedStickImmediate();
         latchedBasis.active = false;
         town0Group.visible = true;
         owManager.setPausedForInterior(false);
@@ -2602,14 +2802,23 @@ export function KaigoWorld3D({
         petalInst.visible = true;
         currentNearbyOpenDoor = null;
         currentNearbyOpenNpc = null;
+        currentNearbyJlptDoor = null;
+        currentNearbyJlptStation = null;
         onNearbyOpenDoorRef.current?.(null);
         onNearbyOpenNpcRef.current?.(null);
+        onNearbyJlptDoorRef.current?.(null);
+        onNearbyJlptStationRef.current?.(null, null);
 
         if (res) {
-          const gy = owManager.getGroundY(res.exitPos[0], res.exitPos[2]);
+          const gy = res.wasJlpt ? 0 : owManager.getGroundY(res.exitPos[0], res.exitPos[2]);
           playerPos.set(res.exitPos[0], gy, res.exitPos[2]);
           playerVel.set(0, 0);
           playerHeading = wrapAngle(res.exitYaw);
+          if (res.wasJlpt || isInTown0Box(res.exitPos[0], res.exitPos[2])) {
+            navigator.pos.set(res.exitPos[0], res.exitPos[2]);
+            navigator.heading = playerHeading;
+            currentOpenTown = 'town0';
+          }
           // Place GTA camera smoothly behind player's facing direction
           gtaYaw = wrapAngle(res.exitYaw + Math.PI);
           gtaPitch = 0.28;
@@ -2618,6 +2827,38 @@ export function KaigoWorld3D({
           computeDesiredCamera(true);
         }
         emitInteriorState(playerPos.x, playerPos.z);
+      };
+
+      const walkToJlptBuilding = (level: Town0JlptLevel, autoEnter: boolean) => {
+        const meta = TOWN0_JLPT_BUILDINGS.find((m) => m.level === level);
+        if (!meta) return;
+        if (interiorEngine?.isActive()) {
+          if (interiorEngine.getJlptBuildingMeta()?.level === level) return;
+          exitOpenWorldInterior();
+        }
+        owAutoWaypoints = [];
+        owAutoOnArrive = null;
+        // If player is in Open World, return cleanly to Town 0 welcome plaza first!
+        if (!isInTown0Box(playerPos.x, playerPos.z)) {
+          clearLockedStickImmediate();
+          latchedBasis.active = false;
+          playerPos.set(0, 0, 2.5);
+          navigator.pos.set(0, 2.5);
+          currentOpenTown = 'town0';
+          avatar.root.position.copy(playerPos);
+          computeDesiredCamera(true);
+        }
+        tapRing.position.set(meta.doorX, 0.068, meta.doorZ);
+        tapRingLife = 1.0;
+        navigator.goTo(meta.doorX, meta.doorZ, (arrived) => {
+          if (arrived) {
+            navigator.heading = Math.PI;
+            playerHeading = Math.PI;
+            if (autoEnter && activeStationRef.current === 'home') {
+              enterJlptBuilding(meta);
+            }
+          }
+        });
       };
 
       const switchInteriorFloor = (targetFloor: number) => {
@@ -2658,6 +2899,7 @@ export function KaigoWorld3D({
             playerVel.set(0, 0);
             playerHeading = wrapAngle(res.yaw);
             if (targetTownId === 'town0') {
+              clearLockedStickImmediate();
               navigator.pos.set(res.pos[0], res.pos[2]);
               navigator.heading = playerHeading;
             } else {
@@ -2711,6 +2953,11 @@ export function KaigoWorld3D({
           });
         } else if (cmd.type === 'reconnect_multiplayer') {
           socialWorld?.forceReconnect();
+        } else if (cmd.type === 'walk_to_jlpt' && cmd.jlptLevel) {
+          walkToJlptBuilding(cmd.jlptLevel, Boolean(cmd.autoEnter));
+        } else if (cmd.type === 'enter_jlpt_interior' && cmd.jlptLevel) {
+          const meta = TOWN0_JLPT_BUILDINGS.find((m) => m.level === cmd.jlptLevel);
+          if (meta) enterJlptBuilding(meta);
         } else if (cmd.type === 'walk_south_to_openworld') {
           if (interiorEngine.isActive()) exitOpenWorldInterior();
           void owManager.preloadTown('town1');
@@ -2781,10 +3028,6 @@ export function KaigoWorld3D({
       let isDragging = false;
       let dragMode: 'none' | 'bird_joy' | 'gta_orbit' = 'none';
       const JOY_RADIUS = 56;
-
-      let currentNearbyBuilding: BuildingId | null = null;
-      let currentNearbyNpcId: string | null = null;
-      let currentNearbyNpcProfile: NpcProfile | null = null;
 
       const enterBuilding = (id: BuildingId) => {
         if (onEnterRef.current) {
@@ -2881,12 +3124,22 @@ export function KaigoWorld3D({
         );
         raycaster.setFromCamera(ndc, camera);
 
-        // Inside 3D Building Interior: tap indoor NPCs to talk!
+        // Inside 3D Building Interior: tap JLPT stations / Sensei OR Open-World indoor NPCs!
         if (interiorEngine?.isActive()) {
           const hits = raycaster.intersectObjects(interiorEngine.getHitMeshes(), true);
           for (const hit of hits) {
             let obj: THREE.Object3D | null = hit.object;
             while (obj) {
+              const jlptSkill = obj.userData?.jlptStationSkill as Town0JlptStationSkill | undefined;
+              const jlptLv = obj.userData?.jlptLevel as Town0JlptLevel | undefined;
+              if (jlptSkill && jlptLv) {
+                if (jlptSkill === 'exit') {
+                  exitOpenWorldInterior();
+                } else {
+                  onSelectJlptStationRef.current?.(jlptLv, jlptSkill);
+                }
+                return;
+              }
               const id = obj.userData?.npcId as string | undefined;
               if (id) {
                 const snap = interiorEngine.getSnapshot(playerPos.x, playerPos.z);
@@ -2961,6 +3214,19 @@ export function KaigoWorld3D({
             if (bId) {
               walkToBuilding(bId, true);
               return;
+            }
+          }
+
+          if (jlptCampus && jlptCampus.hitMeshes.length > 0) {
+            const jHits = raycaster.intersectObjects(jlptCampus.hitMeshes, false);
+            for (const hit of jHits) {
+              const directLv = hit.object.userData?.jlptLevel as Town0JlptLevel | undefined;
+              const byId = hit.object.userData?.jlptBuildingId as string | undefined;
+              const lv = directLv ?? (byId ? TOWN0_JLPT_BUILDINGS.find((m) => m.id === byId)?.level : undefined);
+              if (lv) {
+                walkToJlptBuilding(lv, true);
+                return;
+              }
             }
           }
 
@@ -3104,7 +3370,14 @@ export function KaigoWorld3D({
           if (targetEl?.closest?.('button, a')) return;
           if (interiorEngine?.isActive()) {
             const act = interiorEngine.getNearbyAction(playerPos.x, playerPos.z);
-            if (act?.kind === 'npc') {
+            if (act?.kind === 'jlpt_station') {
+              e.preventDefault();
+              if (act.station.skill === 'exit') {
+                exitOpenWorldInterior();
+              } else {
+                onSelectJlptStationRef.current?.(act.level, act.station.skill);
+              }
+            } else if (act?.kind === 'npc') {
               e.preventDefault();
               interiorEngine.setTalkingNpc(act.npc.id);
               onTalkOpenNpcRef.current?.(act.npc);
@@ -3117,7 +3390,10 @@ export function KaigoWorld3D({
             }
             return;
           }
-          if (currentNearbyOpenDoor) {
+          if (currentNearbyJlptDoor) {
+            e.preventDefault();
+            enterJlptBuilding(currentNearbyJlptDoor);
+          } else if (currentNearbyOpenDoor) {
             e.preventDefault();
             enterOpenWorldDoor(currentNearbyOpenDoor);
           } else if (currentNearbyOpenNpc) {
@@ -3423,8 +3699,10 @@ export function KaigoWorld3D({
             }
           }
 
-          if (isInTown0Box(curX, curZ) && isInTown0Box(candX, candZ)) {
-            // Inside Town 0 ONLY (|x| <= 21.2, -20.5 <= z <= 20.4) with open South Road corridor (|x| <= 1.85)
+          // Stay strictly inside Town 0 unless walking South through the open South Road Gateway (|x| <= 2.05, candZ > 20.4)!
+          const exitingSouthGate = candZ > 20.4 && Math.abs(curX) <= 2.05 && vpnWarningAcknowledgedRef.current;
+          if (isInTown0Box(curX, curZ) && !exitingSouthGate) {
+            // Inside Expanded Town 0 (|x| <= 20.5, -20.5 <= z <= 20.4) with open South Road corridor (|x| <= 1.85)
             let nx = THREE.MathUtils.clamp(candX, TOWN_BOUNDS.minX, TOWN_BOUNDS.maxX);
             let nz = THREE.MathUtils.clamp(candZ, TOWN_BOUNDS.minZ, 20.4);
             if (!vpnWarningAcknowledgedRef.current && nz >= 18.4) {
@@ -3490,11 +3768,12 @@ export function KaigoWorld3D({
           stepDistAccum = 0.45;
         }
 
-        // 4) Update Outdoor Town 0 Props/NPCs + Streamed 6-Town OpenWorldManager
+        // 4) Update Outdoor Town 0 Props/NPCs/JLPT Campus + Streamed 6-Town OpenWorldManager
         if (!inInterior) {
           if (Math.abs(playerPos.x) < 42 && playerPos.z > -42 && playerPos.z < 46) {
             propsBundle?.update(dt, elapsed, playerPos.x, playerPos.z, currentPalette.lamps);
             npcsBundle?.update(dt, elapsed, playerPos.x, playerPos.z);
+            jlptCampus?.update(elapsed);
           }
 
           const owState = owManager?.update(
@@ -3569,6 +3848,24 @@ export function KaigoWorld3D({
             onNearbyRef.current?.(nearestBuilding);
           }
 
+          // Town 0 Expanded JLPT N5-N1 Campus Doorway Proximity Detection
+          let nearestJlpt: Town0JlptBuildingMeta | null = null;
+          if (jlptCampus && isInTown0Box(playerPos.x, playerPos.z) && playerPos.z <= 19.0) {
+            let bestJlptDist = Infinity;
+            for (let i = 0; i < jlptCampus.doorTriggers.length; i++) {
+              const trig = jlptCampus.doorTriggers[i];
+              const d = Math.hypot(playerPos.x - trig.x, playerPos.z - trig.z);
+              if (d <= trig.radius + 0.25 && d < bestJlptDist) {
+                bestJlptDist = d;
+                nearestJlpt = TOWN0_JLPT_BUILDINGS.find((m) => m.id === trig.id) ?? null;
+              }
+            }
+          }
+          if ((nearestJlpt?.id ?? null) !== (currentNearbyJlptDoor?.id ?? null)) {
+            currentNearbyJlptDoor = nearestJlpt;
+            onNearbyJlptDoorRef.current?.(nearestJlpt);
+          }
+
           // Center Sky Dome cleanly on player in Open World (100% locked at 0,0,0 in Town 0!)
           if (currentOpenTown !== 'town0' || !isInTown0Box(playerPos.x, playerPos.z)) {
             backdrop.group.position.set(playerPos.x, 0, playerPos.z);
@@ -3579,6 +3876,10 @@ export function KaigoWorld3D({
           if (currentNearbyBuilding !== null) {
             currentNearbyBuilding = null;
             onNearbyRef.current?.(null);
+          }
+          if (currentNearbyJlptDoor !== null) {
+            currentNearbyJlptDoor = null;
+            onNearbyJlptDoorRef.current?.(null);
           }
           if (currentNearbyNpcId !== null) {
             currentNearbyNpcId = null;
@@ -3634,6 +3935,9 @@ export function KaigoWorld3D({
           el.dataset.currentTown = currentOpenTown;
           el.dataset.interiorActive = inInterior ? '1' : '0';
           el.dataset.interiorFloor = inInterior ? String(interiorEngine?.getCurrentFloor() ?? 1) : '0';
+          el.dataset.jlptInteriorLevel = interiorEngine?.getJlptBuildingMeta()?.level ?? '';
+          el.dataset.nearbyJlptDoor = currentNearbyJlptDoor?.id ?? '';
+          el.dataset.nearbyJlptStation = currentNearbyJlptStation?.id ?? '';
           el.dataset.loadedTowns = (owManager?.getLoadedTowns() ?? []).join(',');
           el.dataset.graphicsTier = activeQualityProfile.tier;
           el.dataset.cameraFar = String(Math.round(camera.far));
@@ -3849,6 +4153,7 @@ export function KaigoWorld3D({
       vpnSignpost?.dispose();
       socialWorld?.dispose();
       interiorEngine?.dispose();
+      jlptCampus?.dispose();
       owManager?.dispose();
       propsBundle?.dispose();
       npcsBundle?.dispose();

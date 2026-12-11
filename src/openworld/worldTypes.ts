@@ -109,14 +109,14 @@ export interface TownMeta {
 export const TOWN_MAP: Readonly<Record<TownId, TownMeta>> = {
   town0: {
     id: 'town0',
-    nameMy: 'ချယ်ရီရင်ပြင် (မြို့ ၀)',
-    nameEn: 'Starter Sakura Plaza',
-    nameJp: '桜広場',
-    subtitleMy: 'အခမဲ့ စတင်လေ့ကျင့်ရေး ကျိုတိုရွာ',
-    subtitleEn: 'Free Starter Kyoto Study Village',
+    nameMy: 'ချယ်ရီရင်ပြင်နှင့် JLPT တက္ကသိုလ် (မြို့ ၀)',
+    nameEn: 'Starter Sakura Plaza & JLPT Campus',
+    nameJp: '桜広場・JLPT大学',
+    subtitleMy: 'အခမဲ့ စတင်လေ့ကျင့်ရေး ကျိုတိုရွာနှင့် JLPT N5–N1 အဆောက်အဦ ၅ ခု',
+    subtitleEn: 'Free Starter Kyoto Village & 5 Enterable JLPT N5-N1 Buildings',
     isPro: false,
     accentHex: '#F0B44C',
-    bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20.4, center: [0, 0] },
+    bounds: { minX: -20.5, maxX: 20.5, minZ: -20.5, maxZ: 20.4, center: [0, 0] },
     neighbors: ['town1'],
     busStopPos: [0, 0, 14.0],
     arrivalClipId: 'ow_town_town0',
@@ -332,7 +332,7 @@ export function assertNoParcelOverlaps(
 }
 
 export function getTownAtPosition(x: number, z: number): TownId {
-  if (z >= -20.5 && z <= 20.6 && x >= -21.0 && x <= 21.0) return 'town0';
+  if (z >= -20.95 && z <= 20.6 && x >= -21.05 && x <= 21.05) return 'town0';
   if (z < 137) {
     if (x < -61) return 'town3';
     if (x > 61) return 'town2';
@@ -427,7 +427,7 @@ export interface BuildingFootprint {
 
 export interface BuildingDoorDef {
   id: string;
-  townId: OpenWorldTownId;
+  townId: TownId;
   nameMy: string;
   nameEn: string;
   nameJp: string;

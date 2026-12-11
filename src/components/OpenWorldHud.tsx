@@ -11,6 +11,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Coins,
   Compass,
   Copy,
@@ -19,6 +20,8 @@ import {
   Eye,
   Footprints,
   Gem,
+  GraduationCap,
+  Headphones,
   HelpCircle,
   Layers,
   Lock,
@@ -29,6 +32,7 @@ import {
   MicOff,
   Music,
   Navigation,
+  PenTool,
   RefreshCw,
   ScrollText,
   Send,
@@ -106,6 +110,16 @@ import {
   supportsJapaneseRecognition,
   type KeigoVoiceSession,
 } from '../lib/speech';
+import {
+  TOWN0_JLPT_BUILDINGS,
+  type Town0JlptBuildingMeta,
+  type Town0JlptLevel,
+} from '../openworld/towns/town0JlptCampus';
+import type {
+  Town0JlptInteriorStation,
+  Town0JlptStationSkill,
+} from '../openworld/town0JlptInteriors';
+import { hasTrackAccess, type StudentProfile } from '../lib/api';
 
 // ============================================================================
 // Persistent Open-World RPG Progress Store (localStorage: kp_openworld_progress_v1)
@@ -245,6 +259,9 @@ export interface ActiveInteriorState {
   hasScrollUncollected: boolean;
   nearbyStair: 'up' | 'down' | null;
   nearExitDoor: boolean;
+  jlptLevel?: Town0JlptLevel;
+  jlptSubtitleMy?: string;
+  nearbyJlptStation?: Town0JlptInteriorStation | null;
 }
 
 export interface LivePopupEventState {
@@ -364,6 +381,15 @@ export interface OpenWorldHudProps {
   onSendChat?: (text: string) => void;
   onChallengeNearbySocial?: (target: SocialPlayerTarget) => void;
   onOpenTutorial?: () => void;
+  // Expanded Town 0 JLPT N5-N1 Campus Directory, Doorway & Interior Stations
+  student?: StudentProfile | null;
+  nearbyJlptDoor?: Town0JlptBuildingMeta | null;
+  onWalkToJlptBuilding?: (level: Town0JlptLevel) => void;
+  onEnterJlptBuilding?: (level: Town0JlptLevel) => void;
+  onOpenJlptAcademy?: (
+    level: Town0JlptLevel,
+    skill?: 'overview' | 'reading' | 'writing' | 'listening' | 'speaking' | 'mock' | 'placement',
+  ) => void;
 }
 
 const PORTRAIT_CACHE = new Map<string, string>();
@@ -508,6 +534,11 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   onSendChat,
   onChallengeNearbySocial,
   onOpenTutorial,
+  student = null,
+  nearbyJlptDoor = null,
+  onWalkToJlptBuilding,
+  onEnterJlptBuilding,
+  onOpenJlptAcademy,
 }) => {
   const isMy = lang === 'my';
   const townMeta = TOWN_MAP[currentTown];
@@ -533,8 +564,9 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   // Discovery Landmark Stamp modal state
   const [landmarkJustCollected, setLandmarkJustCollected] = useState(false);
 
-  // Phase 2 Emote Wheel, Live Chat & Friend Room Code Modal state
+  // Phase 2 Emote Wheel, Live Chat, Town 0 JLPT Campus Directory & Friend Room Code Modal state
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [campusDirOpen, setCampusDirOpen] = useState(false);
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [roomDraft, setRoomDraft] = useState(roomCode);
   const [copiedRoomLink, setCopiedRoomLink] = useState(false);
@@ -557,13 +589,16 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     }
   }, [chatOpen, chatMessages.length]);
 
-  // Close emote wheel & live chat cleanly if player enters interior or opens a modal
+  // Close emote wheel, live chat & campus directory cleanly on state transitions
   useEffect(() => {
     if (activeInterior || externalModalOpen || !inOpenWorld) {
       setEmoteWheelOpen(false);
       if (chatOpen) {
         onToggleChat?.(false);
       }
+    }
+    if (activeInterior || externalModalOpen || inOpenWorld) {
+      setCampusDirOpen(false);
     }
   }, [activeInterior, externalModalOpen, inOpenWorld, chatOpen, onToggleChat]);
 
@@ -641,6 +676,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       !activeLandmark &&
       !roomModalOpen &&
       !emoteWheelOpen &&
+      !campusDirOpen &&
       !chatOpen
     ) {
       return;
@@ -649,6 +685,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
       if (e.key !== 'Escape') return;
       stopOpenWorldVoice();
       if (roomModalOpen) setRoomModalOpen(false);
+      else if (campusDirOpen) setCampusDirOpen(false);
       else if (chatOpen) onToggleChat?.(false);
       else if (emoteWheelOpen) setEmoteWheelOpen(false);
       else if (activeLandmark) onCloseLandmark();
@@ -661,6 +698,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [
     roomModalOpen,
+    campusDirOpen,
     chatOpen,
     emoteWheelOpen,
     activeLandmark,
@@ -786,15 +824,37 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
 
   // Determine the single contextual action button for the bottom-right GTA cluster
   const contextualAction = useMemo<{
-    kind: 'door' | 'npc' | 'stair_up' | 'stair_down' | 'exit' | 'event';
+    kind: 'door' | 'npc' | 'stair_up' | 'stair_down' | 'exit' | 'event' | 'jlpt_station';
     label: string;
     sublabel: string;
     accent: string;
+    jlptSkill?: Exclude<Town0JlptStationSkill, 'exit'>;
     onClick: () => void;
   } | null>(() => {
     if (anyModalOpen) return null;
 
     if (activeInterior) {
+      if (activeInterior.jlptLevel && activeInterior.nearbyJlptStation) {
+        const st = activeInterior.nearbyJlptStation;
+        if (st.skill === 'exit') {
+          return {
+            kind: 'exit',
+            label: isMy ? 'အပြင်ထွက်မယ်' : 'Exit Outside',
+            sublabel: isMy ? activeInterior.building.nameMy : activeInterior.building.nameEn,
+            accent: '#28C295',
+            onClick: onExitInterior,
+          };
+        }
+        const skillKey = st.skill;
+        return {
+          kind: 'jlpt_station',
+          label: isMy ? st.labelMy : st.labelJa,
+          sublabel: `${activeInterior.jlptLevel} · ${st.labelJa}`,
+          accent: st.accentHex,
+          jlptSkill: skillKey,
+          onClick: () => onOpenJlptAcademy?.(activeInterior.jlptLevel!, skillKey),
+        };
+      }
       if (nearbyOpenNpc) {
         return {
           kind: 'npc',
@@ -880,6 +940,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
     onExitInterior,
     onOpenEventChallenge,
     onEnterOpenDoor,
+    onOpenJlptAcademy,
   ]);
 
   const showOpenWorldControls = inOpenWorld || Boolean(activeInterior) || effectiveCamera === 'gta';
@@ -991,21 +1052,83 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   >
                     {isMy ? activeInterior.building.nameMy : activeInterior.building.nameEn}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#F0B44C]/20 text-[#F0B44C] text-[10px] font-extrabold font-latin shrink-0">
-                    {activeInterior.floor}F / {activeInterior.totalFloors}F
+                  <span
+                    className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold font-latin shrink-0"
+                    style={
+                      activeInterior.jlptLevel
+                        ? {
+                            backgroundColor: `${activeInterior.building.accentHex}2B`,
+                            color: activeInterior.building.accentHex,
+                          }
+                        : {
+                            backgroundColor: 'rgba(240, 180, 76, 0.2)',
+                            color: '#F0B44C',
+                          }
+                    }
+                  >
+                    {activeInterior.jlptLevel
+                      ? `JLPT ${activeInterior.jlptLevel}`
+                      : `${activeInterior.floor}F / ${activeInterior.totalFloors}F`}
                   </span>
                 </div>
                 <p className={`text-[10px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
-                  {isMy
-                    ? activeInterior.building.floorLabelsMy[activeInterior.floor - 1] || `${activeInterior.floor} ထပ်`
-                    : activeInterior.building.floorLabelsEn[activeInterior.floor - 1] || `Floor ${activeInterior.floor}`}
+                  {activeInterior.jlptLevel
+                    ? isMy
+                      ? activeInterior.jlptSubtitleMy || activeInterior.building.nameJp
+                      : activeInterior.building.nameJp
+                    : isMy
+                      ? activeInterior.building.floorLabelsMy[activeInterior.floor - 1] || `${activeInterior.floor} ထပ်`
+                      : activeInterior.building.floorLabelsEn[activeInterior.floor - 1] || `Floor ${activeInterior.floor}`}
                 </p>
               </div>
             </div>
 
-            {/* Quick Multi-Floor Stair Switcher + Exit Pill */}
+            {/* Quick Multi-Floor Stair Switcher OR JLPT 5-Station Quick-Jump Strip + Exit Pill */}
             <div className="flex flex-wrap items-center gap-1">
-              {activeInterior.totalFloors > 1 &&
+              {activeInterior.jlptLevel && (
+                <>
+                  {(
+                    [
+                      { skill: 'reading', ja: '読解', color: '#38BDF8' },
+                      { skill: 'writing', ja: '漢字', color: '#F0B44C' },
+                      { skill: 'listening', ja: '聴解', color: '#28C295' },
+                      { skill: 'speaking', ja: '面接', color: '#F48FB1' },
+                      { skill: 'mock', ja: '模試', color: '#E5534B' },
+                    ] as const
+                  ).map((st) => {
+                    const isNearSt = activeInterior.nearbyJlptStation?.skill === st.skill;
+                    return (
+                      <button
+                        key={st.skill}
+                        type="button"
+                        data-testid={`jlpt-interior-station-${st.skill}`}
+                        onClick={() => {
+                          playClick();
+                          onOpenJlptAcademy?.(activeInterior.jlptLevel!, st.skill);
+                        }}
+                        className="h-7 px-2 rounded-lg text-[11px] font-bold font-jp transition cursor-pointer border"
+                        style={
+                          isNearSt
+                            ? {
+                                backgroundColor: st.color,
+                                color: '#111520',
+                                borderColor: st.color,
+                              }
+                            : {
+                                backgroundColor: '#1E2331',
+                                color: '#F5F2EC',
+                                borderColor: `${st.color}4D`,
+                              }
+                        }
+                      >
+                        {st.ja}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {!activeInterior.jlptLevel &&
+                activeInterior.totalFloors > 1 &&
                 Array.from({ length: activeInterior.totalFloors }, (_, i) => {
                   const fl = i + 1;
                   const active = fl === activeInterior.floor;
@@ -1220,27 +1343,240 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
         </div>
       )}
 
-      {/* Town 0 South Road Open-World Invitation Pill + View Distance Cycle Pill (compact, non-blocking) */}
+      {/* Town 0 South Road Open-World Invitation Pill + JLPT N5-N1 Campus Directory Pill + View Distance */}
       {showSouthInvitePill && (
-        <div className="fixed top-[60px] left-2.5 z-25 flex flex-col items-start gap-1.5 pointer-events-none no-print">
-          <button
-            type="button"
-            data-testid="explore-openworld-btn"
-            onClick={() => {
-              playClick();
-              onWalkSouthToOpenWorld?.();
-            }}
-            className="pointer-events-auto h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] sm:backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
-          >
-            <Compass className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.3} />
-            <span className={`text-[11px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
-              {isMy ? 'တောင်ဘက် မြို့ကြီး (FREE)' : 'Open World South'}
-            </span>
-            <ArrowDown className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
-          </button>
-          {!showOpenWorldControls && (
+        <div className="fixed top-[60px] left-2.5 z-25 flex flex-col items-start gap-1.5 pointer-events-none no-print max-w-[calc(100vw-96px)]">
+          <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="explore-openworld-btn"
+              onClick={() => {
+                playClick();
+                setCampusDirOpen(false);
+                onWalkSouthToOpenWorld?.();
+              }}
+              className="h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] sm:backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <Compass className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.3} />
+              <span className={`text-[11px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
+                {isMy ? 'တောင်ဘက် မြို့ကြီး (FREE)' : 'Open World South'}
+              </span>
+              <ArrowDown className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
+            </button>
+
+            <button
+              type="button"
+              data-testid="town0-jlpt-campus-btn"
+              onClick={() => {
+                playClick();
+                setCampusDirOpen((prev) => !prev);
+              }}
+              className={`h-9 px-3 rounded-2xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1.5 cursor-pointer transition ${
+                campusDirOpen
+                  ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
+                  : 'bg-[#1A1624]/94 hover:bg-[#231E32] text-[#F5F2EC] border-[#F0B44C]/55'
+              }`}
+            >
+              <GraduationCap
+                className={`w-4 h-4 shrink-0 ${campusDirOpen ? 'text-[#1A1305]' : 'text-[#F0B44C]'}`}
+                strokeWidth={2.3}
+              />
+              <span className={`text-[11px] font-bold ${isMy ? 'font-my-heading' : 'font-latin'}`}>
+                {isMy ? 'JLPT တက္ကသိုလ်' : 'JLPT Campus'}
+              </span>
+            </button>
+          </div>
+
+          {/* 5-Building Town 0 Work-Visa University Campus Directory & Quick-Walk Warp */}
+          {campusDirOpen && (
+            <div
+              data-testid="town0-jlpt-directory-panel"
+              className="pointer-events-auto w-[min(324px,calc(100vw-24px))] rounded-2xl bg-[#141722]/96 sm:backdrop-blur-xl border border-[#F0B44C]/40 p-2.5 shadow-2xl space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <div className="min-w-0">
+                  <div className={`text-[11px] font-extrabold text-[#F0B44C] truncate ${isMy ? 'font-my-heading' : ''}`}>
+                    {isMy ? 'JLPT N5–N1 ဂျပန်အလုပ်အကိုင် တက္ကသိုလ်' : 'Town 0 JLPT N5-N1 Campus'}
+                  </div>
+                  <div className={`text-[10px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
+                    {isMy ? 'အဆောက်အဦထဲ လမ်းလျှောက်ဝင်ပါ သို့မဟုတ် ချက်ချင်းစာသင်ပါ' : 'Walk into any 3D hall or open 4-skill studio'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setCampusDirOpen(false);
+                  }}
+                  aria-label="Close JLPT Campus Directory"
+                  className="w-6 h-6 rounded-full bg-[#242836] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={2.3} />
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                {TOWN0_JLPT_BUILDINGS.map((b) => {
+                  const owned = hasTrackAccess(student, b.trackCode);
+                  return (
+                    <div
+                      key={b.id}
+                      className="rounded-xl bg-[#0D0F16]/90 border border-white/8 px-2 py-1.5 flex items-center gap-2"
+                    >
+                      <span
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-extrabold font-latin text-[#111520] shrink-0"
+                        style={{ backgroundColor: b.accentHex }}
+                      >
+                        {b.level}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-jp text-[11px] font-bold text-[#F5F2EC] truncate">
+                            {b.nameJa}
+                          </span>
+                          <span
+                            className={`px-1 py-0.2 rounded text-[9px] font-extrabold font-latin shrink-0 ${
+                              owned
+                                ? 'bg-[#28C295]/22 text-[#6EE7C8]'
+                                : 'bg-[#F0B44C]/18 text-[#F0B44C]'
+                            }`}
+                          >
+                            {owned ? 'UNLOCKED' : 'FREE'}
+                          </span>
+                        </div>
+                        <div className={`text-[10px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
+                          {b.subtitleMy}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          data-testid={`campus-walk-${b.level}`}
+                          onClick={() => {
+                            playClick();
+                            setCampusDirOpen(false);
+                            onWalkToJlptBuilding?.(b.level);
+                          }}
+                          className="h-7 px-2 rounded-lg bg-[#242836] hover:bg-[#31374A] text-[10px] font-bold text-[#F5F2EC] cursor-pointer transition"
+                          title={isMy ? 'အဆောက်အဦရှေ့သို့ လမ်းလျှောက်သွားမယ်' : 'Fast-walk to entrance'}
+                        >
+                          <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                            {isMy ? 'သွား' : 'Walk'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`campus-study-${b.level}`}
+                          onClick={() => {
+                            playClick();
+                            setCampusDirOpen(false);
+                            onOpenJlptAcademy?.(b.level, 'overview');
+                          }}
+                          className="h-7 px-2 rounded-lg text-[10px] font-extrabold text-[#111520] cursor-pointer transition"
+                          style={{ backgroundColor: b.accentHex }}
+                          title={isMy ? '4-Skill JLPT စာသင်ခန်း ဖွင့်မယ်' : 'Open 4-Skill Academy'}
+                        >
+                          <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                            {isMy ? 'စာသင်' : 'Study'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                data-testid="campus-placement-btn"
+                onClick={() => {
+                  playClick();
+                  setCampusDirOpen(false);
+                  onOpenJlptAcademy?.('N5', 'placement');
+                }}
+                className="w-full h-8 rounded-xl bg-[#132A23] hover:bg-[#193A30] border border-[#28C295]/45 text-[11px] font-bold text-[#6EE7C8] flex items-center justify-center gap-1.5 cursor-pointer transition"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
+                <span className={isMy ? 'font-my-heading' : ''}>
+                  {isMy ? '၅ မိနစ် JLPT အဆင့်စစ်ဆေးမယ် (Placement Test)' : '5-Min Adaptive Placement Test'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {!showOpenWorldControls && !campusDirOpen && (
             <div className="pointer-events-auto">{renderGraphicsCycleButton(true)}</div>
           )}
+        </div>
+      )}
+
+      {/* Town 0 JLPT Campus Building Doorway Entry Prompt */}
+      {!inOpenWorld && !activeInterior && !anyModalOpen && nearbyJlptDoor && (
+        <div
+          data-testid="jlpt-door-prompt"
+          data-jlpt-level={nearbyJlptDoor.level}
+          className="fixed bottom-[98px] left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[396px] no-print"
+        >
+          <div
+            className="rounded-[24px] bg-[#161923]/96 sm:backdrop-blur-md border-2 p-4 shadow-2xl space-y-3"
+            style={{ borderColor: `${nearbyJlptDoor.accentHex}CC` }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-11 h-11 rounded-2xl flex items-center justify-center text-sm font-extrabold font-latin text-[#111520] shrink-0 shadow-md"
+                style={{ backgroundColor: nearbyJlptDoor.accentHex }}
+              >
+                {nearbyJlptDoor.level}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className={`text-sm sm:text-base font-bold text-[#F5F2EC] truncate ${isMy ? 'font-my-heading' : ''}`}>
+                    {isMy ? nearbyJlptDoor.nameMy : nearbyJlptDoor.nameJa}
+                  </h3>
+                  <span
+                    className="font-jp text-xs font-bold shrink-0"
+                    style={{ color: nearbyJlptDoor.accentHex }}
+                  >
+                    {nearbyJlptDoor.nameJa}
+                  </span>
+                </div>
+                <p className={`text-xs text-[#A1A6B4] mt-0.5 line-clamp-2 ${isMy ? 'font-my-body' : ''}`}>
+                  {nearbyJlptDoor.subtitleMy}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="enter-jlpt-door-btn"
+                onClick={() => {
+                  playClick();
+                  onEnterJlptBuilding?.(nearbyJlptDoor.level);
+                }}
+                className="btn-tactile btn-jade flex-1 min-h-[48px] px-3 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <DoorOpen className="w-4 h-4 shrink-0" strokeWidth={2.4} />
+                <span className={isMy ? 'font-my-heading' : ''}>
+                  {isMy
+                    ? `${nearbyJlptDoor.nameJa} ထဲဝင်မယ် (Enter)`
+                    : `Enter ${nearbyJlptDoor.nameJa}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="open-jlpt-modal-from-door-btn"
+                onClick={() => {
+                  playClick();
+                  onOpenJlptAcademy?.(nearbyJlptDoor.level, 'overview');
+                }}
+                className="min-h-[48px] px-3.5 rounded-2xl bg-[#242836] hover:bg-[#2E3446] border border-white/12 text-xs font-bold text-[#F0B44C] flex items-center justify-center gap-1 shrink-0 cursor-pointer transition"
+              >
+                <GraduationCap className="w-4 h-4 shrink-0" strokeWidth={2.3} />
+                <span className="font-latin">4-Skill</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1787,16 +2123,17 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             );
           })()}
 
-          {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / Live Event) */}
+          {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / JLPT Station / Live Event) */}
           {showOpenWorldControls && contextualAction && !chatOpen && (
             <button
               type="button"
               data-testid={`ctx-action-${contextualAction.kind}`}
+              data-jlpt-skill={contextualAction.jlptSkill}
               onClick={() => {
                 playClick();
                 contextualAction.onClick();
               }}
-              className="pointer-events-auto max-w-[196px] sm:max-w-[260px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] sm:backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
+              className="pointer-events-auto max-w-[216px] sm:max-w-[272px] rounded-2xl bg-[#1B1E27]/95 hover:bg-[#242836] sm:backdrop-blur-md border-2 px-3 py-2 shadow-2xl flex items-center gap-2 text-left cursor-pointer transition active:scale-95"
               style={{ borderColor: contextualAction.accent }}
             >
               <div
@@ -1808,6 +2145,20 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               >
                 {contextualAction.kind === 'door' || contextualAction.kind === 'exit' ? (
                   <DoorOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                ) : contextualAction.kind === 'jlpt_station' ? (
+                  contextualAction.jlptSkill === 'reading' ? (
+                    <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  ) : contextualAction.jlptSkill === 'writing' ? (
+                    <PenTool className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  ) : contextualAction.jlptSkill === 'listening' ? (
+                    <Headphones className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  ) : contextualAction.jlptSkill === 'speaking' ? (
+                    <Mic className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  ) : contextualAction.jlptSkill === 'mock' ? (
+                    <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  ) : (
+                    <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
+                  )
                 ) : contextualAction.kind === 'npc' ? (
                   <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
                 ) : contextualAction.kind === 'stair_up' ? (

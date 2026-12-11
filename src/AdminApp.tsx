@@ -33,16 +33,78 @@ import {
   compressImageToDataUrl,
   fetchAdminDashboard,
   formatMmk,
+  grantStudentSubscription,
+  resolvePlanIdToTrack,
+  TRACK_CODES,
   type AppSettings,
   type CouponRecord,
   type PaymentRecord,
   type StudentProfile,
+  type TrackCode,
 } from './lib/api';
 import { getGemPackById } from './openworld/cosmeticsCatalog';
 import { MARKETING_POSTS } from './data/marketingPosts';
 import type { SSWQuestion } from './data/questionsKaigo';
 
 type AdminTab = 'overview' | 'payments' | 'students' | 'questions' | 'settings';
+
+const TRACK_BADGE_STYLE: Record<TrackCode | 'gems', { label: string; badgeCls: string; bonusGems: number }> = {
+  ssw_pro: {
+    label: 'SSW PRO',
+    badgeCls: 'bg-[#132A23] border border-[#22C59B]/50 text-[#22C59B]',
+    bonusGems: 300,
+  },
+  jlpt_n5: {
+    label: 'JLPT N5',
+    badgeCls: 'bg-[#2B1626] border border-[#F472B6]/50 text-[#F472B6]',
+    bonusGems: 0,
+  },
+  jlpt_n4: {
+    label: 'JLPT N4',
+    badgeCls: 'bg-[#122923] border border-[#28C295]/50 text-[#28C295]',
+    bonusGems: 0,
+  },
+  jlpt_n3: {
+    label: 'JLPT N3',
+    badgeCls: 'bg-[#292111] border border-[#F0B44C]/50 text-[#F0B44C]',
+    bonusGems: 0,
+  },
+  jlpt_n2: {
+    label: 'JLPT N2',
+    badgeCls: 'bg-[#132035] border border-[#60A5FA]/50 text-[#60A5FA]',
+    bonusGems: 0,
+  },
+  jlpt_n1: {
+    label: 'JLPT N1',
+    badgeCls: 'bg-[#2E1419] border border-[#E5534B]/50 text-[#FF8F8C]',
+    bonusGems: 0,
+  },
+  all_access: {
+    label: 'VIP ALL-ACCESS',
+    badgeCls: 'bg-[#2A200D] border border-[#EAB354]/60 text-[#EAB354]',
+    bonusGems: 300,
+  },
+  gems: {
+    label: 'KP GEMS',
+    badgeCls: 'bg-[#0E2A3A] border border-[#38BDF8]/60 text-[#38BDF8]',
+    bonusGems: 0,
+  },
+};
+
+const JLPT_PRICE_FIELDS: ReadonlyArray<{ key: keyof AppSettings; label: string; fallback: string }> = [
+  { key: 'price_jlpt_n5_30_mmk', label: 'JLPT N5 30d (MMK)', fallback: '15000' },
+  { key: 'price_jlpt_n5_90_mmk', label: 'JLPT N5 90d Pass (MMK)', fallback: '39000' },
+  { key: 'price_jlpt_n4_30_mmk', label: 'JLPT N4 30d (MMK)', fallback: '20000' },
+  { key: 'price_jlpt_n4_90_mmk', label: 'JLPT N4 90d Pass (MMK)', fallback: '55000' },
+  { key: 'price_jlpt_n3_30_mmk', label: 'JLPT N3 30d (MMK)', fallback: '29000' },
+  { key: 'price_jlpt_n3_120_mmk', label: 'JLPT N3 120d Pass (MMK)', fallback: '79000' },
+  { key: 'price_jlpt_n2_30_mmk', label: 'JLPT N2 30d (MMK)', fallback: '39000' },
+  { key: 'price_jlpt_n2_120_mmk', label: 'JLPT N2 120d Pass (MMK)', fallback: '109000' },
+  { key: 'price_jlpt_n1_30_mmk', label: 'JLPT N1 30d (MMK)', fallback: '49000' },
+  { key: 'price_jlpt_n1_150_mmk', label: 'JLPT N1 150d Pass (MMK)', fallback: '139000' },
+  { key: 'price_all_access_30_mmk', label: 'VIP All-Access 30d (MMK)', fallback: '69000' },
+  { key: 'price_all_access_90_mmk', label: 'VIP All-Access 90d (MMK)', fallback: '180000' },
+];
 
 export default function AdminApp() {
   const [token, setToken] = useState<string>(() => localStorage.getItem('kp_admin_token') || '');
@@ -76,10 +138,13 @@ export default function AdminApp() {
   const [zoomSlip, setZoomSlip] = useState<string>('');
   const [noteByOrder, setNoteByOrder] = useState<Record<string, string>>({});
 
-  // Student search, custom gem grant & coupon form
+  // Student search, custom gem grant, per-level subscription & coupon form
   const [stuQuery, setStuQuery] = useState('');
   const [customGemsByPhone, setCustomGemsByPhone] = useState<Record<string, string>>({});
+  const [subTrackByPhone, setSubTrackByPhone] = useState<Record<string, TrackCode>>({});
+  const [subDaysByPhone, setSubDaysByPhone] = useState<Record<string, number>>({});
   const [cpnPrefix, setCpnPrefix] = useState('SCHOOL');
+  const [cpnTrack, setCpnTrack] = useState<TrackCode>('ssw_pro');
   const [cpnCount, setCpnCount] = useState(5);
   const [cpnDays, setCpnDays] = useState(30);
   const [cpnLabel, setCpnLabel] = useState('Yangon School Pack');
@@ -165,9 +230,13 @@ export default function AdminApp() {
 
   async function handleReview(orderCode: string, action: 'approve' | 'reject', planId = '') {
     const gemPack = getGemPackById(planId);
+    const resolvedTrack = resolvePlanIdToTrack(planId);
+    const trackMeta = TRACK_BADGE_STYLE[resolvedTrack];
     const defaultApproveNote = gemPack
       ? `KBZPay verified. +${gemPack.gems} KP Gems credited.`
-      : 'KBZPay verified. Pro unlocked (+300 Bonus Gems).';
+      : trackMeta.bonusGems > 0
+        ? `KBZPay verified. ${trackMeta.label} unlocked (+${trackMeta.bonusGems} Bonus Gems).`
+        : `KBZPay verified. ${trackMeta.label} unlocked.`;
     const note = noteByOrder[orderCode] || (action === 'approve' ? defaultApproveNote : 'Transaction ID mismatch. Please resend full slip.');
     const res = await adminReviewPayment(token, { order_code: orderCode, action, admin_note: note });
     if (res.ok) {
@@ -182,6 +251,31 @@ export default function AdminApp() {
     if (res.ok) {
       flash(`Updated ${phone} to ${plan.toUpperCase()}`);
       loadDashboard();
+    }
+  }
+
+  async function handleStudentTrackAction(
+    phone: string,
+    trackCode: TrackCode,
+    days: number,
+    action: 'grant' | 'revoke',
+  ) {
+    const res = await grantStudentSubscription(token, {
+      phone,
+      track_code: trackCode,
+      days: action === 'revoke' ? 0 : Math.max(1, Math.round(days || 30)),
+      action,
+    });
+    if (res.ok) {
+      const label = TRACK_BADGE_STYLE[trackCode].label;
+      flash(
+        action === 'revoke'
+          ? `Revoked ${label} for ${phone}`
+          : `Granted ${label} (+${days}d) for ${phone}`,
+      );
+      loadDashboard();
+    } else if (res.error) {
+      flash(res.error);
     }
   }
 
@@ -200,17 +294,19 @@ export default function AdminApp() {
 
   async function handleGenerateCoupons(e: React.FormEvent) {
     e.preventDefault();
+    const couponPlanId =
+      cpnTrack === 'ssw_pro' ? (cpnDays >= 60 ? 'exam60' : 'monthly') : cpnTrack;
     const res = await adminCreateCoupons(token, {
       prefix: cpnPrefix,
       count: cpnCount,
-      plan_id: cpnDays >= 60 ? 'exam60' : 'monthly',
+      plan_id: couponPlanId,
       duration_days: cpnDays,
       max_uses: 1,
       label: cpnLabel,
     });
     if (res.ok && res.codes) {
       setLastCodes(res.codes);
-      flash(`Created ${res.codes.length} coupon codes`);
+      flash(`Created ${res.codes.length} ${TRACK_BADGE_STYLE[cpnTrack].label} coupon codes`);
       loadDashboard();
     }
   }
@@ -487,6 +583,8 @@ export default function AdminApp() {
               <div className="space-y-3.5">
                 {filteredPayments.map((p) => {
                   const gemPack = getGemPackById(p.plan_id);
+                  const resolvedTrack = resolvePlanIdToTrack(p.plan_id);
+                  const trackMeta = TRACK_BADGE_STYLE[resolvedTrack];
                   return (
                   <div key={p.order_code} className="desk-card rounded-2xl p-4 sm:p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -501,9 +599,16 @@ export default function AdminApp() {
                               <Gem className="w-3 h-3" /> +{gemPack.gems.toLocaleString('en-US')} KP GEMS
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded bg-[#231E10] border border-[#EAB354]/40 text-[#EAB354] text-[11px] font-semibold flex items-center gap-1">
-                              <Gem className="w-3 h-3" /> +300 Pro Bonus
-                            </span>
+                            <>
+                              <span className={`px-2 py-0.5 rounded text-xs font-bold ${trackMeta.badgeCls}`}>
+                                {trackMeta.label}
+                              </span>
+                              {trackMeta.bonusGems > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-[#231E10] border border-[#EAB354]/40 text-[#EAB354] text-[11px] font-semibold flex items-center gap-1">
+                                  <Gem className="w-3 h-3" /> +{trackMeta.bonusGems} Bonus
+                                </span>
+                              )}
+                            </>
                           )}
                           {Boolean(p.is_duplicate_tx) && (
                             <span className="px-2 py-0.5 rounded bg-[#E64860]/20 border border-[#E64860] text-[#ff8fa0] text-xs font-bold flex items-center gap-1">
@@ -569,7 +674,7 @@ export default function AdminApp() {
                             <CheckCircle2 className="w-4 h-4" />
                             {gemPack
                               ? `Approve & Credit +${gemPack.gems.toLocaleString('en-US')} Gems`
-                              : 'Approve & Unlock Pro'}
+                              : `Approve & Unlock ${trackMeta.label}`}
                           </button>
                           <button
                             type="button"
@@ -595,17 +700,31 @@ export default function AdminApp() {
             {/* B2B Coupon Generator */}
             <form onSubmit={handleGenerateCoupons} className="desk-card rounded-2xl p-5 space-y-4">
               <h2 className="text-sm font-bold text-[#EAB354]">B2B Japanese School &amp; Affiliate Coupon Generator</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Prefix</label>
                   <input value={cpnPrefix} onChange={(e) => setCpnPrefix(e.target.value)} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-xs text-white uppercase" />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Track</label>
+                  <select
+                    value={cpnTrack}
+                    onChange={(e) => setCpnTrack(e.target.value as TrackCode)}
+                    className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-xs text-white"
+                  >
+                    {TRACK_CODES.map((tc) => (
+                      <option key={tc} value={tc}>
+                        {TRACK_BADGE_STYLE[tc].label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">How Many Codes</label>
                   <input type="number" min={1} max={50} value={cpnCount} onChange={(e) => setCpnCount(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-xs text-white" />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-400 mb-1">Pro Days</label>
+                  <label className="block text-[11px] text-slate-400 mb-1">Duration Days</label>
                   <input type="number" min={1} max={365} value={cpnDays} onChange={(e) => setCpnDays(Number(e.target.value))} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-xs text-white" />
                 </div>
                 <div>
@@ -662,7 +781,11 @@ export default function AdminApp() {
               </div>
 
               <div className="space-y-2">
-                {filteredStudents.map((s) => (
+                {filteredStudents.map((s) => {
+                  const selectedTrack = subTrackByPhone[s.phone] || 'jlpt_n5';
+                  const selectedDays = subDaysByPhone[s.phone] ?? 30;
+                  const activeTracks = TRACK_CODES.filter((tc) => Boolean(s.subscriptions?.[tc]?.active));
+                  return (
                   <div key={s.phone} className="p-3 rounded-xl bg-[#070B14] border border-slate-800 flex flex-col gap-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -679,11 +802,27 @@ export default function AdminApp() {
                           Plan: <strong className={s.is_pro ? 'text-[#22C59B]' : 'text-slate-300'}>{s.plan.toUpperCase()}</strong>
                           {s.plan_expires_at ? ` until ${s.plan_expires_at.slice(0, 10)}` : ''} | Exams: {s.total_exams} | Best: {s.best_score}% | XP: {(s.xp ?? 0).toLocaleString('en-US')} | Duels: {s.duel_wins ?? 0}
                         </div>
+                        {activeTracks.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            {activeTracks.map((tc) => {
+                              const exp = s.subscriptions?.[tc]?.expires_at?.slice(0, 10);
+                              return (
+                                <span
+                                  key={tc}
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${TRACK_BADGE_STYLE[tc].badgeCls}`}
+                                >
+                                  {TRACK_BADGE_STYLE[tc].label}
+                                  {exp ? ` (${exp})` : ''}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button type="button" onClick={() => handleGrantStudent(s.phone, 'monthly', 30)} className="px-2.5 py-1 rounded bg-[#22C59B]/20 text-[#22C59B] font-semibold cursor-pointer">+30d Pro</button>
                         <button type="button" onClick={() => handleGrantStudent(s.phone, 'exam60', 60)} className="px-2.5 py-1 rounded bg-[#EAB354]/20 text-[#EAB354] font-semibold cursor-pointer">+60d</button>
-                        <button type="button" onClick={() => handleGrantStudent(s.phone, 'free', 0)} className="px-2.5 py-1 rounded bg-slate-800 text-slate-400 cursor-pointer">Revoke</button>
+                        <button type="button" onClick={() => handleGrantStudent(s.phone, 'free', 0)} className="px-2.5 py-1 rounded bg-slate-800 text-slate-400 cursor-pointer">Revoke Pro</button>
                         <button
                           type="button"
                           onClick={() => handleGrantGems(s.phone, 500, 'admin_quick_500')}
@@ -709,8 +848,53 @@ export default function AdminApp() {
                         </div>
                       </div>
                     </div>
+
+                    {/* Per-Level JLPT / Track Grant & Revoke Bar */}
+                    <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] text-slate-400 font-semibold">Per-Level Track:</span>
+                      <select
+                        value={selectedTrack}
+                        onChange={(e) =>
+                          setSubTrackByPhone({ ...subTrackByPhone, [s.phone]: e.target.value as TrackCode })
+                        }
+                        className="px-2.5 py-1 rounded bg-[#0E1525] border border-slate-700 text-[11px] text-white"
+                      >
+                        {TRACK_CODES.map((tc) => (
+                          <option key={tc} value={tc}>
+                            {TRACK_BADGE_STYLE[tc].label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={selectedDays}
+                        onChange={(e) =>
+                          setSubDaysByPhone({ ...subDaysByPhone, [s.phone]: Number(e.target.value || 30) })
+                        }
+                        className="w-16 px-2 py-1 rounded bg-[#0E1525] border border-slate-700 text-[11px] text-white"
+                        aria-label="Track days"
+                      />
+                      <span className="text-[11px] text-slate-500">days</span>
+                      <button
+                        type="button"
+                        onClick={() => handleStudentTrackAction(s.phone, selectedTrack, selectedDays, 'grant')}
+                        className="px-2.5 py-1 rounded bg-[#22C59B]/20 border border-[#22C59B]/40 text-[#22C59B] font-bold text-[11px] cursor-pointer"
+                      >
+                        Grant Track
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStudentTrackAction(s.phone, selectedTrack, 0, 'revoke')}
+                        className="px-2.5 py-1 rounded bg-[#E64860]/20 border border-[#E64860]/40 text-[#ff8fa0] font-bold text-[11px] cursor-pointer"
+                      >
+                        Revoke Track
+                      </button>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -828,11 +1012,11 @@ export default function AdminApp() {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Monthly (MMK)</label>
+                <label className="block text-xs text-slate-400 mb-1">SSW Monthly (MMK)</label>
                 <input value={settings.price_monthly_mmk} onChange={(e) => setSettings({ ...settings, price_monthly_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">60-Day Pass (MMK)</label>
+                <label className="block text-xs text-slate-400 mb-1">SSW 60-Day Pass (MMK)</label>
                 <input value={settings.price_exam60_mmk} onChange={(e) => setSettings({ ...settings, price_exam60_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
               </div>
               <div>
@@ -842,6 +1026,27 @@ export default function AdminApp() {
               <div>
                 <label className="block text-xs text-slate-400 mb-1">School 30-Seat (MMK)</label>
                 <input value={settings.price_school_mmk} onChange={(e) => setSettings({ ...settings, price_school_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
+              </div>
+            </div>
+
+            {/* Modular JLPT N5-N1 & VIP All-Access Pricing */}
+            <div className="pt-3 border-t border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#EAB354]">Work-in-Japan JLPT N5–N1 &amp; VIP All-Access Pricing (MMK)</h3>
+                <span className="text-[11px] text-slate-400">Live synced to KBZPay Checkout</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {JLPT_PRICE_FIELDS.map((pf) => (
+                  <div key={pf.key}>
+                    <label className="block text-xs text-slate-400 mb-1">{pf.label}</label>
+                    <input
+                      data-testid={`admin-setting-${pf.key}`}
+                      value={String(settings[pf.key] ?? pf.fallback)}
+                      onChange={(e) => setSettings({ ...settings, [pf.key]: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm"
+                    />
+                  </div>
+                ))}
               </div>
             </div>
 

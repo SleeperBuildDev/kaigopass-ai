@@ -774,8 +774,8 @@ export class OpenWorldManager {
     ) {
       return true;
     }
-    // Keep online virtual players out of offline Town 0 box!
-    if (Math.abs(x) <= 22.0 && z >= -21.0 && z <= 21.6) {
+    // Keep online virtual players out of offline Town 0 expanded campus box!
+    if (Math.abs(x) <= 22.0 && z >= -21.6 && z <= 21.6) {
       return true;
     }
     // Keep out of Kamo River Canal water outside the 3 bridges!

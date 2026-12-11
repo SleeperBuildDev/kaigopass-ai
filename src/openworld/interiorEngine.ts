@@ -32,6 +32,18 @@ import {
   playOwDoorExit,
   playOwStairClimb,
 } from './openWorldAudio';
+import {
+  buildTown0JlptInterior,
+  type Town0JlptInteriorResult,
+  type Town0JlptInteriorStation,
+  type Town0JlptStationSkill,
+} from './town0JlptInteriors';
+import type {
+  Town0JlptBuildingMeta,
+  Town0JlptLevel,
+} from './towns/town0JlptCampus';
+
+export type { Town0JlptInteriorStation, Town0JlptStationSkill };
 
 // ============================================================================
 // Public Types & Snapshots
@@ -52,7 +64,8 @@ export type InteriorProximityAction =
   | { kind: 'exit'; labelMy: string; labelEn: string }
   | { kind: 'stair_up'; targetFloor: number; labelMy: string; labelEn: string }
   | { kind: 'stair_down'; targetFloor: number; labelMy: string; labelEn: string }
-  | { kind: 'npc'; npc: WorldNpcDef; quest?: SituationQuestDef };
+  | { kind: 'npc'; npc: WorldNpcDef; quest?: SituationQuestDef }
+  | { kind: 'jlpt_station'; level: Town0JlptLevel; station: Town0JlptInteriorStation };
 
 export interface InteriorStateSnapshot {
   active: boolean;
@@ -66,6 +79,9 @@ export interface InteriorStateSnapshot {
   hasScrollRemaining: boolean;
   nearbyNpc: WorldNpcDef | null;
   nearbyAction: InteriorProximityAction | null;
+  jlptLevel?: Town0JlptLevel | null;
+  jlptBuilding?: Town0JlptBuildingMeta | null;
+  nearbyJlptStation?: Town0JlptInteriorStation | null;
 }
 
 export interface InteriorDaylight {
@@ -84,6 +100,7 @@ export interface InteriorUpdateResult {
   collectedScroll?: InteriorScrollDef;
   nearbyAction: InteriorProximityAction | null;
   nearbyNpc: WorldNpcDef | null;
+  nearbyJlptStation?: Town0JlptInteriorStation | null;
 }
 
 export interface InteriorEngineCallbacks {
@@ -91,6 +108,10 @@ export interface InteriorEngineCallbacks {
   onCollectScroll?: (scroll: InteriorScrollDef) => void;
   onNearbyActionChange?: (action: InteriorProximityAction | null) => void;
   onNearbyNpcChange?: (npc: WorldNpcDef | null) => void;
+  onNearbyJlptStationChange?: (
+    station: Town0JlptInteriorStation | null,
+    level: Town0JlptLevel | null,
+  ) => void;
 }
 
 // ============================================================================
@@ -261,6 +282,9 @@ export class InteriorEngine {
   private currentBuilding: BuildingDoorDef | null = null;
   private currentFloor = 1;
   private builtFloor: BuiltInteriorFloor | null = null;
+  private jlptInterior: Town0JlptInteriorResult | null = null;
+  private jlptBuildingMeta: Town0JlptBuildingMeta | null = null;
+  private lastJlptStationId: string | null = null;
   private collectedScrollIds = new Set<string>();
   private talkingNpcId: string | null = null;
   private stairCooldown = 0;
@@ -283,7 +307,15 @@ export class InteriorEngine {
   }
 
   public isActive(): boolean {
-    return this.currentBuilding !== null && this.builtFloor !== null;
+    return (this.currentBuilding !== null && this.builtFloor !== null) || this.jlptInterior !== null;
+  }
+
+  public isJlptInterior(): boolean {
+    return this.jlptInterior !== null;
+  }
+
+  public getJlptBuildingMeta(): Town0JlptBuildingMeta | null {
+    return this.jlptBuildingMeta;
   }
 
   public getCurrentBuilding(): BuildingDoorDef | null {
@@ -295,6 +327,16 @@ export class InteriorEngine {
   }
 
   public getRoomBounds(): { minX: number; maxX: number; minZ: number; maxZ: number; ceilingY: number } {
+    if (this.jlptInterior) {
+      const b = this.jlptInterior.bounds;
+      return {
+        minX: b.minX,
+        maxX: b.maxX,
+        minZ: b.minZ,
+        maxZ: b.maxZ,
+        ceilingY: 3.78,
+      };
+    }
     return {
       minX: -ROOM_HALF_W + 0.35,
       maxX: ROOM_HALF_W - 0.35,
@@ -305,6 +347,51 @@ export class InteriorEngine {
   }
 
   public getSnapshot(playerX = 0, playerZ = 3.15): InteriorStateSnapshot {
+    if (this.jlptInterior && this.jlptBuildingMeta) {
+      const meta = this.jlptBuildingMeta;
+      const syntheticBuilding: BuildingDoorDef = {
+        id: meta.id,
+        townId: 'town0',
+        nameMy: meta.nameMy,
+        nameEn: `${meta.level} ${meta.nameJa}`,
+        nameJp: meta.nameJa,
+        interiorArchetype: 'library_dojo',
+        floors: 1,
+        floorLabelsMy: [meta.subtitleMy],
+        floorLabelsEn: [meta.nameJa],
+        doorPos: [meta.doorX, 0, meta.doorZ],
+        exitPos: [meta.returnX, 0, meta.returnZ],
+        footprint: {
+          cx: meta.x,
+          cz: meta.z,
+          halfW: (meta.bounds.maxX - meta.bounds.minX) * 0.5,
+          halfD: (meta.bounds.maxZ - meta.bounds.minZ) * 0.5,
+        },
+        facingY: meta.returnYaw,
+        accentHex: meta.accentHex,
+        roofHex: meta.accentHex,
+        wallHex: '#1B1E27',
+      };
+      const nearbyJlptStation = this.findNearbyJlptStation(playerX, playerZ);
+      const nearbyAction = this.getNearbyAction(playerX, playerZ);
+      return {
+        active: true,
+        building: syntheticBuilding,
+        floor: 1,
+        totalFloors: 1,
+        floorLabelMy: meta.subtitleMy,
+        floorLabelEn: meta.nameJa,
+        npcsOnFloor: [],
+        questsOnFloor: [],
+        hasScrollRemaining: false,
+        nearbyNpc: null,
+        nearbyAction,
+        jlptLevel: meta.level,
+        jlptBuilding: meta,
+        nearbyJlptStation,
+      };
+    }
+
     const b = this.currentBuilding;
     if (!b || !this.builtFloor) {
       return {
@@ -319,6 +406,9 @@ export class InteriorEngine {
         hasScrollRemaining: false,
         nearbyNpc: null,
         nearbyAction: null,
+        jlptLevel: null,
+        jlptBuilding: null,
+        nearbyJlptStation: null,
       };
     }
 
@@ -338,7 +428,41 @@ export class InteriorEngine {
       hasScrollRemaining: Boolean(this.builtFloor.scroll && !this.builtFloor.scrollCollected),
       nearbyNpc,
       nearbyAction,
+      jlptLevel: null,
+      jlptBuilding: null,
+      nearbyJlptStation: null,
     };
+  }
+
+  public enterJlptBuilding(
+    meta: Town0JlptBuildingMeta,
+  ): { spawnPos: [number, number, number]; spawnYaw: number } {
+    this.unmountCurrentFloor();
+    this.unmountJlptInterior();
+
+    this.currentBuilding = null;
+    this.currentFloor = 1;
+    this.talkingNpcId = null;
+    this.stairCooldown = 0.5;
+    this.entryExitCooldown = 1.05;
+    this.lastActionKey = '';
+    this.lastNearbyNpcId = null;
+    this.lastJlptStationId = null;
+
+    this.jlptBuildingMeta = meta;
+    this.jlptInterior = buildTown0JlptInterior(meta.level, this.mats, this.toonKit);
+    this.group.add(this.jlptInterior.group);
+    this.group.visible = true;
+    playOwDoorEnter();
+
+    const spawnPos: [number, number, number] = [
+      this.jlptInterior.spawn.x,
+      OW_Y.INTERIOR_FLOOR,
+      this.jlptInterior.spawn.z,
+    ];
+    const spawnYaw = this.jlptInterior.spawn.yaw;
+    this.callbacks.onFloorChange?.(this.getSnapshot(spawnPos[0], spawnPos[2]));
+    return { spawnPos, spawnYaw };
   }
 
   public enterBuilding(
@@ -346,6 +470,9 @@ export class InteriorEngine {
     floor = 1,
     collectedScrolls?: ReadonlySet<string>,
   ): { spawnPos: [number, number, number]; spawnYaw: number } {
+    this.unmountJlptInterior();
+    this.jlptBuildingMeta = null;
+    this.lastJlptStationId = null;
     if (collectedScrolls) {
       collectedScrolls.forEach((id) => this.collectedScrollIds.add(id));
     }
@@ -408,7 +535,30 @@ export class InteriorEngine {
     return { spawnPos, spawnYaw };
   }
 
-  public exitBuilding(): { exitPos: [number, number, number]; exitYaw: number } | null {
+  public exitBuilding(): { exitPos: [number, number, number]; exitYaw: number; wasJlpt?: boolean } | null {
+    if (this.jlptInterior && this.jlptBuildingMeta) {
+      const meta = this.jlptBuildingMeta;
+      const exitPos: [number, number, number] = [meta.returnX, 0, meta.returnZ];
+      const exitYaw = meta.returnYaw;
+
+      this.unmountJlptInterior();
+      this.jlptBuildingMeta = null;
+      this.currentBuilding = null;
+      this.currentFloor = 1;
+      this.talkingNpcId = null;
+      this.group.visible = false;
+      this.lastActionKey = '';
+      this.lastNearbyNpcId = null;
+      this.lastJlptStationId = null;
+
+      playOwDoorExit();
+      this.callbacks.onNearbyActionChange?.(null);
+      this.callbacks.onNearbyNpcChange?.(null);
+      this.callbacks.onNearbyJlptStationChange?.(null, null);
+      this.callbacks.onFloorChange?.(this.getSnapshot());
+      return { exitPos, exitYaw, wasJlpt: true };
+    }
+
     const b = this.currentBuilding;
     if (!b) return null;
 
@@ -427,7 +577,7 @@ export class InteriorEngine {
     this.callbacks.onNearbyActionChange?.(null);
     this.callbacks.onNearbyNpcChange?.(null);
     this.callbacks.onFloorChange?.(this.getSnapshot());
-    return { exitPos, exitYaw };
+    return { exitPos, exitYaw, wasJlpt: false };
   }
 
   public setTalkingNpc(npcId: string | null): void {
@@ -440,10 +590,12 @@ export class InteriorEngine {
   }
 
   public getHitMeshes(): THREE.Object3D[] {
+    if (this.jlptInterior) return this.jlptInterior.hitMeshes;
     return this.builtFloor?.hitMeshes ?? [];
   }
 
   public getFloorHeightAt(x: number, z: number): number {
+    if (this.jlptInterior) return OW_Y.INTERIOR_FLOOR;
     const ramp = this.builtFloor?.stairRamp;
     if (!ramp) return OW_Y.INTERIOR_FLOOR;
     if (x >= ramp.minX && x <= ramp.maxX && z <= ramp.startZ + 0.15 && z >= ramp.endZ - 0.9) {
@@ -465,6 +617,27 @@ export class InteriorEngine {
     nextZ: number,
     playerRadius = 0.36,
   ): { x: number; y: number; z: number } {
+    if (this.jlptInterior) {
+      const jb = this.jlptInterior.bounds;
+      let rx = THREE.MathUtils.clamp(nextX, jb.minX, jb.maxX);
+      let rz = THREE.MathUtils.clamp(nextZ, jb.minZ, jb.maxZ);
+      const hitsJlptBox = (x: number, z: number): boolean => {
+        const cols = this.jlptInterior!.colliders;
+        for (let i = 0; i < cols.length; i += 1) {
+          const c = cols[i];
+          const qx = Math.max(c.minX, Math.min(x, c.maxX));
+          const qz = Math.max(c.minZ, Math.min(z, c.maxZ));
+          const dx = x - qx;
+          const dz = z - qz;
+          if (dx * dx + dz * dz < playerRadius * playerRadius) return true;
+        }
+        return false;
+      };
+      if (hitsJlptBox(rx, curZ)) rx = curX;
+      if (hitsJlptBox(rx, rz)) rz = curZ;
+      return { x: rx, y: OW_Y.INTERIOR_FLOOR, z: rz };
+    }
+
     const bf = this.builtFloor;
     const minX = -ROOM_HALF_W + PLAYER_INNER_MARGIN;
     const maxX = ROOM_HALF_W - PLAYER_INNER_MARGIN;
@@ -497,6 +670,22 @@ export class InteriorEngine {
     return { x: rx, y: ry, z: rz };
   }
 
+  public findNearbyJlptStation(playerX: number, playerZ: number): Town0JlptInteriorStation | null {
+    const ji = this.jlptInterior;
+    if (!ji) return null;
+    let best: Town0JlptInteriorStation | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < ji.stations.length; i += 1) {
+      const st = ji.stations[i];
+      const d = Math.hypot(playerX - st.x, playerZ - st.z);
+      if (d <= st.radius && d < bestD) {
+        bestD = d;
+        best = st;
+      }
+    }
+    return best;
+  }
+
   public findNearbyNpc(playerX: number, playerZ: number, radius = 2.55): WorldNpcDef | null {
     const bf = this.builtFloor;
     if (!bf) return null;
@@ -513,6 +702,23 @@ export class InteriorEngine {
   }
 
   public getNearbyAction(playerX: number, playerZ: number): InteriorProximityAction | null {
+    if (this.jlptInterior) {
+      const st = this.findNearbyJlptStation(playerX, playerZ);
+      if (!st) return null;
+      if (st.skill === 'exit') {
+        return {
+          kind: 'exit',
+          labelMy: st.labelMy,
+          labelEn: 'Exit to Town 0',
+        };
+      }
+      return {
+        kind: 'jlpt_station',
+        level: this.jlptInterior.level,
+        station: st,
+      };
+    }
+
     const bf = this.builtFloor;
     if (!bf) return null;
 
@@ -576,6 +782,42 @@ export class InteriorEngine {
     playerZ: number,
     daylight?: InteriorDaylight,
   ): InteriorUpdateResult {
+    if (this.jlptInterior && this.jlptBuildingMeta) {
+      if (this.entryExitCooldown > 0) this.entryExitCooldown = Math.max(0, this.entryExitCooldown - dt);
+      this.jlptInterior.update(t);
+
+      let autoTransition: InteriorUpdateResult['autoTransition'];
+      if (this.entryExitCooldown <= 0 && Math.abs(playerX) <= 0.95 && playerZ >= 4.32) {
+        autoTransition = { kind: 'exit' };
+      }
+
+      const nearbyJlptStation = this.findNearbyJlptStation(playerX, playerZ);
+      const nearbyAction = this.getNearbyAction(playerX, playerZ);
+
+      const stId = nearbyJlptStation?.id ?? null;
+      if (stId !== this.lastJlptStationId) {
+        this.lastJlptStationId = stId;
+        this.callbacks.onNearbyJlptStationChange?.(nearbyJlptStation, this.jlptInterior.level);
+      }
+
+      const actionKey = nearbyAction
+        ? nearbyAction.kind === 'jlpt_station'
+          ? `jlpt:${nearbyAction.station.id}`
+          : nearbyAction.kind
+        : '';
+      if (actionKey !== this.lastActionKey) {
+        this.lastActionKey = actionKey;
+        this.callbacks.onNearbyActionChange?.(nearbyAction);
+      }
+
+      return {
+        autoTransition,
+        nearbyAction,
+        nearbyNpc: null,
+        nearbyJlptStation,
+      };
+    }
+
     const bf = this.builtFloor;
     if (!bf || !this.currentBuilding) {
       return { nearbyAction: null, nearbyNpc: null };
@@ -710,9 +952,11 @@ export class InteriorEngine {
     const actionKey = nearbyAction
       ? nearbyAction.kind === 'npc'
         ? `npc:${nearbyAction.npc.id}`
-        : nearbyAction.kind === 'exit'
-          ? 'exit'
-          : `${nearbyAction.kind}:${nearbyAction.targetFloor}`
+        : nearbyAction.kind === 'jlpt_station'
+          ? `jlpt:${nearbyAction.station.id}`
+          : nearbyAction.kind === 'exit'
+            ? 'exit'
+            : `${nearbyAction.kind}:${nearbyAction.targetFloor}`
       : '';
     if (actionKey !== this.lastActionKey) {
       this.lastActionKey = actionKey;
@@ -724,6 +968,8 @@ export class InteriorEngine {
 
   public dispose(): void {
     this.unmountCurrentFloor();
+    this.unmountJlptInterior();
+    this.jlptBuildingMeta = null;
     this.currentBuilding = null;
     this.group.visible = false;
   }
@@ -731,6 +977,13 @@ export class InteriorEngine {
   // ============================================================================
   // Private Floor Mounting, Archetype Room Builder & Collision Helpers
   // ============================================================================
+  private unmountJlptInterior(): void {
+    if (!this.jlptInterior) return;
+    this.group.remove(this.jlptInterior.group);
+    this.jlptInterior.dispose();
+    this.jlptInterior = null;
+  }
+
   private unmountCurrentFloor(): void {
     if (!this.builtFloor) return;
     this.group.remove(this.builtFloor.group);
