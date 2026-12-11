@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v17';
+const CACHE_NAME = 'kaigopass-pwa-v18';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -43,6 +43,12 @@ self.addEventListener('activate', (event) => {
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -108,10 +114,13 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for HTML navigations so users ALWAYS receive new deploys immediately on refresh!
+  const acceptHeader = req.headers.get('accept') || '';
   const isHtmlNav =
     req.mode === 'navigate' ||
     url.pathname === '/' ||
-    url.pathname.endsWith('.html');
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html') ||
+    acceptHeader.includes('text/html');
   if (isHtmlNav) {
     event.respondWith(
       fetch(req, { cache: 'no-cache' })

@@ -4,7 +4,8 @@
 // - N3: Kyoto Business Briefing Room (N3 職場ブリッジ館)
 // - N2: Imperial Glass Corporate Boardroom (N2 企業タワー)
 // - N1: Golden Arashiyama Master Executive Hall (N1 高度専門職・極)
-// Every room includes 5 glowing labeled 4-skill/mock stations + animated blocky Sensei & Assistant NPCs + glowing Exit Doorway Mat!
+// Every room features ONE unmistakable glowing emerald-gold Main Learning Spot dead-center in front of Sensei + dotted walkway + bobbing 3D downward beacon arrow + glowing Exit Doorway Mat!
+// Surrounding desks, bookshelves, listening booth & exam terminal serve as rich classroom ambiance (zero scattered pad clutter).
 // Strictly single-sided inward walls (zero GTA camera occlusion), strictly layered floor heights (zero Z-fighting),
 // zero per-frame allocations in update(t), ZERO Unicode emojis, 100% NFC Burmese Unicode.
 
@@ -21,7 +22,14 @@ import type { Town0BoxCollider, Town0JlptLevel } from './towns/town0JlptCampus';
 // ============================================================================
 // Public Types & Return Contract
 // ============================================================================
-export type Town0JlptStationSkill = 'reading' | 'writing' | 'listening' | 'speaking' | 'mock' | 'exit';
+export type Town0JlptStationSkill =
+  | 'overview'
+  | 'reading'
+  | 'writing'
+  | 'listening'
+  | 'speaking'
+  | 'mock'
+  | 'exit';
 
 export interface Town0JlptInteriorStation {
   id: string;
@@ -56,9 +64,12 @@ const WALL_H = 4.0;
 const INT_Y = {
   FLOOR: 0.0,
   RUG: 0.024,
-  PAD_RIM: 0.036,
-  PAD_TOP: 0.05,
-  PAD_RING: 0.058,
+  WALKWAY_BASE: 0.032,
+  PAD_RIM: 0.042,
+  PAD_TOP: 0.056,
+  PAD_DECAL: 0.064,
+  PAD_RING: 0.072,
+  PAD_PULSE: 0.078,
 } as const;
 
 // ============================================================================
@@ -66,6 +77,7 @@ const INT_Y = {
 // ============================================================================
 interface LevelInteriorTheme {
   level: Town0JlptLevel;
+  deskHallJa: string;
   roomTitleJa: string;
   roomTitleMy: string;
   accentHex: string;
@@ -90,6 +102,7 @@ interface LevelInteriorTheme {
 const LEVEL_THEMES: Readonly<Record<Town0JlptLevel, LevelInteriorTheme>> = {
   N5: {
     level: 'N5',
+    deskHallJa: 'N5 基礎道場',
     roomTitleJa: 'N5 基礎道場 · かなと日常会話',
     roomTitleMy: 'N5 အခြေခံ ဂျပန်စာ ဒိုဂျိုခန်းမ',
     accentHex: '#F48FB1',
@@ -141,6 +154,7 @@ const LEVEL_THEMES: Readonly<Record<Town0JlptLevel, LevelInteriorTheme>> = {
   },
   N4: {
     level: 'N4',
+    deskHallJa: 'N4 実務センター',
     roomTitleJa: 'N4 実務センター · SSW / JFT',
     roomTitleMy: 'N4 SSW လုပ်ငန်းခွင်နှင့် JFT စင်တာ',
     accentHex: '#28C295',
@@ -192,6 +206,7 @@ const LEVEL_THEMES: Readonly<Record<Town0JlptLevel, LevelInteriorTheme>> = {
   },
   N3: {
     level: 'N3',
+    deskHallJa: 'N3 職場ブリッジ館',
     roomTitleJa: 'N3 職場ブリッジ館 · 特定技能2号',
     roomTitleMy: 'N3 ဂျပန်လုပ်ငန်းခွင် တံတားခန်းမ',
     accentHex: '#F0A442',
@@ -244,6 +259,7 @@ const LEVEL_THEMES: Readonly<Record<Town0JlptLevel, LevelInteriorTheme>> = {
   },
   N2: {
     level: 'N2',
+    deskHallJa: 'N2 企業タワー',
     roomTitleJa: 'N2 企業タワー · 技人国 / 正社員',
     roomTitleMy: 'N2 ဂျပန်ကုမ္ပဏီ ရုံးဝန်ထမ်း အစည်းအဝေးခန်း',
     accentHex: '#4F9BF0',
@@ -295,6 +311,7 @@ const LEVEL_THEMES: Readonly<Record<Town0JlptLevel, LevelInteriorTheme>> = {
   },
   N1: {
     level: 'N1',
+    deskHallJa: 'N1 高度専門職・極',
     roomTitleJa: 'N1 高度専門職・極 · 役員室',
     roomTitleMy: 'N1 အဆင့်မြင့်ပညာရှင် ရွှေနန်းဆောင် ခန်းမ',
     accentHex: '#F5C451',
@@ -441,6 +458,156 @@ function createStationPlaqueMaterial(
   );
 }
 
+function createMainStudyPadMaterial(
+  level: Town0JlptLevel,
+  ownedTex: THREE.Texture[],
+  ownedMats: THREE.Material[],
+): THREE.MeshStandardMaterial {
+  return createCanvasMat(
+    512,
+    512,
+    (ctx, w, h) => {
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const r = w * 0.48;
+
+      const grad = ctx.createRadialGradient(cx, cy, 24, cx, cy, r);
+      grad.addColorStop(0, '#2AE0A9');
+      grad.addColorStop(0.42, '#189B74');
+      grad.addColorStop(0.82, '#0C5140');
+      grad.addColorStop(1, '#082E26');
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Double gold-and-mint concentric sanctuary rings
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = '#F5C451';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(110, 231, 200, 0.78)';
+      ctx.setLineDash([18, 12]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 36, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 8 golden compass diamonds around the perimeter
+      ctx.fillStyle = '#FFE08A';
+      for (let i = 0; i < 8; i += 1) {
+        const ang = (i * Math.PI) / 4;
+        const dx = cx + Math.cos(ang) * (r - 24);
+        const dy = cy + Math.sin(ang) * (r - 24);
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.rotate(ang);
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.restore();
+      }
+
+      // Central golden circular Play emblem (pure Canvas geometry, ZERO Unicode emojis!)
+      ctx.beginPath();
+      ctx.arc(cx, cy - 68, 46, 0, Math.PI * 2);
+      ctx.fillStyle = '#F5C451';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#FFF7D6';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx - 12, cy - 90);
+      ctx.lineTo(cx + 24, cy - 68);
+      ctx.lineTo(cx - 12, cy - 46);
+      ctx.closePath();
+      ctx.fillStyle = '#082B22';
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#FFFBF0';
+      ctx.font = '800 44px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('START', cx, cy + 16, w - 120);
+
+      ctx.fillStyle = '#FFE499';
+      ctx.font = '700 32px "MM Khyay", "MM Sanpya", "MM Padauk", sans-serif';
+      ctx.fillText('စတင်သင်ယူမယ်'.normalize('NFC'), cx, cy + 72, w - 104);
+
+      drawRoundedRect(ctx, cx - 84, cy + 108, 168, 40, 20);
+      ctx.fillStyle = 'rgba(8, 28, 22, 0.82)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#6EE7C8';
+      ctx.stroke();
+      ctx.fillStyle = '#6EE7C8';
+      ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`JLPT ${level}`, cx, cy + 129);
+    },
+    ownedTex,
+    ownedMats,
+    0.72,
+  );
+}
+
+function createSenseiDeskSignMaterial(
+  deskHallJa: string,
+  ownedTex: THREE.Texture[],
+  ownedMats: THREE.Material[],
+): THREE.MeshStandardMaterial {
+  return createCanvasMat(
+    640,
+    176,
+    (ctx, w, h) => {
+      const bg = ctx.createLinearGradient(0, 6, 0, h - 6);
+      bg.addColorStop(0, '#0E2D26');
+      bg.addColorStop(1, '#0A191B');
+      drawRoundedRect(ctx, 6, 6, w - 12, h - 12, 22);
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#28C295';
+      ctx.stroke();
+
+      drawRoundedRect(ctx, 16, 16, w - 32, h - 32, 14);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(245, 196, 81, 0.72)';
+      ctx.stroke();
+
+      // Left emerald-gold vector play badge (ZERO emojis)
+      ctx.beginPath();
+      ctx.arc(68, h * 0.5, 32, 0, Math.PI * 2);
+      ctx.fillStyle = '#28C295';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#FFE499';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(59, h * 0.5 - 15);
+      ctx.lineTo(84, h * 0.5);
+      ctx.lineTo(59, h * 0.5 + 15);
+      ctx.closePath();
+      ctx.fillStyle = '#07221B';
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#FFFDF5';
+      ctx.font = '700 31px "MM Khyay", "MM Sanpya", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('စတင်သင်ယူမယ် · START LESSON'.normalize('NFC'), w * 0.5 + 32, 62, w - 140);
+
+      ctx.fillStyle = '#F5C451';
+      ctx.font = '800 30px "Noto Sans JP", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(deskHallJa.normalize('NFC'), w * 0.5 + 32, 122, w - 140);
+    },
+    ownedTex,
+    ownedMats,
+    0.76,
+  );
+}
+
 // ============================================================================
 // Main Builder: buildTown0JlptInterior(level, mats, toonKit?)
 // ============================================================================
@@ -463,7 +630,9 @@ export function buildTown0JlptInterior(
   const hitMeshes: THREE.Object3D[] = [];
   const padMats: THREE.MeshStandardMaterial[] = [];
   const ringMats: THREE.MeshBasicMaterial[] = [];
-  const floatingPlaques: Array<{ mesh: THREE.Mesh; baseY: number; phase: number }> = [];
+  const walkwayStepMats: THREE.MeshBasicMaterial[] = [];
+  const pulseRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; offset: number }> = [];
+  let mainBeaconGroup: THREE.Group | null = null;
   const npcRigs: Array<{ rig: BlockyNpcRig; homeYaw: number; role: 'sensei' | 'assistant' }> = [];
   let n1GoldenCrest: THREE.Group | null = null;
 
@@ -856,118 +1025,260 @@ export function buildTown0JlptInterior(
   }
 
   // ==========================================================================
-  // 3. GLOWING STATION PAD & FLOATING LABEL HELPER
+  // 3. ONLY TWO STATIONS: MAIN LEARNING SPOT (DEAD-CENTER) + EXIT DOORWAY
+  //    All 4 corner setups remain as rich classroom ambiance (ZERO scattered pads!)
   // ==========================================================================
-  const stations: Town0JlptInteriorStation[] = [];
+  const stations: Town0JlptInteriorStation[] = [
+    {
+      id: 'main_lesson',
+      skill: 'overview',
+      x: 0,
+      z: -0.65,
+      radius: 2.15,
+      labelMy: 'သင်ခန်းစာ စတင်မယ် (Duolingo)',
+      labelJa: 'レッスン開始',
+      accentHex: '#28C295',
+    },
+    {
+      id: 'exit',
+      skill: 'exit',
+      x: 0,
+      z: 4.48,
+      radius: 1.15,
+      labelMy: 'အပြင်ထွက်မယ်',
+      labelJa: '出口 · Town 0',
+      accentHex: '#E5534B',
+    },
+  ];
 
-  const registerStation = (opts: {
-    id: string;
-    skill: Town0JlptStationSkill;
-    x: number;
-    z: number;
-    radius: number;
-    labelMy: string;
-    labelJa: string;
-    accentHex: string;
-    signX: number;
-    signY: number;
-    signZ: number;
-    signRotY: number;
-    signW?: number;
-    signH?: number;
-    staticPlaque?: boolean;
-  }) => {
-    stations.push({
-      id: opts.id,
-      skill: opts.skill,
-      x: opts.x,
-      z: opts.z,
-      radius: opts.radius,
-      labelMy: opts.labelMy,
-      labelJa: opts.labelJa,
-      accentHex: opts.accentHex,
-    });
+  // --- THE ONE UNMISTAKABLE MAIN LEARNING SPOT (x = 0, z = -0.65) + GLOWING DOTTED WALKWAY ---
+  {
+    const spotX = 0;
+    const spotZ = -0.65;
 
-    // Dark border rim (y = 0.036)
-    const rim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.012, 1.02)), mats.darkMetal);
-    rim.position.set(opts.x, INT_Y.PAD_RIM - 0.006, opts.z);
-    rim.raycast = () => {};
-    group.add(rim);
-
-    // Glowing interactive floor pad (y = 0.050)
-    const pMat = trackMat(
+    // 3a. Sleek glowing dotted carpet walkway straight from entrance spawn (0, 3.05) -> Main Learning Spot (0, -0.65)
+    const walkwayRunnerMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: new THREE.Color(opts.accentHex).lerp(new THREE.Color('#FFF4D6'), 0.3),
-        emissive: new THREE.Color(opts.accentHex),
-        emissiveIntensity: 0.58,
-        roughness: 0.4,
-        metalness: 0.1,
+        color: '#0D362C',
+        emissive: new THREE.Color('#136A53'),
+        emissiveIntensity: 0.36,
+        roughness: 0.72,
       }),
     );
-    padMats.push(pMat);
-    const pad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.36, 0.014, 0.84)), pMat);
-    pad.position.set(opts.x, INT_Y.PAD_TOP - 0.007, opts.z);
-    pad.userData.jlptStationId = opts.id;
-    pad.userData.jlptStationSkill = opts.skill;
-    pad.userData.jlptLevel = level;
-    group.add(pad);
-    hitMeshes.push(pad);
+    const walkwayRunner = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.06, 0.012, 2.42)),
+      walkwayRunnerMat,
+    );
+    walkwayRunner.position.set(0, INT_Y.WALKWAY_BASE - 0.006, 1.98);
+    walkwayRunner.receiveShadow = true;
+    walkwayRunner.raycast = () => {};
+    group.add(walkwayRunner);
 
-    // Pulsing outer accent ring (y = 0.058)
-    const rMat = trackMat(
+    const walkwayTrimMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#F5C451',
+        emissive: new THREE.Color('#E8A828'),
+        emissiveIntensity: 0.45,
+        roughness: 0.45,
+      }),
+    );
+    for (const tx of [-0.5, 0.5]) {
+      const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.014, 2.42)), walkwayTrimMat);
+      trim.position.set(tx, INT_Y.WALKWAY_BASE - 0.002, 1.98);
+      trim.raycast = () => {};
+      group.add(trim);
+    }
+
+    // 5 animated glowing stepping beacons guiding player eyes straight forward from spawn to the Main Learning Spot
+    const stepDotGeo = trackGeo(new THREE.CircleGeometry(0.14, 20));
+    const stepZList = [2.98, 2.5, 2.02, 1.54, 1.06];
+    for (let i = 0; i < stepZList.length; i += 1) {
+      const dotMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? '#6EE7C8' : '#F5C451',
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      walkwayStepMats.push(dotMat);
+      const dot = new THREE.Mesh(stepDotGeo, dotMat);
+      dot.rotation.x = -Math.PI / 2;
+      dot.position.set(0, INT_Y.PAD_RIM, stepZList[i]);
+      dot.raycast = () => {};
+      group.add(dot);
+    }
+
+    // 3b. Large Glowing Emerald-and-Gold Circular Floor Carpet / Holo-Pad (radius ~1.35m)
+    const rimMesh = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.44, 1.48, 0.014, 40)),
+      walkwayTrimMat,
+    );
+    rimMesh.position.set(spotX, INT_Y.PAD_RIM - 0.007, spotZ);
+    rimMesh.raycast = () => {};
+    group.add(rimMesh);
+
+    const mainPadMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#20B88D',
+        emissive: new THREE.Color('#28C295'),
+        emissiveIntensity: 0.65,
+        roughness: 0.36,
+        metalness: 0.14,
+      }),
+    );
+    padMats.push(mainPadMat);
+    const mainPad = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.35, 1.35, 0.016, 40)),
+      mainPadMat,
+    );
+    mainPad.position.set(spotX, INT_Y.PAD_TOP - 0.008, spotZ);
+    mainPad.userData.jlptStationId = 'main_lesson';
+    mainPad.userData.jlptStationSkill = 'overview';
+    mainPad.userData.jlptLevel = level;
+    group.add(mainPad);
+    hitMeshes.push(mainPad);
+
+    // Crisp circular floor graphic decal (START / စတင်သင်ယူမယ် + golden play crest)
+    const decalMat = createMainStudyPadMaterial(level, ownedTex, ownedMats);
+    const decalMesh = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.32, 40)), decalMat);
+    decalMesh.rotation.x = -Math.PI / 2;
+    decalMesh.position.set(spotX, INT_Y.PAD_DECAL, spotZ);
+    decalMesh.userData.jlptStationId = 'main_lesson';
+    decalMesh.userData.jlptStationSkill = 'overview';
+    decalMesh.userData.jlptLevel = level;
+    group.add(decalMesh);
+    hitMeshes.push(decalMesh);
+
+    // Static golden-emerald halo ring hugging the pad edge
+    const mainRingMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(opts.accentHex),
+        color: '#F5C451',
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.86,
         depthWrite: false,
         toneMapped: false,
       }),
     );
-    ringMats.push(rMat);
-    const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.76, 0.88, 28)), rMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(opts.x, INT_Y.PAD_RING, opts.z);
-    ring.raycast = () => {};
-    group.add(ring);
+    ringMats.push(mainRingMat);
+    const mainRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(1.35, 1.45, 44)), mainRingMat);
+    mainRing.rotation.x = -Math.PI / 2;
+    mainRing.position.set(spotX, INT_Y.PAD_RING, spotZ);
+    mainRing.raycast = () => {};
+    group.add(mainRing);
 
-    // Crisp Bilingual Floating Station Sign Plaque (tap-clickable!)
-    const plaqueMat = createStationPlaqueMaterial(
-      opts.labelJa,
-      opts.labelMy,
-      opts.accentHex,
-      ownedTex,
-      ownedMats,
-    );
-    const plaque = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(opts.signW ?? 1.75, opts.signH ?? 0.56)),
-      plaqueMat,
-    );
-    plaque.position.set(opts.signX, opts.signY, opts.signZ);
-    plaque.rotation.y = opts.signRotY;
-    plaque.userData.jlptStationId = opts.id;
-    plaque.userData.jlptStationSkill = opts.skill;
-    plaque.userData.jlptLevel = level;
-    group.add(plaque);
-    hitMeshes.push(plaque);
-    if (opts.skill !== 'exit' && !opts.staticPlaque) {
-      floatingPlaques.push({ mesh: plaque, baseY: opts.signY, phase: stations.length * 1.1 });
+    // 2 Staggered Animated Expanding Pulse Rings (smooth emerald-gold ripple outward!)
+    const pulseGeo = trackGeo(new THREE.RingGeometry(1.26, 1.39, 44));
+    for (let i = 0; i < 2; i += 1) {
+      const pRingMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: i === 0 ? '#28C295' : '#F5C451',
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      const pRing = new THREE.Mesh(pulseGeo, pRingMat);
+      pRing.rotation.x = -Math.PI / 2;
+      pRing.position.set(spotX, INT_Y.PAD_PULSE + i * 0.003, spotZ);
+      pRing.raycast = () => {};
+      group.add(pRing);
+      pulseRings.push({ mesh: pRing, mat: pRingMat, offset: i * 0.5 });
     }
-  };
+
+    // Subtle soft glowing emerald perimeter curtain hugging the carpet base (0.28m tall)
+    const auraMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#28C295',
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    const auraMesh = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.37, 1.37, 0.28, 40, 1, true)),
+      auraMat,
+    );
+    auraMesh.position.set(spotX, INT_Y.PAD_TOP + 0.14, spotZ);
+    auraMesh.raycast = () => {};
+    group.add(auraMesh);
+
+    // 3c. Crisp Animated Bobbing 3D Downward Beacon Arrow / Diamond hovering cleanly above pad (zero overlap with Sensei or North chalkboard!)
+    const beaconG = new THREE.Group();
+    beaconG.position.set(spotX, 1.26, spotZ + 0.12);
+
+    const arrowGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#F5C451',
+        emissive: new THREE.Color('#F0A824'),
+        emissiveIntensity: 0.78,
+        roughness: 0.22,
+        metalness: 0.52,
+      }),
+    );
+    const arrowEmeraldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#28C295',
+        emissive: new THREE.Color('#28C295'),
+        emissiveIntensity: 0.82,
+        roughness: 0.22,
+        metalness: 0.3,
+      }),
+    );
+
+    const arrowCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.19, 0.28, 6)), arrowGoldMat);
+    arrowCone.rotation.x = Math.PI; // points straight DOWN onto the Main Learning Spot!
+    arrowCone.position.set(0, -0.11, 0);
+    arrowCone.raycast = () => {};
+    beaconG.add(arrowCone);
+
+    const arrowShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 0.2, 6)), arrowEmeraldMat);
+    arrowShaft.position.set(0, 0.1, 0);
+    arrowShaft.raycast = () => {};
+    beaconG.add(arrowShaft);
+
+    const arrowDiamond = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.11, 0)), arrowEmeraldMat);
+    arrowDiamond.position.set(0, 0.26, 0);
+    arrowDiamond.raycast = () => {};
+    beaconG.add(arrowDiamond);
+
+    const arrowHalo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.24, 0.022, 8, 24)), arrowGoldMat);
+    arrowHalo.rotation.x = Math.PI / 2;
+    arrowHalo.position.set(0, 0.05, 0);
+    arrowHalo.raycast = () => {};
+    beaconG.add(arrowHalo);
+
+    // Forgiving invisible tap hitbox on the floating beacon arrow
+    const beaconHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.75, 0.85, 0.75)),
+      trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    beaconHit.userData.jlptStationId = 'main_lesson';
+    beaconHit.userData.jlptStationSkill = 'overview';
+    beaconHit.userData.jlptLevel = level;
+    beaconG.add(beaconHit);
+    hitMeshes.push(beaconHit);
+
+    group.add(beaconG);
+    mainBeaconGroup = beaconG;
+  }
 
   // ==========================================================================
-  // 4. ALL 5 INTERACTIVE 3D LEARNING STATIONS + EXIT DOORWAY
+  // 4. PURE VISUAL CLASSROOM AMBIANCE + SENSEI DESK SIGNBOARD + EXIT DOORWAY
   // ==========================================================================
 
-  // --- STATION 1: READING & GRAMMAR DESK (West-South: desk x=-4.45, z=0.95) ---
+  // --- AMBIANCE CORNER 1: READING & GRAMMAR DESK + BOOKSHELF (West-South: desk x=-4.45, z=0.95) ---
   {
     const dx = -4.45;
     const dz = 0.95;
-    // Study desk + legs + chair
     roomVox.box(dx, 0.78, dz, 1.35, 0.09, 1.85, theme.deskTopHex);
     for (const [ox, oz] of [[-0.58, -0.82], [0.58, -0.82], [-0.58, 0.82], [0.58, 0.82]]) {
       roomVox.box(dx + ox, 0.38, dz + oz, 0.09, 0.76, 0.09, theme.deskBaseHex);
     }
-    // Open Japanese textbook + stacked JLPT grammar books + glowing reading lamp
     roomVox.box(dx + 0.1, 0.85, dz + 0.15, 0.52, 0.05, 0.68, '#FAF5EA');
     roomVox.box(dx + 0.1, 0.86, dz + 0.15, 0.03, 0.06, 0.68, '#3B4254');
     roomVox.box(dx - 0.25, 0.92, dz - 0.52, 0.34, 0.18, 0.26, '#3D86C4');
@@ -975,7 +1286,6 @@ export function buildTown0JlptInterior(
     roomVox.box(dx - 0.25, 1.16, dz - 0.52, 0.28, 0.1, 0.22, '#28C295');
     roomVox.cyl(dx - 0.32, 0.82, 1.32, dz + 0.58, 0.04, KYOTO.charred, 6);
     glowVox.box(dx - 0.18, 1.32, dz + 0.58, 0.26, 0.18, 0.24, '#FFE6A0');
-    // Bookshelf against West wall behind reading desk
     roomVox.box(-5.88, 1.05, dz, 0.42, 2.1, 1.9, theme.deskBaseHex);
     const bCols = ['#E5534B', '#28C295', '#F0B44C', '#4F9BF0', '#F48FB1'];
     for (let s = 0; s < 3; s += 1) {
@@ -984,24 +1294,9 @@ export function buildTown0JlptInterior(
       }
     }
     colliders.push({ minX: -6.15, maxX: -3.72, minZ: -0.05, maxZ: 1.95 });
-
-    registerStation({
-      id: `${level.toLowerCase()}_reading`,
-      skill: 'reading',
-      x: -2.75,
-      z: 0.95,
-      radius: 1.45,
-      labelMy: 'စာဖတ်နှင့် သဒ္ဒါစားပွဲ',
-      labelJa: '読解・文法',
-      accentHex: '#4F9BF0',
-      signX: dx + 0.2,
-      signY: 2.02,
-      signZ: dz,
-      signRotY: Math.PI * 0.38,
-    });
   }
 
-  // --- STATION 2: KANJI & WORK-WRITING DESK (West-North: desk x=-4.15, z=-2.55) ---
+  // --- AMBIANCE CORNER 2: KANA / KANJI WRITING DESK (West-North: desk x=-4.15, z=-2.55) ---
   {
     const dx = -4.15;
     const dz = -2.55;
@@ -1009,12 +1304,10 @@ export function buildTown0JlptInterior(
     for (const [ox, oz] of [[-0.82, -0.52], [0.82, -0.52], [-0.82, 0.52], [0.82, 0.52]]) {
       roomVox.box(dx + ox, 0.38, dz + oz, 0.09, 0.76, 0.09, theme.deskBaseHex);
     }
-    // Glowing Kanji Stroke Practice Tablet / Hanshi Washi Paper Sheet + Brush/Stylus Stand
     glowVox.box(dx, 0.84, dz + 0.04, 0.78, 0.04, 0.62, '#FFF8E8');
-    roomVox.box(dx - 0.62, 0.86, dz - 0.22, 0.26, 0.08, 0.34, '#242834'); // inkstone / tablet dock
-    roomVox.cyl(dx + 0.62, 0.82, 1.14, dz - 0.22, 0.07, KYOTO.vermilion, 7); // brush holder
-    roomVox.cyl(dx + 0.62, 1.14, 1.38, dz - 0.22, 0.025, KYOTO.woodLight, 5); // calligraphy brush
-    // Glowing vertical Kanji preview screen at back of writing desk
+    roomVox.box(dx - 0.62, 0.86, dz - 0.22, 0.26, 0.08, 0.34, '#242834');
+    roomVox.cyl(dx + 0.62, 0.82, 1.14, dz - 0.22, 0.07, KYOTO.vermilion, 7);
+    roomVox.cyl(dx + 0.62, 1.14, 1.38, dz - 0.22, 0.025, KYOTO.woodLight, 5);
     const kanjiScreenMat = createCanvasMat(
       256,
       192,
@@ -1050,83 +1343,64 @@ export function buildTown0JlptInterior(
     kScreen.rotation.y = 0.24;
     kScreen.raycast = () => {};
     group.add(kScreen);
-
     colliders.push({ minX: -5.18, maxX: -3.12, minZ: -3.25, maxZ: -1.85 });
-
-    registerStation({
-      id: `${level.toLowerCase()}_writing`,
-      skill: 'writing',
-      x: -2.65,
-      z: -1.45,
-      radius: 1.45,
-      labelMy: 'ကန်ဂျီနှင့် အလုပ်စာရေးစားပွဲ',
-      labelJa: '書く・漢字',
-      accentHex: '#F48FB1',
-      signX: dx + 0.25,
-      signY: 2.08,
-      signZ: dz + 0.15,
-      signRotY: 0.35,
-    });
   }
 
-  // --- STATION 3: EMPLOYER INTERVIEW & SPEAKING SENSEI (North Center: low sleek desk x=0, z=-3.35) ---
+  // --- SENSEI PODIUM DESK (North Center: x=0, z=-3.35) + CRYSTAL-CLEAR FRONT APRON SIGNBOARD ---
   {
     const dx = 0;
     const dz = -3.35;
-    // Sleek 0.68m interview table so Sensei's full head, face & upper outfit are 100% visible above the desk!
+    // Sleek 0.68m table so Sensei's full head, face & upper outfit are 100% visible above the desk!
     roomVox.box(dx, 0.31, dz, 2.58, 0.62, 0.86, theme.deskBaseHex);
     roomVox.box(dx, 0.65, dz, 2.74, 0.06, 0.98, theme.deskTopHex);
-    // Subtle raised wooden instructor dais behind desk (+0.18m) elevating Sensei cleanly into view!
+    // Raised wooden instructor dais behind desk (+0.18m) elevating Sensei cleanly into view
     roomVox.box(dx, 0.09, -4.18, 1.72, 0.18, 0.96, theme.trimHex);
     roomVox.box(dx, 0.185, -4.18, 1.56, 0.02, 0.82, theme.deskTopHex);
-    // Interview desk microphone on far left & dossier on far right (keeps center view of Sensei wide open!)
     roomVox.cyl(dx - 0.88, 0.68, 0.9, dz + 0.16, 0.024, '#252A36', 6);
     roomVox.box(dx - 0.88, 0.92, dz + 0.2, 0.08, 0.07, 0.11, '#3D4556');
-    roomVox.box(dx + 0.78, 0.71, dz + 0.12, 0.44, 0.05, 0.32, '#FAF5E8'); // resume dossier
+    roomVox.box(dx + 0.78, 0.71, dz + 0.12, 0.44, 0.05, 0.32, '#FAF5E8');
 
     colliders.push({ minX: -1.52, maxX: 1.52, minZ: -4.55, maxZ: -2.75 });
 
-    registerStation({
-      id: `${level.toLowerCase()}_speaking`,
-      skill: 'speaking',
-      x: 0.0,
-      z: -1.85,
-      radius: 1.65,
-      labelMy: 'အလုပ်ရှင် အင်တာဗျူးနှင့် စကားပြော',
-      labelJa: '面接・会話',
-      accentHex: '#F0B44C',
-      // Mounted cleanly onto the front apron of the interview podium — 0% overlap with Sensei or North blackboard!
-      signX: 0,
-      signY: 0.34,
-      signZ: dz + 0.48,
-      signRotY: 0,
-      signW: 1.88,
-      signH: 0.48,
-      staticPlaque: true,
-    });
+    // Glowing front apron signboard: "စတင်သင်ယူမယ် · START LESSON" + Level Hall Name (tap-clickable -> overview!)
+    const deskSignMat = createSenseiDeskSignMaterial(theme.deskHallJa, ownedTex, ownedMats);
+    const deskSign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.28, 0.56)), deskSignMat);
+    deskSign.position.set(0, 0.36, dz + 0.48);
+    deskSign.userData.jlptStationId = 'main_lesson';
+    deskSign.userData.jlptStationSkill = 'overview';
+    deskSign.userData.jlptLevel = level;
+    group.add(deskSign);
+    hitMeshes.push(deskSign);
+
+    // Forgiving invisible tap hitbox across the entire Sensei desk
+    const deskHit = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.78, 0.88, 1.06)),
+      trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    deskHit.position.set(dx, 0.44, dz);
+    deskHit.userData.jlptStationId = 'main_lesson';
+    deskHit.userData.jlptStationSkill = 'overview';
+    deskHit.userData.jlptLevel = level;
+    group.add(deskHit);
+    hitMeshes.push(deskHit);
   }
 
-  // --- STATION 4: DUAL-TRACK LISTENING BOOTH (East-South: booth x=+4.45, z=0.95) ---
+  // --- AMBIANCE CORNER 3: DUAL-TRACK LISTENING BOOTH (East-South: booth x=+4.45, z=0.95) ---
   {
     const dx = 4.45;
     const dz = 0.95;
-    // Soundproof acoustic listening booth frame + acoustic teal panels + console desk
     roomVox.box(dx + 0.65, 1.15, dz, 0.18, 2.3, 2.05, '#253244');
     roomVox.box(dx, 1.15, dz - 0.98, 1.4, 2.3, 0.16, '#253244');
     roomVox.box(dx, 2.28, dz, 1.48, 0.14, 2.1, '#1E2838');
-    // Acoustic foam ribs inside booth
     for (let r = 0; r < 4; r += 1) {
       roomVox.box(dx + 0.52, 0.68 + r * 0.36, dz, 0.06, 0.22, 1.72, '#28C295');
     }
-    // Dual-track audio console desk + headphones stand
     roomVox.box(dx, 0.78, dz, 1.12, 0.09, 1.72, theme.deskTopHex);
     roomVox.box(dx, 0.38, dz, 0.96, 0.74, 1.56, theme.deskBaseHex);
-    // Stylized 3D studio headphones resting on stand
     roomVox.cyl(dx - 0.15, 0.82, 1.16, dz + 0.45, 0.03, '#D4DCE6', 6);
     roomVox.box(dx - 0.15, 1.16, dz + 0.45, 0.28, 0.05, 0.08, '#28C295');
     roomVox.box(dx - 0.28, 1.06, dz + 0.45, 0.09, 0.16, 0.14, '#242A38');
     roomVox.box(dx - 0.02, 1.06, dz + 0.45, 0.09, 0.16, 0.14, '#242A38');
-    // Glowing Dual-Track Waveform Monitor (`JP / MY Audio`)
     const audioMat = createCanvasMat(
       256,
       160,
@@ -1140,7 +1414,6 @@ export function buildTown0JlptInterior(
         ctx.font = '800 20px "Noto Sans JP", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('DUAL-TRACK 聴解', w * 0.5, 32);
-        // Crisp equalizer bars
         for (let i = 0; i < 14; i += 1) {
           const bh = 24 + ((i * 29 + 11) % 62);
           ctx.fillStyle = i % 2 === 0 ? '#28C295' : '#60A5FA';
@@ -1156,38 +1429,20 @@ export function buildTown0JlptInterior(
     audioScr.rotation.y = -Math.PI / 2;
     audioScr.raycast = () => {};
     group.add(audioScr);
-
     colliders.push({ minX: 3.72, maxX: 6.15, minZ: -0.1, maxZ: 2.02 });
-
-    registerStation({
-      id: `${level.toLowerCase()}_listening`,
-      skill: 'listening',
-      x: 2.75,
-      z: 0.95,
-      radius: 1.45,
-      labelMy: 'နားထောင်မှု အသံခန်း',
-      labelJa: '聴解・音声',
-      accentHex: '#28C295',
-      // Mounted cleanly ABOVE the y=2.35 acoustic booth roof canopy (zero slicing!)
-      signX: dx - 0.25,
-      signY: 2.76,
-      signZ: dz,
-      signRotY: -Math.PI * 0.38,
-    });
   }
 
-  // --- STATION 5: TIMED JLPT MOCK EXAM TERMINAL (East-North: kiosk x=+4.15, z=-2.55) ---
+  // --- AMBIANCE CORNER 4: TIMED JLPT MOCK EXAM TERMINAL (East-North: kiosk x=+4.15, z=-2.55) ---
   {
     const dx = 4.15;
     const dz = -2.55;
-    // Prometric / JLPT CBT Exam Booth with privacy wings + glowing timer terminal
     roomVox.box(dx, 0.78, dz, 1.85, 0.09, 1.22, theme.deskTopHex);
     roomVox.box(dx, 0.38, dz, 1.68, 0.74, 1.05, theme.deskBaseHex);
-    roomVox.box(dx - 0.88, 1.28, dz - 0.05, 0.09, 0.96, 1.15, '#253044'); // left privacy wing
-    roomVox.box(dx + 0.88, 1.28, dz - 0.05, 0.09, 0.96, 1.15, '#253044'); // right privacy wing
-    roomVox.box(dx, 1.28, dz - 0.56, 1.84, 0.96, 0.09, '#253044'); // back shield
-    roomVox.box(dx, 0.85, dz + 0.24, 0.62, 0.04, 0.24, '#242A36'); // keyboard
-    glowVox.box(dx, 1.82, dz - 0.54, 1.56, 0.1, 0.1, '#E5534B'); // glowing exam beacon strip
+    roomVox.box(dx - 0.88, 1.28, dz - 0.05, 0.09, 0.96, 1.15, '#253044');
+    roomVox.box(dx + 0.88, 1.28, dz - 0.05, 0.09, 0.96, 1.15, '#253044');
+    roomVox.box(dx, 1.28, dz - 0.56, 1.84, 0.96, 0.09, '#253044');
+    roomVox.box(dx, 0.85, dz + 0.24, 0.62, 0.04, 0.24, '#242A36');
+    glowVox.box(dx, 1.82, dz - 0.54, 1.56, 0.1, 0.1, '#E5534B');
 
     const examScrMat = createCanvasMat(
       256,
@@ -1219,26 +1474,10 @@ export function buildTown0JlptInterior(
     examScr.rotation.y = -0.18;
     examScr.raycast = () => {};
     group.add(examScr);
-
     colliders.push({ minX: 3.12, maxX: 5.18, minZ: -3.25, maxZ: -1.85 });
-
-    registerStation({
-      id: `${level.toLowerCase()}_mock`,
-      skill: 'mock',
-      x: 2.65,
-      z: -1.45,
-      radius: 1.45,
-      labelMy: 'အချိန်ကိုက် JLPT စာမေးပွဲစက်',
-      labelJa: '模擬試験',
-      accentHex: '#E5534B',
-      signX: dx - 0.25,
-      signY: 2.26,
-      signZ: dz + 0.15,
-      signRotY: -0.35,
-    });
   }
 
-  // --- STATION 6: GLOWING EXIT DOORWAY MAT (South Center: door z=+5.2, pad z=+4.48) ---
+  // --- GLOWING EXIT DOORWAY MAT (South Center: door z=+5.2, pad z=+4.48) ---
   {
     const doorPanelMat = trackMat(
       new THREE.MeshStandardMaterial({ color: shade(theme.trimHex, 1.2), roughness: 0.72, side: THREE.FrontSide }),
@@ -1256,20 +1495,60 @@ export function buildTown0JlptInterior(
     addInwardPlane(2.16, 0.18, 0, 2.54, ROOM_HALF_D - 0.062, Math.PI, doorFrameMat);
     addInwardPlane(0.08, 0.24, 0.62, 1.18, ROOM_HALF_D - 0.085, Math.PI, handleMat);
 
-    registerStation({
-      id: `${level.toLowerCase()}_exit`,
-      skill: 'exit',
-      x: 0.0,
-      z: 4.48,
-      radius: 1.15,
-      labelMy: 'အပြင်ထွက်မယ်',
-      labelJa: '出口 · Town 0',
-      accentHex: '#28C295',
-      signX: 0,
-      signY: 2.94,
-      signZ: ROOM_HALF_D - 0.11,
-      signRotY: Math.PI,
-    });
+    const exitRim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.012, 0.96)), mats.darkMetal);
+    exitRim.position.set(0, INT_Y.PAD_RIM - 0.006, 4.48);
+    exitRim.raycast = () => {};
+    group.add(exitRim);
+
+    const exitPadMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#E5534B',
+        emissive: new THREE.Color('#E5534B'),
+        emissiveIntensity: 0.54,
+        roughness: 0.42,
+        metalness: 0.1,
+      }),
+    );
+    padMats.push(exitPadMat);
+    const exitPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.36, 0.014, 0.78)), exitPadMat);
+    exitPad.position.set(0, INT_Y.PAD_TOP - 0.007, 4.48);
+    exitPad.userData.jlptStationId = 'exit';
+    exitPad.userData.jlptStationSkill = 'exit';
+    exitPad.userData.jlptLevel = level;
+    group.add(exitPad);
+    hitMeshes.push(exitPad);
+
+    const exitRingMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#E5534B',
+        transparent: true,
+        opacity: 0.76,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    ringMats.push(exitRingMat);
+    const exitRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.74, 0.85, 28)), exitRingMat);
+    exitRing.rotation.x = -Math.PI / 2;
+    exitRing.position.set(0, INT_Y.PAD_RING, 4.48);
+    exitRing.raycast = () => {};
+    group.add(exitRing);
+
+    const exitPlaqueMat = createStationPlaqueMaterial(
+      '出口 · Town 0',
+      'အပြင်ထွက်မယ်',
+      '#E5534B',
+      ownedTex,
+      ownedMats,
+    );
+    const exitPlaque = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.72, 0.52)), exitPlaqueMat);
+    exitPlaque.position.set(0, 2.94, ROOM_HALF_D - 0.11);
+    exitPlaque.rotation.y = Math.PI;
+    exitPlaque.userData.jlptStationId = 'exit';
+    exitPlaque.userData.jlptStationSkill = 'exit';
+    exitPlaque.userData.jlptLevel = level;
+    group.add(exitPlaque);
+    hitMeshes.push(exitPlaque);
   }
 
   // ==========================================================================
@@ -1283,12 +1562,13 @@ export function buildTown0JlptInterior(
     },
     toonKit,
   );
-  // Stands atop the +0.18m wooden dais so Sensei's full face & shoulders rise clearly over the 0.68m interview desk;
-  // floating overhead beacon kept off so all 4 lines of the North Wall blackboard stay 100% unobstructed!
+  // Stands atop the +0.18m wooden dais so Sensei's full face & shoulders rise clearly over the 0.68m desk;
+  // tapping Sensei opens the Duolingo Lesson Path ('overview') cleanly!
   senseiRig.root.position.set(0, 0.195, -4.18);
   senseiRig.root.rotation.y = 0; // faces South (+Z) toward entering player!
   senseiRig.setBeaconVisible(false);
-  senseiRig.hitMesh.userData.jlptStationSkill = 'speaking';
+  senseiRig.hitMesh.userData.jlptStationId = 'main_lesson';
+  senseiRig.hitMesh.userData.jlptStationSkill = 'overview';
   senseiRig.hitMesh.userData.jlptLevel = level;
   group.add(senseiRig.root);
   hitMeshes.push(senseiRig.hitMesh);
@@ -1302,11 +1582,12 @@ export function buildTown0JlptInterior(
     },
     toonKit,
   );
-  // Positioned cleanly behind the Kanji Writing Desk (outside the North blackboard X span -3.1..+3.1!)
+  // Classroom ambiance assistant (competing overhead beacon disabled so only the center Main Learning Spot shines!)
   assistantRig.root.position.set(-3.95, INT_Y.FLOOR, -3.85);
   assistantRig.root.rotation.y = 0.28;
-  assistantRig.setBeaconVisible(true, 'chat');
-  assistantRig.hitMesh.userData.jlptStationSkill = 'writing';
+  assistantRig.setBeaconVisible(false);
+  assistantRig.hitMesh.userData.jlptStationId = 'main_lesson';
+  assistantRig.hitMesh.userData.jlptStationSkill = 'overview';
   assistantRig.hitMesh.userData.jlptLevel = level;
   group.add(assistantRig.root);
   hitMeshes.push(assistantRig.hitMesh);
@@ -1337,20 +1618,36 @@ export function buildTown0JlptInterior(
     const dt = lastT < 0 ? 0.016 : Math.min(0.08, Math.max(0.001, t - lastT));
     lastT = t;
 
-    // 1. Pulse glowing station mats & rings
+    // 1. Pulse glowing Main Learning Spot & Exit mats/rings
     for (let i = 0; i < padMats.length; i += 1) {
-      const wave = 0.5 + 0.5 * Math.sin(t * 3.4 + i * 0.9);
-      padMats[i].emissiveIntensity = 0.46 + wave * 0.42;
-      ringMats[i].opacity = 0.52 + wave * 0.4;
+      const wave = 0.5 + 0.5 * Math.sin(t * 3.2 + i * 0.9);
+      padMats[i].emissiveIntensity = 0.48 + wave * 0.42;
+      ringMats[i].opacity = 0.58 + wave * 0.36;
     }
 
-    // 2. Gentle floating bob on interactive station plaques
-    for (let i = 0; i < floatingPlaques.length; i += 1) {
-      const fp = floatingPlaques[i];
-      fp.mesh.position.y = fp.baseY + Math.sin(t * 2.3 + fp.phase) * 0.045;
+    // 2. Forward-chasing glow wave along dotted entrance walkway -> Main Learning Spot
+    for (let i = 0; i < walkwayStepMats.length; i += 1) {
+      const chase = 0.5 + 0.5 * Math.sin(t * 4.4 - i * 0.85);
+      walkwayStepMats[i].opacity = 0.34 + chase * 0.62;
     }
 
-    // 3. Animate Sensei / Interviewer & Assistant blocky NPCs (waving, nodding, blinking!)
+    // 3. Expanding emerald-gold pulse rings radiating from the Main Learning Spot
+    for (let i = 0; i < pulseRings.length; i += 1) {
+      const pr = pulseRings[i];
+      const phase = (t * 0.62 + pr.offset) % 1;
+      const sc = 1.0 + phase * 0.52;
+      pr.mesh.scale.set(sc, sc, 1);
+      const fade = 1 - phase;
+      pr.mat.opacity = fade * fade * 0.82;
+    }
+
+    // 4. Crisp bobbing & spinning 3D downward beacon arrow hovering cleanly above pad at y = 1.26
+    if (mainBeaconGroup) {
+      mainBeaconGroup.position.y = 1.26 + Math.sin(t * 2.8) * 0.06;
+      mainBeaconGroup.rotation.y = t * 1.35;
+    }
+
+    // 5. Animate Sensei / Interviewer & Assistant blocky NPCs (waving, nodding, blinking!)
     for (let i = 0; i < npcRigs.length; i += 1) {
       const item = npcRigs[i];
       const cycle = (t + i * 2.5) % 7.5;
@@ -1361,7 +1658,7 @@ export function buildTown0JlptInterior(
       item.rig.updatePose(mode, t, dt);
     }
 
-    // 4. Rotate N1 Golden Master Crest if present
+    // 6. Rotate N1 Golden Master Crest if present
     if (n1GoldenCrest) {
       n1GoldenCrest.rotation.y = t * 1.1;
       n1GoldenCrest.position.y = 2.38 + Math.sin(t * 2.4) * 0.06;

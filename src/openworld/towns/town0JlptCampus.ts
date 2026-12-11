@@ -451,6 +451,64 @@ function createArchwaySignMaterial(
   return mat;
 }
 
+function createN5StartBeaconMaterial(
+  ownedTex: THREE.Texture[],
+  ownedMats: THREE.Material[],
+): THREE.MeshStandardMaterial {
+  const tex = makeCanvasTexture(
+    512,
+    152,
+    (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+
+      const grad = ctx.createLinearGradient(0, 8, 0, h - 8);
+      grad.addColorStop(0, '#1BB88B');
+      grad.addColorStop(1, '#0B5E48');
+      drawRoundedBox(ctx, 8, 8, w - 16, h - 16, 42);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#6EE7C8';
+      ctx.stroke();
+
+      drawRoundedBox(ctx, 18, 18, w - 36, h - 36, 32);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(245, 196, 81, 0.86)';
+      ctx.stroke();
+
+      // Top golden badge pill: START HERE · STEP 1
+      drawRoundedBox(ctx, 118, 22, w - 236, 36, 18);
+      ctx.fillStyle = '#F5C451';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#111520';
+      ctx.font = '800 21px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('START HERE · STEP 1', w * 0.5, 41, w - 252);
+
+      // Main crisp NFC Burmese + Latin headline
+      ctx.fillStyle = '#FFFDF7';
+      ctx.font = '700 32px "MM Khyay", "MM Sanpya", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('STEP 1 · အစမှစမယ် (START)'.normalize('NFC'), w * 0.5, 102, w - 56);
+    },
+    ownedTex,
+  );
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: new THREE.Color('#FFFFFF'),
+    emissiveMap: tex,
+    emissiveIntensity: 0.68,
+    transparent: true,
+    alphaTest: 0.08,
+    roughness: 0.36,
+    metalness: 0.06,
+    side: THREE.DoubleSide,
+  });
+  ownedMats.push(mat);
+  return mat;
+}
+
 // ============================================================================
 // Reusable Architectural Detail Stampers (Building Roofs, Windows, Door Gaps)
 // ============================================================================
@@ -706,6 +764,7 @@ export function buildTown0JlptCampus(
   // ==========================================================================
   const doorPadMats: THREE.MeshStandardMaterial[] = [];
   const doorRingMats: THREE.MeshBasicMaterial[] = [];
+  let n5StartBeacon: THREE.Group | null = null;
   let n1FloatingCrest: THREE.Group | null = null;
 
   for (const meta of TOWN0_JLPT_BUILDINGS) {
@@ -872,13 +931,13 @@ export function buildTown0JlptCampus(
       }
       const signMat = createBuildingSignMaterial(
         {
-          badge: 'JLPT N5 · BEGINNER',
+          badge: 'STEP 1 · START HERE',
           titleJa: 'N5 基礎道場',
-          titleMy: 'Kana နှင့် အခြေခံ ဂျပန်စာ',
+          titleMy: '0% မှစပြီး ဂျပန်စာ အခြေခံ',
           bgTop: '#2B1828',
           bgBottom: '#19101E',
           borderHex: '#F48FB1',
-          accentHex: '#F48FB1',
+          accentHex: '#28C295',
         },
         ownedTex,
         ownedMats,
@@ -887,8 +946,40 @@ export function buildTown0JlptCampus(
       signMesh.position.set(cx, 3.24, cz + 2.4);
       signMesh.rotation.x = -0.08;
       signMesh.userData.jlptBuildingId = meta.id;
+      signMesh.userData.jlptLevel = meta.level;
       group.add(signMesh);
       hitMeshes.push(signMesh);
+
+      // Glowing Emerald "STEP 1 · အစမှစမယ် (START)" Floating Beacon cleanly above N5 sign & roof eaves (zero clipping!)
+      const startBeaconG = new THREE.Group();
+      startBeaconG.position.set(cx, 4.72, cz + 2.48);
+
+      const startPillMat = createN5StartBeaconMaterial(ownedTex, ownedMats);
+      const startPill = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.74, 0.8)), startPillMat);
+      startPill.rotation.x = -0.1;
+      startPill.userData.jlptBuildingId = meta.id;
+      startPill.userData.jlptLevel = meta.level;
+      startBeaconG.add(startPill);
+      hitMeshes.push(startPill);
+
+      const startPointerMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#F5C451',
+          emissive: new THREE.Color('#F0A824'),
+          emissiveIntensity: 0.78,
+          roughness: 0.24,
+          metalness: 0.45,
+        }),
+      );
+      const startPointer = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.24, 4)), startPointerMat);
+      startPointer.rotation.x = Math.PI; // points straight down onto N5 基礎道場
+      startPointer.position.set(0, -0.52, 0.04);
+      startPointer.raycast = () => {};
+      startBeaconG.add(startPointer);
+
+      group.add(startBeaconG);
+      n5StartBeacon = startBeaconG;
+      animatedMeshes.push(startBeaconG);
     }
 
     // ------------------------------------------------------------------------
@@ -1366,7 +1457,7 @@ export function buildTown0JlptCampus(
   };
 
   // 1) Grand Northern Promenade Directory Board (flanking the Northern Torii, facing South +Z!)
-  addDirectorySignpost(-4.5, -13.55, 0, '← N5 · N4   |   N3   |   N2 · N1 →', true);
+  addDirectorySignpost(-4.5, -13.55, 0, '← STEP 1: N5 · N4   |   N3   |   N2 · N1 →', true);
   // 2) West Academic Avenue Directory Board (facing East directly into West Archway!)
   addDirectorySignpost(-20.28, 2.5, Math.PI / 2, 'NORTH ↑  N5 · N4 · N3 · N2 · N1', false);
   // 3) East Career Avenue Directory Board (facing West directly into East Archway!)
@@ -1577,7 +1668,12 @@ export function buildTown0JlptCampus(
     // 3. Soft warm lantern halo breath
     haloMat.opacity = 0.38 + Math.sin(t * 2.4) * 0.06;
 
-    // 4. Floating golden N1 · HSP +15 master crest rotation & levitation
+    // 4. Floating glowing emerald STEP 1 START HERE beacon above N5 基礎道場
+    if (n5StartBeacon) {
+      n5StartBeacon.position.y = 4.72 + Math.sin(t * 2.6) * 0.1;
+    }
+
+    // 5. Floating golden N1 · HSP +15 master crest rotation & levitation
     if (n1FloatingCrest) {
       n1FloatingCrest.position.y = 6.55 + Math.sin(t * 2.2) * 0.14;
       n1FloatingCrest.rotation.y = t * 1.15;

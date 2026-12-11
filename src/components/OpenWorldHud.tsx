@@ -11,7 +11,6 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  ClipboardCheck,
   Coins,
   Compass,
   Copy,
@@ -21,7 +20,6 @@ import {
   Footprints,
   Gem,
   GraduationCap,
-  Headphones,
   HelpCircle,
   Layers,
   Lock,
@@ -32,7 +30,7 @@ import {
   MicOff,
   Music,
   Navigation,
-  PenTool,
+  Play,
   RefreshCw,
   ScrollText,
   Send,
@@ -841,14 +839,14 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             kind: 'exit',
             label: isMy ? 'အပြင်ထွက်မယ်' : 'Exit Outside',
             sublabel: isMy ? activeInterior.building.nameMy : activeInterior.building.nameEn,
-            accent: '#28C295',
+            accent: '#E5534B',
             onClick: onExitInterior,
           };
         }
         const skillKey = st.skill;
         return {
           kind: 'jlpt_station',
-          label: isMy ? st.labelMy : st.labelJa,
+          label: isMy ? 'သင်ခန်းစာ စတင်မယ် (Start Lesson)' : 'Start Lesson',
           sublabel: `${activeInterior.jlptLevel} · ${st.labelJa}`,
           accent: st.accentHex,
           jlptSkill: skillKey,
@@ -1083,49 +1081,25 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               </div>
             </div>
 
-            {/* Quick Multi-Floor Stair Switcher OR JLPT 5-Station Quick-Jump Strip + Exit Pill */}
-            <div className="flex flex-wrap items-center gap-1">
+            {/* Quick Multi-Floor Stair Switcher OR Single Prominent JLPT Start Lesson Button + Exit Pill */}
+            <div className="flex flex-wrap items-center gap-1.5">
               {activeInterior.jlptLevel && (
-                <>
-                  {(
-                    [
-                      { skill: 'reading', ja: '読解', color: '#38BDF8' },
-                      { skill: 'writing', ja: '漢字', color: '#F0B44C' },
-                      { skill: 'listening', ja: '聴解', color: '#28C295' },
-                      { skill: 'speaking', ja: '面接', color: '#F48FB1' },
-                      { skill: 'mock', ja: '模試', color: '#E5534B' },
-                    ] as const
-                  ).map((st) => {
-                    const isNearSt = activeInterior.nearbyJlptStation?.skill === st.skill;
-                    return (
-                      <button
-                        key={st.skill}
-                        type="button"
-                        data-testid={`jlpt-interior-station-${st.skill}`}
-                        onClick={() => {
-                          playClick();
-                          onOpenJlptAcademy?.(activeInterior.jlptLevel!, st.skill);
-                        }}
-                        className="h-7 px-2 rounded-lg text-[11px] font-bold font-jp transition cursor-pointer border"
-                        style={
-                          isNearSt
-                            ? {
-                                backgroundColor: st.color,
-                                color: '#111520',
-                                borderColor: st.color,
-                              }
-                            : {
-                                backgroundColor: '#1E2331',
-                                color: '#F5F2EC',
-                                borderColor: `${st.color}4D`,
-                              }
-                        }
-                      >
-                        {st.ja}
-                      </button>
-                    );
-                  })}
-                </>
+                <button
+                  type="button"
+                  data-testid="jlpt-interior-start-btn"
+                  onClick={() => {
+                    playClick();
+                    onOpenJlptAcademy?.(activeInterior.jlptLevel!, 'overview');
+                  }}
+                  className="h-9 px-3 rounded-xl bg-[#28C295] hover:bg-[#31D3A4] active:translate-y-[1px] border-b-[3px] border-[#157D5E] text-[#062018] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition shadow-md shadow-[#28C295]/25"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" strokeWidth={2.4} />
+                  <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                    {isMy
+                      ? `${activeInterior.jlptLevel} သင်ခန်းစာ စတင်မယ် (Start)`
+                      : `Start ${activeInterior.jlptLevel} Lesson`}
+                  </span>
+                </button>
               )}
               {!activeInterior.jlptLevel &&
                 activeInterior.totalFloors > 1 &&
@@ -1152,7 +1126,9 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 type="button"
                 data-testid="interior-exit-btn"
                 onClick={onExitInterior}
-                className="h-7 px-2.5 rounded-lg bg-[#E5534B]/90 hover:bg-[#E5534B] text-[#FFF8F7] text-[11px] font-bold flex items-center gap-1 cursor-pointer transition ml-auto"
+                className={`${
+                  activeInterior.jlptLevel ? 'h-9 px-3 rounded-xl text-xs' : 'h-7 px-2.5 rounded-lg text-[11px]'
+                } bg-[#E5534B]/90 hover:bg-[#E5534B] text-[#FFF8F7] font-bold flex items-center gap-1 cursor-pointer transition ml-auto shrink-0`}
               >
                 <DoorOpen className="w-3.5 h-3.5 shrink-0" strokeWidth={2.3} />
                 <span className={isMy ? 'font-my-heading' : ''}>
@@ -1399,7 +1375,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                     {isMy ? 'JLPT N5–N1 ဂျပန်အလုပ်အကိုင် တက္ကသိုလ်' : 'Town 0 JLPT N5-N1 Campus'}
                   </div>
                   <div className={`text-[10px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
-                    {isMy ? 'အဆောက်အဦထဲ လမ်းလျှောက်ဝင်ပါ သို့မဟုတ် ချက်ချင်းစာသင်ပါ' : 'Walk into any 3D hall or open 4-skill studio'}
+                    {isMy ? 'N5 မှစပြီး အဆင့်ဆင့် လေ့လာပါ — ထဲဝင်မယ် သို့မဟုတ် ချက်ချင်းစသင်ပါ' : 'Start at N5 and progress to N1 — enter any 3D hall or start lessons'}
                   </div>
                 </div>
                 <button
@@ -1434,15 +1410,21 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                           <span className="font-jp text-[11px] font-bold text-[#F5F2EC] truncate">
                             {b.nameJa}
                           </span>
-                          <span
-                            className={`px-1 py-0.2 rounded text-[9px] font-extrabold font-latin shrink-0 ${
-                              owned
-                                ? 'bg-[#28C295]/22 text-[#6EE7C8]'
-                                : 'bg-[#F0B44C]/18 text-[#F0B44C]'
-                            }`}
-                          >
-                            {owned ? 'UNLOCKED' : 'FREE'}
-                          </span>
+                          {b.level === 'N5' ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold font-latin shrink-0 bg-[#28C295]/28 text-[#6EE7C8] border border-[#28C295]/50">
+                              STEP 1 · START
+                            </span>
+                          ) : (
+                            <span
+                              className={`px-1 py-0.2 rounded text-[9px] font-extrabold font-latin shrink-0 ${
+                                owned
+                                  ? 'bg-[#28C295]/22 text-[#6EE7C8]'
+                                  : 'bg-[#F0B44C]/18 text-[#F0B44C]'
+                              }`}
+                            >
+                              {owned ? 'UNLOCKED' : 'FREE'}
+                            </span>
+                          )}
                         </div>
                         <div className={`text-[10px] text-[#A1A6B4] truncate ${isMy ? 'font-my-body' : ''}`}>
                           {b.subtitleMy}
@@ -1474,10 +1456,10 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                           }}
                           className="h-7 px-2 rounded-lg text-[10px] font-extrabold text-[#111520] cursor-pointer transition"
                           style={{ backgroundColor: b.accentHex }}
-                          title={isMy ? '4-Skill JLPT စာသင်ခန်း ဖွင့်မယ်' : 'Open 4-Skill Academy'}
+                          title={isMy ? 'JLPT သင်ခန်းစာ စတင်မယ်' : 'Start JLPT Lesson'}
                         >
                           <span className={isMy ? 'font-my-heading' : 'font-latin'}>
-                            {isMy ? 'စာသင်' : 'Study'}
+                            {isMy ? 'စသင်မယ်' : 'Learn'}
                           </span>
                         </button>
                       </div>
@@ -1519,8 +1501,23 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
         >
           <div
             className="rounded-[24px] bg-[#161923]/96 sm:backdrop-blur-md border-2 p-4 shadow-2xl space-y-3"
-            style={{ borderColor: `${nearbyJlptDoor.accentHex}CC` }}
+            style={{
+              borderColor:
+                nearbyJlptDoor.level === 'N5' ? '#28C295DD' : `${nearbyJlptDoor.accentHex}CC`,
+            }}
           >
+            {nearbyJlptDoor.level === 'N5' && (
+              <div
+                data-testid="jlpt-door-start-here-badge"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#28C295]/20 border border-[#28C295]/65 text-[11px] font-extrabold text-[#6EE7C8]"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2.4} />
+                <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                  {isMy ? 'START HERE · 0% မှစမယ်' : 'START HERE · Begin from 0%'}
+                </span>
+              </div>
+            )}
+
             <div className="flex items-start gap-3">
               <div
                 className="w-11 h-11 rounded-2xl flex items-center justify-center text-sm font-extrabold font-latin text-[#111520] shrink-0 shadow-md"
@@ -1558,9 +1555,7 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               >
                 <DoorOpen className="w-4 h-4 shrink-0" strokeWidth={2.4} />
                 <span className={isMy ? 'font-my-heading' : ''}>
-                  {isMy
-                    ? `${nearbyJlptDoor.nameJa} ထဲဝင်မယ် (Enter)`
-                    : `Enter ${nearbyJlptDoor.nameJa}`}
+                  {isMy ? 'ထဲဝင်မယ် (Enter)' : 'Enter'}
                 </span>
               </button>
               <button
@@ -1570,10 +1565,12 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                   playClick();
                   onOpenJlptAcademy?.(nearbyJlptDoor.level, 'overview');
                 }}
-                className="min-h-[48px] px-3.5 rounded-2xl bg-[#242836] hover:bg-[#2E3446] border border-white/12 text-xs font-bold text-[#F0B44C] flex items-center justify-center gap-1 shrink-0 cursor-pointer transition"
+                className="min-h-[48px] px-3.5 rounded-2xl bg-[#242836] hover:bg-[#2E3446] border border-[#28C295]/50 text-xs sm:text-sm font-bold text-[#6EE7C8] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition"
               >
-                <GraduationCap className="w-4 h-4 shrink-0" strokeWidth={2.3} />
-                <span className="font-latin">4-Skill</span>
+                <Play className="w-4 h-4 fill-current shrink-0" strokeWidth={2.3} />
+                <span className={isMy ? 'font-my-heading' : 'font-latin'}>
+                  {isMy ? 'သင်ခန်းစာ (Learn)' : 'Learn'}
+                </span>
               </button>
             </div>
           </div>
@@ -2123,12 +2120,11 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
             );
           })()}
 
-          {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / JLPT Station / Live Event) */}
-          {showOpenWorldControls && contextualAction && !chatOpen && (
+          {/* Single Contextual Action Button (Door / NPC / Stairs / Exit / Live Event — JLPT Main Learning Spot renders center-bottom!) */}
+          {showOpenWorldControls && contextualAction && contextualAction.kind !== 'jlpt_station' && !chatOpen && (
             <button
               type="button"
               data-testid={`ctx-action-${contextualAction.kind}`}
-              data-jlpt-skill={contextualAction.jlptSkill}
               onClick={() => {
                 playClick();
                 contextualAction.onClick();
@@ -2145,20 +2141,6 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               >
                 {contextualAction.kind === 'door' || contextualAction.kind === 'exit' ? (
                   <DoorOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                ) : contextualAction.kind === 'jlpt_station' ? (
-                  contextualAction.jlptSkill === 'reading' ? (
-                    <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  ) : contextualAction.jlptSkill === 'writing' ? (
-                    <PenTool className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  ) : contextualAction.jlptSkill === 'listening' ? (
-                    <Headphones className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  ) : contextualAction.jlptSkill === 'speaking' ? (
-                    <Mic className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  ) : contextualAction.jlptSkill === 'mock' ? (
-                    <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  ) : (
-                    <GraduationCap className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
-                  )
                 ) : contextualAction.kind === 'npc' ? (
                   <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.3} />
                 ) : contextualAction.kind === 'stair_up' ? (
@@ -2315,6 +2297,30 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
           )}
         </div>
       )}
+
+      {/* Center-Bottom Floating Action Pill when standing on/near the JLPT Main Learning Spot */}
+      {showOpenWorldControls &&
+        !anyModalOpen &&
+        !chatOpen &&
+        contextualAction?.kind === 'jlpt_station' && (
+          <div className="fixed bottom-[44px] sm:bottom-[54px] left-1/2 -translate-x-1/2 z-[35] pointer-events-auto no-print max-w-[calc(100vw-24px)]">
+            <button
+              type="button"
+              data-testid="ctx-action-jlpt_station"
+              data-jlpt-skill={contextualAction.jlptSkill}
+              onClick={() => {
+                playClick();
+                contextualAction.onClick();
+              }}
+              className="h-[46px] px-5 rounded-full bg-[#28C295] hover:bg-[#31D3A4] active:translate-y-[1px] border-2 border-[#FFE499] border-b-[4px] border-b-[#137457] text-[#051F17] shadow-[0_8px_28px_rgba(40,194,149,0.48)] flex items-center gap-2 cursor-pointer transition whitespace-nowrap"
+            >
+              <Play className="w-4 h-4 fill-current shrink-0" strokeWidth={2.5} />
+              <span className={`text-xs sm:text-sm font-extrabold ${isMy ? 'font-my-heading' : 'font-latin'}`}>
+                {contextualAction.label}
+              </span>
+            </button>
+          </div>
+        )}
 
       {/* Subtle Bottom Swipe-Orbit Helper Strip in Open World / Interior */}
       {showOpenWorldControls && !anyModalOpen && (

@@ -28,6 +28,7 @@ import {
   Compass,
   Lightbulb,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
 import type {
   BossQuizQuestion,
@@ -229,8 +230,190 @@ const STEP_LABELS_MY: Record<LessonStep['kind'], { label: string; badge: string 
   celebration: { label: 'အောင်မြင်ပြီးစီး', badge: 'COMPLETE' },
 };
 
-// S-curve horizontal offsets (px) tailored for 390px mobile and desktop
-const WINDING_OFFSETS = [0, -44, -56, -24, 32, 56, 36, -18, 0];
+// Iconic Duolingo sinusoidal S-curve horizontal offsets (px)
+// Smooth wave: 0 -> +48 -> +72 -> +40 -> 0 -> -48 -> -72 -> -40 -> 0
+const WINDING_OFFSETS = [0, 48, 72, 40, 0, -48, -72, -40, 0];
+const PATH_STAGE_WIDTH = 340;
+const PATH_CENTER_X = PATH_STAGE_WIDTH / 2;
+const PATH_TOP_OFFSET = 98;
+const PATH_STEP_Y = 128;
+const PATH_BOTTOM_PAD = 72;
+
+interface LevelChapterTheme {
+  stepNum: number;
+  eyebrow: string;
+  ladderTag: string;
+  titleMy: string;
+  subtitleMy: string;
+  bannerGradient: string;
+  bannerLipHex: string;
+  bannerBorderHex: string;
+  ctaStyle: 'gold' | 'jade';
+  nodeFrom: string;
+  nodeTo: string;
+  nodeLip: string;
+  nodeBorder: string;
+  pathStroke: string;
+  emblemJa: string;
+}
+
+const LEVEL_CHAPTER_THEMES: Record<JlptLevel, LevelChapterTheme> = {
+  N5: {
+    stepNum: 1,
+    eyebrow: 'STEP 1 · 0% → N5',
+    ladderTag: '0% အစ',
+    titleMy: 'ဂျပန်စာ လုံးဝမသိသေးသူများအတွက် (0% → N5)',
+    subtitleMy: 'အက္ခရာ あ い う え お မှစပြီး အဆင့်ဆင့် အလိုအလျောက်သင်ပေးမည်',
+    bannerGradient: 'linear-gradient(135deg, #22B588 0%, #158462 100%)',
+    bannerLipHex: '#0E5942',
+    bannerBorderHex: 'rgba(123, 240, 204, 0.42)',
+    ctaStyle: 'gold',
+    nodeFrom: '#34D8A7',
+    nodeTo: '#1FA57C',
+    nodeLip: '#12694E',
+    nodeBorder: '#8AF5D5',
+    pathStroke: '#28C295',
+    emblemJa: 'あ',
+  },
+  N4: {
+    stepNum: 2,
+    eyebrow: 'STEP 2 · N5 → N4',
+    ladderTag: 'အခြေခံ',
+    titleMy: 'နေ့စဉ်စကားပြောနှင့် SSW အခြေခံ (N4)',
+    subtitleMy: 'လုပ်ငန်းခွင် ဝါကျတည်ဆောက်ပုံ၊ စာဖတ်နှင့် ယဉ်ကျေးစကားပြော အဆင့်မြှင့်',
+    bannerGradient: 'linear-gradient(135deg, #1694B5 0%, #0E6A85 100%)',
+    bannerLipHex: '#084457',
+    bannerBorderHex: 'rgba(125, 211, 252, 0.4)',
+    ctaStyle: 'gold',
+    nodeFrom: '#38BDF8',
+    nodeTo: '#0E87BA',
+    nodeLip: '#09577A',
+    nodeBorder: '#BAE6FD',
+    pathStroke: '#38BDF8',
+    emblemJa: '話',
+  },
+  N3: {
+    stepNum: 3,
+    eyebrow: 'STEP 3 · N4 → N3',
+    ladderTag: 'အလယ်',
+    titleMy: 'လုပ်ငန်းခွင် ကျွမ်းကျင်အဆင့် (N3)',
+    subtitleMy: 'ဂျပန်အလုပ်ခွင် အစီရင်ခံစာ၊ စည်းကမ်းချက်နှင့် သဘာဝကျကျ စကားပြော',
+    bannerGradient: 'linear-gradient(135deg, #D14E84 0%, #9E305F 100%)',
+    bannerLipHex: '#661B3B',
+    bannerBorderHex: 'rgba(249, 168, 212, 0.4)',
+    ctaStyle: 'gold',
+    nodeFrom: '#F472B6',
+    nodeTo: '#C43D7A',
+    nodeLip: '#82214D',
+    nodeBorder: '#FBCFE8',
+    pathStroke: '#F472B6',
+    emblemJa: '働',
+  },
+  N2: {
+    stepNum: 4,
+    eyebrow: 'STEP 4 · N3 → N2',
+    ladderTag: 'အဆင့်မြင့်',
+    titleMy: 'စီးပွားရေးနှင့် ရုံးသုံးကျွမ်းကျင် (N2)',
+    subtitleMy: 'Keigo ယဉ်ကျေးမှု၊ အစည်းအဝေးနှင့် စီးပွားရေးစာပေ အဆင့်မြင့်သင်ခန်းစာ',
+    bannerGradient: 'linear-gradient(135deg, #7C5CE0 0%, #563AA8 100%)',
+    bannerLipHex: '#362073',
+    bannerBorderHex: 'rgba(196, 181, 253, 0.42)',
+    ctaStyle: 'gold',
+    nodeFrom: '#A78BFA',
+    nodeTo: '#7451D6',
+    nodeLip: '#4B2E9E',
+    nodeBorder: '#DDD6FE',
+    pathStroke: '#A78BFA',
+    emblemJa: '敬',
+  },
+  N1: {
+    stepNum: 5,
+    eyebrow: 'STEP 5 · N2 → N1 EXPERT',
+    ladderTag: 'Expert',
+    titleMy: 'ဂျပန်စာ ကျွမ်းကျင်ပညာရှင် (N1 Expert)',
+    subtitleMy: 'အဆင့်မြင့် ဥပဒေ・စီးပွားရေးစာပေ၊ အင်တာဗျူးနှင့် ကျွမ်းကျင်အဆင့် စာမေးပွဲ',
+    bannerGradient: 'linear-gradient(135deg, #D69628 0%, #A16911 100%)',
+    bannerLipHex: '#694207',
+    bannerBorderHex: 'rgba(253, 230, 138, 0.45)',
+    ctaStyle: 'jade',
+    nodeFrom: '#F7C663',
+    nodeTo: '#CF8D1E',
+    nodeLip: '#8C5B0D',
+    nodeBorder: '#FDE68A',
+    pathStroke: '#F0B44C',
+    emblemJa: '極',
+  },
+};
+
+const KANA_SOUND_MAP: Record<string, string> = {
+  あ: 'a (အ)',
+  い: 'i (အီ)',
+  う: 'u (အူ)',
+  え: 'e (အဲ)',
+  お: 'o (အို)',
+  か: 'ka (ခ)',
+  き: 'ki (ခိ)',
+  く: 'ku (ခု)',
+  け: 'ke (ခဲ)',
+  こ: 'ko (ခို)',
+  さ: 'sa (ဆ)',
+  し: 'shi (ရှိ)',
+  す: 'su (ဆု)',
+  せ: 'se (ဆဲ)',
+  そ: 'so (ဆို)',
+  た: 'ta (တ)',
+  ち: 'chi (ချိ)',
+  つ: 'tsu (တ်စု)',
+  て: 'te (တဲ)',
+  と: 'to (တို)',
+  な: 'na (န)',
+  に: 'ni (နိ)',
+  ぬ: 'nu (နု)',
+  ね: 'ne (နဲ)',
+  の: 'no (နို)',
+  は: 'ha (ဟ)',
+  ひ: 'hi (ဟိ)',
+  ふ: 'fu (ဖု)',
+  へ: 'he (ဟဲ)',
+  ほ: 'ho (ဟို)',
+  ま: 'ma (မ)',
+  み: 'mi (မိ)',
+  む: 'mu (မု)',
+  め: 'me (မဲ)',
+  も: 'mo (မို)',
+  や: 'ya (ယ)',
+  ゆ: 'yu (ယု)',
+  よ: 'yo (ယို)',
+  ら: 'ra (ရ)',
+  り: 'ri (ရိ)',
+  る: 'ru (ရု)',
+  れ: 're (ရဲ)',
+  ろ: 'ro (ရို)',
+  わ: 'wa (ဝ)',
+  を: 'o / wo (အို)',
+  ん: 'n (အန်)',
+  ア: 'a (အ)',
+  イ: 'i (အီ)',
+  ウ: 'u (အူ)',
+  エ: 'e (အဲ)',
+  オ: 'o (အို)',
+  カ: 'ka (ခ)',
+  キ: 'ki (ခိ)',
+  ク: 'ku (ခု)',
+  ケ: 'ke (ခဲ)',
+  コ: 'ko (ခို)',
+  ン: 'n (အန်)',
+};
+
+function isKanaChar(ch: string): boolean {
+  return /^[\u3040-\u309F\u30A0-\u30FF]$/.test((ch || '').trim());
+}
+
+function getKanaSoundDisplay(spec: KanjiStrokeSpec): string {
+  const mapped = KANA_SOUND_MAP[spec.char];
+  if (mapped) return mapped;
+  return conciseText(spec.meaning_my || spec.kunyomi || spec.onyomi || spec.char, 28);
+}
 
 function createEmptyLevelProgress(level: JlptLevel): JlptLevelProgress {
   return {
@@ -364,8 +547,10 @@ function buildLessonSteps(unit: JlptUnit, focus: LessonFocusMode): LessonStep[] 
   const steps: LessonStep[] = [];
 
   if (focus === 'auto') {
-    // 1. Teach Vocab (up to 3 core workplace words)
-    const vocabs = (unit.vocab || []).slice(0, 3);
+    // 1. Teach Vocab (5 core vowels/kana for N5 Units 1-2, 3 core words for later units)
+    const vocabLimit =
+      unit.level === 'N5' && unit.unit_number <= 2 ? 5 : 3;
+    const vocabs = (unit.vocab || []).slice(0, vocabLimit);
     vocabs.forEach((token, idx) => {
       steps.push({
         id: `${unit.id}-v-${idx}`,
@@ -674,6 +859,7 @@ function localSenseiTurnFallback(
   userText: string,
   expectedMarkers: string[],
   modelReplyJa: string,
+  kanaOnly = false,
 ): SenseiChatTurnResult {
   const clean = userText.trim();
   const jpCount = (
@@ -681,7 +867,9 @@ function localSenseiTurnFallback(
   ).length;
   if (jpCount < 3) {
     return {
-      reply_ja: 'もう一度、日本語でお答えいただけますか。',
+      reply_ja: kanaOnly
+        ? 'もう いちど、にほんご で はなして ください。'
+        : 'もう一度、日本語でお答えいただけますか。',
       reply_reading: 'もういちど、にほんごでおこたえいただけますか。',
       reply_my: 'ကျေးဇူးပြု၍ ဂျပန်လို နောက်တစ်ကြိမ် ထပ်ဖြေပေးပါ။',
       coaching_my: 'မိုက်ခရိုဖုန်းဖြင့် ဂျပန်ဝါကျပြောပါ သို့မဟုတ် စာရိုက်ဖြေဆိုပါ။',
@@ -714,7 +902,9 @@ function localSenseiTurnFallback(
 
   return {
     reply_ja: passed
-      ? 'ありがとうございます。とても丁寧に伝わりました。'
+      ? kanaOnly
+        ? 'ありがとうございます。とても じょうず です。'
+        : 'ありがとうございます。とても丁寧に伝わりました。'
       : modelReplyJa,
     reply_reading: '',
     reply_my: passed
@@ -1114,7 +1304,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
   }
 
   // ---------------------------------------------------------------------------
-  // SCREEN D: SUPER-CLEAN DUOLINGO COURSE PATH (AUTO-GUIDED HOME)
+  // SCREEN D: ICONIC DUOLINGO COURSE PATH (0% -> N5 -> N4 -> N3 -> N2 -> N1)
   // ---------------------------------------------------------------------------
   const completedCount = countCompletedUnits(curriculum.units, levelProgress);
   const isFirstTimePlayer = completedCount === 0;
@@ -1124,6 +1314,41 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
     levelOwned,
   );
   const activeUnitLocked = !activeUnit.is_free_preview && !levelOwned;
+  const theme = LEVEL_CHAPTER_THEMES[activeLevel];
+
+  // Precompute exact S-curve node centers for SVG curved connector + 3D nodes
+  const unitNodeCoords = curriculum.units.map((unit, idx) => {
+    const offsetX = WINDING_OFFSETS[idx % WINDING_OFFSETS.length];
+    return {
+      unit,
+      idx,
+      cx: PATH_CENTER_X + offsetX,
+      cy: PATH_TOP_OFFSET + idx * PATH_STEP_Y,
+    };
+  });
+  const mockIdx = curriculum.units.length;
+  const mockCenter = {
+    cx: PATH_CENTER_X + WINDING_OFFSETS[mockIdx % WINDING_OFFSETS.length],
+    cy: PATH_TOP_OFFSET + mockIdx * PATH_STEP_Y,
+  };
+  const allPathPoints = [
+    ...unitNodeCoords.map((n) => ({
+      cx: n.cx,
+      cy: n.cy,
+      done: isUnitComplete(levelProgress.units[n.unit.id]),
+      isCurrent:
+        n.unit.id === activeUnit.id &&
+        (n.unit.is_free_preview || levelOwned),
+    })),
+    {
+      cx: mockCenter.cx,
+      cy: mockCenter.cy,
+      done: typeof levelProgress.mockBestScore === 'number' &&
+        levelProgress.mockBestScore >= curriculum.pass_score,
+      isCurrent: completedCount >= curriculum.units.length,
+    },
+  ];
+  const pathTotalHeight = mockCenter.cy + PATH_BOTTOM_PAD + 36;
 
   const handleStartHero = () => {
     playClick();
@@ -1147,8 +1372,8 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
       aria-modal="true"
       aria-label="JLPT Course Path"
     >
-      {/* Minimal Path Top Bar — Level Switcher ONLY here + quiet Placement link */}
-      <header className="shrink-0 h-14 px-3 sm:px-6 border-b border-[#2E3342] bg-[#161923]/95 flex items-center justify-between gap-2">
+      {/* Slim Duolingo Path Top Bar: Exit + N5-N1 Pills + Quiet Test Button */}
+      <header className="shrink-0 h-[52px] px-3 sm:px-6 border-b border-[#2E3342] bg-[#161923]/95 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
@@ -1170,6 +1395,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           {JLPT_LEVEL_ORDER.map((lvl) => {
             const isSel = activeLevel === lvl;
             const owned = hasTrackAccess(student, JLPT_LEVEL_TO_TRACK[lvl]);
+            const lvlTheme = LEVEL_CHAPTER_THEMES[lvl];
             return (
               <button
                 key={lvl}
@@ -1178,9 +1404,17 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
                   playClick();
                   setActiveLevel(lvl);
                 }}
+                style={
+                  isSel
+                    ? {
+                        backgroundColor: lvlTheme.pathStroke,
+                        color: '#081C15',
+                      }
+                    : undefined
+                }
                 className={`relative px-2.5 sm:px-3.5 h-8 rounded-xl text-xs font-extrabold font-latin transition cursor-pointer ${
                   isSel
-                    ? 'bg-[#28C295] text-[#081C15] shadow-sm'
+                    ? 'shadow-sm'
                     : 'text-[#A1A6B4] hover:text-[#F5F2EC]'
                 }`}
               >
@@ -1209,108 +1443,270 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
         </button>
       </header>
 
-      {/* Winding Duolingo Course Path */}
-      <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 py-5 sm:py-7">
-        <div className="max-w-[440px] mx-auto flex flex-col items-center pb-10">
-          {/* Unmistakable Glowing Pulsing Hero Card Right on Unit 1 / Active Unit */}
-          <section className="w-full relative mb-7">
-            <div className="rounded-[26px] bg-gradient-to-b from-[#1E2330] to-[#161923] border border-[#28C295]/45 p-5 shadow-2xl space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border"
-                    style={{
-                      backgroundColor: `${curriculum.accent_hex}22`,
-                      borderColor: `${curriculum.accent_hex}55`,
-                      color: curriculum.accent_hex,
-                    }}
-                  >
-                    <GraduationCap className="w-5 h-5" strokeWidth={2.2} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-latin text-xs font-extrabold text-[#F0B44C]">
-                        JLPT {curriculum.level}
-                      </span>
-                      <span className="text-[11px] text-[#6E6C67]">·</span>
-                      <span className="font-jp text-xs font-bold text-[#F5F2EC] truncate">
-                        {curriculum.building_name_ja}
-                      </span>
-                    </div>
-                    <p className="font-my-body text-[11px] text-[#A1A6B4] truncate">
-                      {isFirstTimePlayer
-                        ? 'ဖတ်・ရေး・နားထောင်・စကားပြော ၄ မျိုး အလိုအလျောက်သင်ကြားမည်'
-                        : `${completedCount} / ${curriculum.units.length} Units ပြီးစီးပြီး`}
-                    </p>
-                  </div>
-                </div>
-                {!levelOwned && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      onOpenUpgrade(curriculum.track_code);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-[#F0B44C]/15 border border-[#F0B44C]/40 text-[10px] font-extrabold font-latin text-[#F0B44C] hover:bg-[#F0B44C]/25 cursor-pointer transition shrink-0"
-                  >
-                    PRO
-                  </button>
-                )}
-              </div>
-
-              <div className="rounded-2xl bg-[#0D0F14]/80 border border-[#2E3342] px-3.5 py-2.5">
-                <div className="text-[11px] font-extrabold font-latin text-[#28C295]">
-                  UNIT {activeUnit.unit_number}
-                </div>
-                <div className="font-my-heading text-sm sm:text-base font-bold text-[#F5F2EC] line-clamp-2">
-                  {activeUnit.title_my}
-                </div>
-              </div>
-
-              <div className="relative">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-1 rounded-[20px] border-2 border-[#28C295]/55 node-pulse-ring"
-                />
+      {/* 5-Step Zero-to-N1 Journey Strip (0% N5 -> N4 -> N3 -> N2 -> N1 Expert) */}
+      <div
+        data-testid="jlpt-journey-strip"
+        className="shrink-0 bg-[#0D0F14]/95 border-b border-[#2E3342]/80 px-2.5 sm:px-5 py-1.5"
+      >
+        <div className="max-w-[460px] mx-auto flex items-center justify-between gap-1 overflow-hidden">
+          <span className="font-latin text-[10px] font-extrabold text-[#28C295] px-1.5 py-0.5 rounded-md bg-[#132A23] border border-[#28C295]/35 shrink-0">
+            0%
+          </span>
+          {JLPT_LEVEL_ORDER.map((lvl, i) => {
+            const isSel = activeLevel === lvl;
+            const lvlCurr = JLPT_CURRICULA[lvl];
+            const lvlDone =
+              countCompletedUnits(lvlCurr.units, progressByLevel[lvl]) >=
+              lvlCurr.units.length;
+            const lvlTheme = LEVEL_CHAPTER_THEMES[lvl];
+            return (
+              <React.Fragment key={lvl}>
                 <button
                   type="button"
-                  data-testid="jlpt-start-cta"
-                  onClick={handleStartHero}
-                  className={`relative btn-tactile w-full min-h-[54px] px-5 text-sm sm:text-base flex items-center justify-center gap-2 ${
-                    activeUnitLocked ? 'btn-gold' : 'btn-jade'
+                  onClick={() => {
+                    playClick();
+                    setActiveLevel(lvl);
+                  }}
+                  className={`flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-extrabold font-latin transition cursor-pointer shrink-0 border ${
+                    isSel
+                      ? 'bg-[#1B1E27] text-[#F5F2EC] shadow-sm'
+                      : lvlDone
+                        ? 'bg-[#132A23] border-[#28C295]/40 text-[#28C295]'
+                        : 'bg-transparent border-transparent text-[#6E6C67] hover:text-[#A1A6B4]'
                   }`}
+                  style={
+                    isSel
+                      ? { borderColor: lvlTheme.pathStroke }
+                      : undefined
+                  }
                 >
-                  {activeUnitLocked ? (
-                    <>
-                      <Lock className="w-4 h-4 shrink-0" strokeWidth={2.5} />
-                      <span className="font-my-heading">
-                        UNIT {activeUnit.unit_number} ဖွင့်လှစ်မယ်
-                      </span>
-                    </>
-                  ) : isFirstTimePlayer ? (
-                    <>
-                      <Play className="w-4 h-4 fill-current shrink-0" />
-                      <span className="font-my-heading">
-                        စတင်မယ် (START UNIT 1)
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-4 h-4 fill-current shrink-0" />
-                      <span className="font-my-heading">
-                        ဆက်လေ့လာမယ် (UNIT {activeUnit.unit_number})
-                      </span>
-                    </>
-                  )}
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: isSel || lvlDone
+                        ? lvlTheme.pathStroke
+                        : '#3E455B',
+                    }}
+                  />
+                  <span>{lvl}</span>
                 </button>
+                {i < JLPT_LEVEL_ORDER.length - 1 && (
+                  <ChevronRight
+                    className="w-3 h-3 text-[#3E455B] shrink-0"
+                    strokeWidth={2.4}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+          <span className="font-latin text-[10px] font-extrabold text-[#F0B44C] px-1.5 py-0.5 rounded-md bg-[#2A200E] border border-[#F0B44C]/35 shrink-0">
+            Expert
+          </span>
+        </div>
+      </div>
+
+      {/* Scrollable Duolingo Chapter Banner + Winding S-Curve Path */}
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3 sm:px-4 pt-3.5 pb-10">
+        <div className="max-w-[440px] mx-auto flex flex-col items-center">
+          {/* Colorful Duolingo Chapter Header Banner (3D Bottom Lip) */}
+          <section
+            data-testid="jlpt-chapter-banner"
+            className="w-full relative mb-3"
+          >
+            <div
+              className="rounded-[24px] p-4 sm:p-5 shadow-2xl border border-b-[5px] relative overflow-hidden"
+              style={{
+                background: theme.bannerGradient,
+                borderColor: theme.bannerBorderHex,
+                borderBottomColor: theme.bannerLipHex,
+              }}
+            >
+              {/* Subtle top sheen highlight */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[#F5F2EC]/30"
+              />
+
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0A1310]/35 border border-[#F5F2EC]/20">
+                  <GraduationCap
+                    className="w-3.5 h-3.5 text-[#F5F2EC] shrink-0"
+                    strokeWidth={2.4}
+                  />
+                  <span className="font-latin text-[10px] font-extrabold text-[#F5F2EC] tracking-wide">
+                    {theme.eyebrow}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-0.5 rounded-full bg-[#0A1310]/35 border border-[#F5F2EC]/20 font-latin text-[10px] font-extrabold text-[#F5F2EC] tabular-nums">
+                    {completedCount}/{curriculum.units.length}
+                  </span>
+                  {!levelOwned && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick();
+                        onOpenUpgrade(curriculum.track_code);
+                      }}
+                      className="px-2 py-0.5 rounded-full bg-[#F0B44C] text-[#1F1504] text-[10px] font-extrabold font-latin hover:brightness-105 cursor-pointer transition shadow-sm"
+                    >
+                      PRO
+                    </button>
+                  )}
+                </div>
               </div>
+
+              <h1 className="font-my-heading text-[15px] sm:text-lg font-extrabold text-[#F5F2EC] leading-snug">
+                {theme.titleMy}
+              </h1>
+              <p className="font-my-body text-[11px] sm:text-xs text-[#F5F2EC]/90 leading-snug mt-0.5">
+                {theme.subtitleMy}
+              </p>
+
+              {/* Bright 3D-Pushed Duolingo START Button */}
+              <button
+                type="button"
+                data-testid="jlpt-start-cta"
+                onClick={handleStartHero}
+                className={`mt-3 w-full min-h-[48px] px-4 rounded-2xl border-b-[5px] active:translate-y-[3px] active:border-b-[2px] text-sm sm:text-base font-extrabold flex items-center justify-center gap-2 cursor-pointer transition select-none shadow-lg ${
+                  activeUnitLocked
+                    ? 'bg-[#F0B44C] hover:bg-[#F7C364] text-[#1F1504] border-b-[#9E6A11]'
+                    : theme.ctaStyle === 'jade'
+                      ? 'bg-[#28C295] hover:bg-[#34D8A7] text-[#072018] border-b-[#12694E]'
+                      : 'bg-[#F0B44C] hover:bg-[#F7C364] text-[#1F1504] border-b-[#9E6A11]'
+                }`}
+              >
+                {activeUnitLocked ? (
+                  <>
+                    <Lock className="w-4 h-4 shrink-0" strokeWidth={2.5} />
+                    <span className="font-my-heading">
+                      UNIT {activeUnit.unit_number} ဖွင့်လှစ်မယ်
+                    </span>
+                  </>
+                ) : isFirstTimePlayer ? (
+                  <>
+                    <Play className="w-4 h-4 fill-current shrink-0" />
+                    <span className="font-my-heading">
+                      စတင်မယ် (START)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 fill-current shrink-0" />
+                    <span className="font-my-heading">
+                      ဆက်လေ့လာမယ် (UNIT {activeUnit.unit_number})
+                    </span>
+                  </>
+                )}
+              </button>
             </div>
           </section>
 
-          {/* Winding Stepping-Stone Unit Path */}
-          <div className="w-full flex flex-col items-center gap-5">
-            {curriculum.units.map((unit, idx) => {
-              const offsetX = WINDING_OFFSETS[idx % WINDING_OFFSETS.length];
+          {/* True Winding Duolingo S-Curve Node Path with SVG Curved Road */}
+          <div
+            data-testid="jlpt-scurve-path"
+            className="relative mx-auto select-none"
+            style={{
+              width: `${PATH_STAGE_WIDTH}px`,
+              height: `${pathTotalHeight}px`,
+            }}
+          >
+            {/* SVG Curved S-Path Road Connecting Every Node Center */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 w-full h-full"
+              viewBox={`0 0 ${PATH_STAGE_WIDTH} ${pathTotalHeight}`}
+            >
+              {allPathPoints.slice(0, -1).map((p1, idx) => {
+                const p2 = allPathPoints[idx + 1];
+                const midY = (p1.cy + p2.cy) / 2;
+                const d = `M ${p1.cx} ${p1.cy} C ${p1.cx} ${midY}, ${p2.cx} ${midY}, ${p2.cx} ${p2.cy}`;
+                const segCompleted = p1.done && p2.done;
+                const segActive = p1.done || p1.isCurrent;
+                return (
+                  <g key={idx}>
+                    {/* Recessed dark stone road bed */}
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="#1B1F2C"
+                      strokeWidth="18"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="#2A3044"
+                      strokeWidth="12"
+                      strokeLinecap="round"
+                    />
+                    {/* Active / completed glowing stepping line */}
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={segActive ? theme.pathStroke : '#404863'}
+                      strokeOpacity={segCompleted ? 0.95 : segActive ? 0.72 : 0.65}
+                      strokeWidth={segCompleted ? '5.5' : '4.5'}
+                      strokeDasharray={segCompleted ? undefined : '8 10'}
+                      strokeLinecap="round"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* Decorative Side Medallion inside the Right S-Bend (Zero Clutter) */}
+            {unitNodeCoords[2] && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute flex flex-col items-center justify-center -translate-x-1/2 -translate-y-1/2"
+                style={{
+                  left: '64px',
+                  top: `${unitNodeCoords[2].cy}px`,
+                }}
+              >
+                <div
+                  className="w-16 h-16 rounded-full bg-[#161923]/90 border-2 flex flex-col items-center justify-center shadow-lg"
+                  style={{ borderColor: `${theme.pathStroke}55` }}
+                >
+                  <span
+                    className="font-jp text-2xl font-extrabold leading-none"
+                    style={{ color: theme.pathStroke }}
+                  >
+                    {theme.emblemJa}
+                  </span>
+                  <span className="font-latin text-[9px] font-extrabold text-[#A1A6B4] mt-0.5">
+                    STEP {theme.stepNum}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Decorative Side Medallion inside the Left S-Bend */}
+            {unitNodeCoords[6] && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute flex flex-col items-center justify-center -translate-x-1/2 -translate-y-1/2"
+                style={{
+                  left: `${PATH_STAGE_WIDTH - 64}px`,
+                  top: `${unitNodeCoords[6].cy}px`,
+                }}
+              >
+                <div className="w-16 h-16 rounded-full bg-[#161923]/90 border-2 border-[#F0B44C]/40 flex flex-col items-center justify-center shadow-lg">
+                  <Award
+                    className="w-6 h-6 text-[#F0B44C]"
+                    strokeWidth={2.2}
+                  />
+                  <span className="font-latin text-[9px] font-extrabold text-[#F0B44C] mt-0.5">
+                    {activeLevel} GOAL
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* 3D Chunky Circular Duolingo Unit Nodes */}
+            {unitNodeCoords.map(({ unit, cx, cy }) => {
               const done = isUnitComplete(levelProgress.units[unit.id]);
               const locked = !unit.is_free_preview && !levelOwned;
               const isCurrent = unit.id === activeUnit.id && !locked;
@@ -1318,33 +1714,63 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
               return (
                 <div
                   key={unit.id}
-                  className="flex flex-col items-center relative"
-                  style={{ transform: `translateX(${offsetX}px)` }}
+                  className="absolute"
+                  style={{ left: `${cx}px`, top: `${cy}px` }}
                 >
-                  {/* Vertical stepping connector dot above node */}
-                  {idx > 0 && (
-                    <div
-                      aria-hidden="true"
-                      className={`w-1.5 h-4 -mt-3 mb-2 rounded-full ${
-                        done || isCurrent ? 'bg-[#28C295]/55' : 'bg-[#2E3342]'
-                      }`}
-                    />
-                  )}
-
-                  {/* Floating START pill above active node */}
+                  {/* Bouncing Floating START Speech Bubble Above Active Node */}
                   {isCurrent && (
-                    <div className="mb-2 px-3 py-1 rounded-full bg-[#1B1E27] border-2 border-[#28C295] text-[11px] font-extrabold font-my-heading text-[#28C295] shadow-lg">
-                      {isFirstTimePlayer ? 'စတင်မယ်' : 'လက်ရှိသင်ခန်းစာ'}
+                    <div
+                      data-testid="jlpt-active-bubble"
+                      className="pointer-events-none absolute bottom-[52px] left-1/2 -translate-x-1/2 z-20 animate-bounce"
+                    >
+                      <div
+                        className="relative px-3.5 py-1.5 rounded-2xl bg-[#161923] border-2 shadow-xl whitespace-nowrap"
+                        style={{
+                          borderColor: theme.pathStroke,
+                          boxShadow: `0 6px 20px ${theme.pathStroke}40`,
+                        }}
+                      >
+                        <span
+                          className="font-my-heading text-[11px] font-extrabold"
+                          style={{ color: theme.nodeBorder }}
+                        >
+                          {isFirstTimePlayer
+                            ? 'စတင်မယ် · START'
+                            : 'ဆက်မယ် · START'}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-[7px] left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[#161923] border-r-2 border-b-2"
+                          style={{ borderColor: theme.pathStroke }}
+                        />
+                      </div>
                     </div>
                   )}
 
-                  <div className="relative">
-                    {isCurrent && (
+                  {/* Outer Progress / Crown Halo Ring */}
+                  {isCurrent && (
+                    <>
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute -inset-2 rounded-full border-2 border-[#28C295]/65 node-pulse-ring"
+                        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[98px] h-[98px] rounded-full border-[3.5px]"
+                        style={{ borderColor: `${theme.pathStroke}55` }}
                       />
-                    )}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[96px] h-[96px] rounded-full border-2 node-pulse-ring"
+                        style={{ borderColor: theme.pathStroke }}
+                      />
+                    </>
+                  )}
+                  {done && !isCurrent && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[92px] h-[92px] rounded-full border-[3px] border-[#F0B44C]/65 shadow-[0_0_20px_rgba(240,180,76,0.3)]"
+                    />
+                  )}
+
+                  {/* Chunky 3D Circular Duolingo Button */}
+                  <div className="absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 z-10">
                     <button
                       type="button"
                       data-testid={`jlpt-unit-node-${unit.unit_number}`}
@@ -1361,47 +1787,102 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
                           openedDirectly: false,
                         });
                       }}
-                      className={`relative w-[76px] h-[76px] rounded-full flex flex-col items-center justify-center transition cursor-pointer select-none active:translate-y-[3px] ${
+                      style={
                         done
-                          ? 'bg-[#28C295] text-[#081C15] shadow-[0_5px_0_#157D5E] border-2 border-[#7BF0CC]'
+                          ? {
+                              background:
+                                'linear-gradient(180deg, #F7C766 0%, #DF9B24 100%)',
+                              borderColor: '#FFE8AD',
+                              borderBottomColor: '#96610C',
+                              color: '#1F1504',
+                            }
                           : isCurrent
-                            ? 'bg-[#28C295] text-[#081C15] shadow-[0_6px_0_#157D5E] border-2 border-[#F0B44C]'
-                            : locked
-                              ? 'bg-[#1B1E27] text-[#6E6C67] shadow-[0_5px_0_#0A0C10] border-2 border-[#2E3342] hover:border-[#F0B44C]/50'
-                              : 'bg-[#242836] text-[#F5F2EC] shadow-[0_5px_0_#0A0C10] border-2 border-[#3E455B] hover:border-[#28C295]'
+                            ? {
+                                background: `linear-gradient(180deg, ${theme.nodeFrom} 0%, ${theme.nodeTo} 100%)`,
+                                borderColor: theme.nodeBorder,
+                                borderBottomColor: theme.nodeLip,
+                                color: '#071E16',
+                              }
+                            : undefined
+                      }
+                      className={`relative w-[78px] h-[78px] rounded-full border-2 border-b-[6px] flex flex-col items-center justify-center transition-transform cursor-pointer select-none active:translate-y-[4px] active:border-b-[2px] shadow-xl ${
+                        done || isCurrent
+                          ? ''
+                          : locked
+                            ? 'bg-gradient-to-b from-[#202432] to-[#171A24] text-[#6E6C67] border-[#30364A] border-b-[#0A0C10] hover:border-[#F0B44C]/60'
+                            : 'bg-gradient-to-b from-[#2B3144] to-[#202535] text-[#F5F2EC] border-[#454F6B] border-b-[#0C0F16] hover:border-[#28C295]'
                       }`}
                       aria-label={`Unit ${unit.unit_number}: ${unit.title_my}`}
                     >
+                      {/* Tactile glossy top crescent */}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-3.5 top-1.5 h-2.5 rounded-full bg-[#F5F2EC]/20"
+                      />
+
                       {done ? (
-                        <CheckCircle2 className="w-7 h-7" strokeWidth={2.5} />
+                        <Crown className="w-7 h-7" strokeWidth={2.4} />
                       ) : locked ? (
-                        <Lock className="w-6 h-6 text-[#F0B44C]/80" strokeWidth={2.3} />
+                        <Lock
+                          className="w-6 h-6 text-[#F0B44C]/85"
+                          strokeWidth={2.3}
+                        />
                       ) : isCurrent ? (
-                        <Play className="w-7 h-7 fill-current ml-0.5" />
+                        <Star className="w-7 h-7 fill-current" strokeWidth={2} />
                       ) : (
-                        <BookOpen className="w-6 h-6 text-[#28C295]" strokeWidth={2.3} />
+                        <BookOpen
+                          className="w-6 h-6"
+                          style={{ color: theme.pathStroke }}
+                          strokeWidth={2.3}
+                        />
                       )}
-                      <span className="font-latin text-[10px] font-extrabold mt-0.5 leading-none">
-                        U{unit.unit_number}
+                      <span className="font-latin text-[10px] font-extrabold mt-0.5 leading-none opacity-90">
+                        STEP {unit.unit_number}
                       </span>
                     </button>
 
-                    {unit.is_free_preview && !levelOwned && !done && (
+                    {/* Crisp Step Number Circle Badge (1, 2, 3...) */}
+                    <span
+                      className={`pointer-events-none absolute -top-1 -left-1.5 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-extrabold font-latin border-2 shadow-md ${
+                        done
+                          ? 'bg-[#28C295] text-[#081C15] border-[#12141A]'
+                          : isCurrent
+                            ? 'bg-[#F0B44C] text-[#1F1504] border-[#12141A]'
+                            : locked
+                              ? 'bg-[#1B1E27] text-[#A1A6B4] border-[#2E3342]'
+                              : 'bg-[#161923] text-[#F5F2EC] border-[#3E455B]'
+                      }`}
+                    >
+                      {unit.unit_number}
+                    </span>
+
+                    {/* Completed Emerald Check or FREE / PRO Pill */}
+                    {done ? (
+                      <span className="pointer-events-none absolute -bottom-0.5 -right-1 w-6 h-6 rounded-full bg-[#28C295] text-[#081C15] border-2 border-[#12141A] flex items-center justify-center shadow">
+                        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2.8} />
+                      </span>
+                    ) : unit.is_free_preview && !levelOwned ? (
                       <span className="pointer-events-none absolute -top-1 -right-2 px-1.5 py-0.5 rounded-md bg-[#F0B44C] text-[#1F1504] text-[9px] font-extrabold font-latin shadow">
                         FREE
                       </span>
-                    )}
-                    {locked && (
-                      <span className="pointer-events-none absolute -top-1 -right-2 px-1.5 py-0.5 rounded-md bg-[#242836] border border-[#F0B44C]/45 text-[#F0B44C] text-[9px] font-extrabold font-latin shadow">
+                    ) : locked ? (
+                      <span className="pointer-events-none absolute -top-1 -right-2 px-1.5 py-0.5 rounded-md bg-[#1B1E27] border border-[#F0B44C]/55 text-[#F0B44C] text-[9px] font-extrabold font-latin shadow">
                         PRO
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
-                  <div className="mt-2 max-w-[190px] text-center">
+                  {/* Crisp Caption Label Directly Below Circular Node */}
+                  <div className="pointer-events-none absolute top-[45px] left-1/2 -translate-x-1/2 w-[158px] text-center z-10">
                     <div
-                      className={`font-my-heading text-xs font-bold line-clamp-1 ${
-                        locked ? 'text-[#6E6C67]' : 'text-[#F5F2EC]'
+                      className={`inline-block max-w-full px-2 py-0.5 rounded-lg bg-[#12141A]/85 border font-my-heading text-[11px] font-bold truncate ${
+                        locked
+                          ? 'border-[#2E3342]/60 text-[#6E6C67]'
+                          : isCurrent
+                            ? 'border-[#28C295]/45 text-[#F5F2EC]'
+                            : done
+                              ? 'border-[#F0B44C]/40 text-[#F7C766]'
+                              : 'border-[#2E3342] text-[#D7DBE6]'
                       }`}
                     >
                       {unit.title_my}
@@ -1411,27 +1892,35 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
               );
             })}
 
-            {/* Final Boss Trophy Node: Timed Mock Exam */}
-            <div className="flex flex-col items-center pt-1">
-              <div
-                aria-hidden="true"
-                className="w-1.5 h-4 -mt-3 mb-2 rounded-full bg-[#F0B44C]/45"
-              />
-              <button
-                type="button"
-                data-testid="jlpt-mock-node"
-                onClick={() => {
-                  playClick();
-                  setScreen({ kind: 'mock', openedDirectly: false });
-                }}
-                className="w-[84px] h-[84px] rounded-full bg-gradient-to-b from-[#F0B44C] to-[#D99426] text-[#1F1504] shadow-[0_6px_0_#946010] border-2 border-[#FFE3A3] flex flex-col items-center justify-center cursor-pointer transition active:translate-y-[3px] hover:brightness-105"
-              >
-                <Trophy className="w-7 h-7" strokeWidth={2.4} />
-                <span className="font-latin text-[10px] font-extrabold mt-0.5">
-                  MOCK
-                </span>
-              </button>
-              <div className="mt-2 text-center">
+            {/* Final Boss Trophy Node: Timed Mock Exam Connected on S-Curve */}
+            <div
+              className="absolute"
+              style={{
+                left: `${mockCenter.cx}px`,
+                top: `${mockCenter.cy}px`,
+              }}
+            >
+              <div className="absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 z-10">
+                <button
+                  type="button"
+                  data-testid="jlpt-mock-node"
+                  onClick={() => {
+                    playClick();
+                    setScreen({ kind: 'mock', openedDirectly: false });
+                  }}
+                  className="relative w-[84px] h-[84px] rounded-full bg-gradient-to-b from-[#F7C766] to-[#D99426] text-[#1F1504] border-2 border-[#FFE6A6] border-b-[6px] border-b-[#8C5B0D] flex flex-col items-center justify-center cursor-pointer transition-transform active:translate-y-[4px] active:border-b-[2px] hover:brightness-105 shadow-2xl"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-4 top-1.5 h-2.5 rounded-full bg-[#F5F2EC]/25"
+                  />
+                  <Trophy className="w-7 h-7" strokeWidth={2.4} />
+                  <span className="font-latin text-[10px] font-extrabold mt-0.5">
+                    MOCK
+                  </span>
+                </button>
+              </div>
+              <div className="pointer-events-none absolute top-[48px] left-1/2 -translate-x-1/2 w-[190px] text-center z-10">
                 <div className="font-my-heading text-xs font-bold text-[#F0B44C]">
                   JLPT {activeLevel} စာမေးပွဲအစမ်း
                 </div>
@@ -1903,6 +2392,7 @@ const DuolingoLessonPlayer: React.FC<{
             fullText,
             step.turn.expected_markers,
             step.turn.model_reply_ja,
+            level === 'N5' && unit.unit_number <= 4,
           );
         }
       } catch {
@@ -1910,6 +2400,7 @@ const DuolingoLessonPlayer: React.FC<{
           fullText,
           step.turn.expected_markers,
           step.turn.model_reply_ja,
+          level === 'N5' && unit.unit_number <= 4,
         );
       }
 
@@ -1947,17 +2438,22 @@ const DuolingoLessonPlayer: React.FC<{
           onRecordKanjiPassed(step.spec.char);
         }
       }
+      const isKanaTarget =
+        step.kind === 'kanji-stroke' &&
+        (isKanaChar(step.spec.char) || (level === 'N5' && unit.unit_number <= 4));
       setFeedback({
         status: summary.passed ? 'correct' : 'wrong',
         headlineMy: summary.passed
-          ? `ခန်ဂျိလက်ရေး အောင်မြင်ပါတယ် (${summary.score}%)`
+          ? isKanaTarget
+            ? `အက္ခရာလက်ရေး အောင်မြင်ပါတယ် (${summary.score}%)`
+            : `ခန်ဂျိလက်ရေး အောင်မြင်ပါတယ် (${summary.score}%)`
           : `ထပ်မံရေးဆွဲကြည့်ပါ (${summary.score}%)`,
         detailMy: summary.feedback_my,
         scorePct: summary.score,
         allowRetryInPlace: !summary.passed,
       });
     },
-    [onRecordKanjiPassed, step],
+    [level, onRecordKanjiPassed, step, unit.unit_number],
   );
 
   // Determine whether current step is passive (Continue immediately) or interactive (Check first)
@@ -1992,6 +2488,14 @@ const DuolingoLessonPlayer: React.FC<{
     checksTotal > 0 ? Math.round((checksPassed / checksTotal) * 100) : 100;
   const earnedXp = focus === 'auto' ? 85 : 45;
   const earnedCoins = focus === 'auto' ? 22 : 12;
+  const isZeroKanjiUnit = level === 'N5' && unit.unit_number <= 4;
+  const isKanaStrokeStep =
+    step.kind === 'kanji-stroke' &&
+    (isKanaChar(step.spec.char) || isZeroKanjiUnit);
+  const stepLabelMy =
+    step.kind === 'speaking' && (isZeroKanjiUnit || !step.roleplay.is_interview)
+      ? 'စကားပြော'
+      : STEP_LABELS_MY[step.kind].label;
 
   return (
     <div
@@ -2047,17 +2551,29 @@ const DuolingoLessonPlayer: React.FC<{
       >
         {/* Subtle Step Kind Tag (except Celebration) */}
         {step.kind !== 'celebration' && (
-          <div className="mb-2 flex items-center gap-2 shrink-0">
-            <span
-              data-testid="jlpt-step-kind"
-              data-step-kind={step.kind}
-              className="px-2.5 py-0.5 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[10px] font-extrabold font-latin text-[#F0B44C] tracking-wider"
-            >
-              {STEP_LABELS_MY[step.kind].badge}
-            </span>
-            <span className="font-my-heading text-xs font-semibold text-[#A1A6B4]">
-              {STEP_LABELS_MY[step.kind].label}
-            </span>
+          <div className="mb-1.5 flex items-center gap-2 shrink-0">
+            {isKanaStrokeStep ? (
+              <span
+                data-testid="jlpt-step-kind"
+                data-step-kind={step.kind}
+                className="px-3 py-0.5 rounded-full bg-[#1B1E27] border border-[#F0B44C]/45 text-[11px] font-extrabold font-my-heading text-[#F0B44C]"
+              >
+                KANA · အက္ခရာရေးဆွဲ
+              </span>
+            ) : (
+              <>
+                <span
+                  data-testid="jlpt-step-kind"
+                  data-step-kind={step.kind}
+                  className="px-2.5 py-0.5 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[10px] font-extrabold font-latin text-[#F0B44C] tracking-wider"
+                >
+                  {STEP_LABELS_MY[step.kind].badge}
+                </span>
+                <span className="font-my-heading text-xs font-semibold text-[#A1A6B4]">
+                  {stepLabelMy}
+                </span>
+              </>
+            )}
             {'isReview' in step && step.isReview && (
               <span className="px-2 py-0.5 rounded-full bg-[#E5534B]/20 border border-[#E5534B]/40 text-[10px] font-bold font-my-heading text-[#FF8F8C]">
                 ပြန်လေ့ကျင့်
@@ -2067,60 +2583,100 @@ const DuolingoLessonPlayer: React.FC<{
         )}
 
         {/* ==================== STEP A1: TEACH VOCAB ==================== */}
-        {step.kind === 'teach-vocab' && (
-          <div className="w-full max-w-[480px] rounded-[26px] bg-[#1B1E27] border border-[#2E3342] p-5 sm:p-6 shadow-2xl flex flex-col items-center text-center gap-3.5">
-            <div className="space-y-1">
-              <div className="font-jp text-3xl sm:text-4xl font-extrabold text-[#F5F2EC] leading-snug">
-                {step.token.surface}
-              </div>
-              <div className="font-jp text-sm sm:text-base font-semibold text-[#F0B44C]">
-                {step.token.pitch || step.token.reading}
-              </div>
-            </div>
+        {step.kind === 'teach-vocab' && (() => {
+          const isShortKana =
+            step.token.surface.length <= 2 &&
+            /^[\u3040-\u309F\u30A0-\u30FF]+$/.test(step.token.surface);
+          const primaryReading = step.token.reading || step.token.pitch || '';
+          const showSecondaryPitch = Boolean(
+            step.token.pitch &&
+              step.token.pitch !== primaryReading &&
+              step.token.pitch !== step.token.surface,
+          );
+          return (
+            <div className="w-full max-w-[480px] rounded-[26px] bg-[#1B1E27] border border-[#2E3342] p-5 sm:p-6 shadow-2xl flex flex-col items-center text-center gap-3">
+              <div className="flex flex-col items-center gap-2">
+                <div
+                  className={`font-jp font-extrabold text-[#F5F2EC] leading-snug ${
+                    isShortKana
+                      ? 'text-5xl sm:text-6xl'
+                      : 'text-3xl sm:text-4xl'
+                  }`}
+                >
+                  {step.token.surface}
+                </div>
 
-            <div className="flex items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  speakJapanese(step.token.surface, 0.9);
-                }}
-                className="btn-tactile btn-neutral px-5 min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center gap-2 border border-[#28C295]/40 text-[#28C295]"
-              >
-                <Volume2 className="w-4 h-4" strokeWidth={2.3} />
-                <span className="font-my-heading">အသံနားထောင်</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  speakJapanese(step.token.surface, 0.68);
-                }}
-                className="px-3.5 min-h-[44px] rounded-2xl bg-[#0D0F14] hover:bg-[#242836] border border-[#2E3342] text-xs font-bold font-latin text-[#A1A6B4] hover:text-[#F5F2EC] cursor-pointer transition"
-              >
-                0.7x
-              </button>
-            </div>
+                {/* Prominent Beginner Pronunciation Aid (Reading + Burmese Phonetics) */}
+                {primaryReading && (
+                  <div
+                    data-testid="jlpt-vocab-pronunciation"
+                    className="inline-flex items-center justify-center px-4 py-1.5 rounded-2xl bg-[#F0B44C]/14 border border-[#F0B44C]/45"
+                  >
+                    <span className="font-my-heading text-base sm:text-lg font-extrabold text-[#F0B44C] leading-snug">
+                      {conciseText(primaryReading, 52)}
+                    </span>
+                  </div>
+                )}
+                {showSecondaryPitch && (
+                  <div className="font-jp text-xs font-semibold text-[#7BF0CC] leading-snug">
+                    {conciseText(step.token.pitch!, 36)}
+                  </div>
+                )}
+              </div>
 
-            <div className="w-full rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-4 py-3.5 space-y-1">
-              <div className="font-my-heading text-base sm:text-lg font-bold text-[#F5F2EC]">
-                {conciseText(step.token.my, 72)}
+              <div className="flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    speakJapanese(step.token.surface, 0.9);
+                  }}
+                  className="btn-tactile btn-neutral px-5 min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center gap-2 border border-[#28C295]/40 text-[#28C295]"
+                >
+                  <Volume2 className="w-4 h-4" strokeWidth={2.3} />
+                  <span className="font-my-heading">အသံနားထောင်</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    speakJapanese(step.token.surface, 0.68);
+                  }}
+                  className="px-3.5 min-h-[44px] rounded-2xl bg-[#0D0F14] hover:bg-[#242836] border border-[#2E3342] text-xs font-bold font-latin text-[#A1A6B4] hover:text-[#F5F2EC] cursor-pointer transition"
+                >
+                  0.7x
+                </button>
               </div>
-              <div className="font-latin text-xs text-[#A1A6B4]">
-                {conciseText(step.token.en, 56)}
+
+              <div className="w-full rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-4 py-3 space-y-1">
+                <div className="font-my-heading text-base sm:text-lg font-bold text-[#F5F2EC] leading-snug">
+                  {conciseText(step.token.my, 72)}
+                </div>
+                <div className="font-latin text-xs text-[#A1A6B4] leading-snug">
+                  {conciseText(step.token.en, 56)}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ==================== STEP A2: TEACH GRAMMAR ==================== */}
         {step.kind === 'teach-grammar' && (
-          <div className="w-full max-w-[520px] rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-4 sm:p-5 shadow-2xl space-y-3">
+          <div className="w-full max-w-[520px] rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-3.5 sm:p-5 shadow-2xl space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-0.5">
                 <h2 className="font-jp text-lg sm:text-xl font-extrabold text-[#F5F2EC] leading-snug">
                   {conciseText(step.card.pattern, 56)}
                 </h2>
+                {step.card.reading &&
+                  step.card.reading !== step.card.pattern && (
+                    <div
+                      data-testid="jlpt-grammar-pronunciation"
+                      className="font-my-body text-xs sm:text-sm font-bold text-[#F0B44C] leading-snug"
+                    >
+                      {conciseText(step.card.reading, 74)}
+                    </div>
+                  )}
                 <p className="font-my-heading text-xs sm:text-sm font-bold text-[#28C295] leading-snug">
                   {conciseText(step.card.meaning_my, 82)}
                 </p>
@@ -2142,7 +2698,7 @@ const DuolingoLessonPlayer: React.FC<{
             </div>
 
             {/* Compact Single-Card Switch: Burmese Bridge vs Red L1 Trap (Zero Overflow!) */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0D0F14] border border-[#2E3342]">
                 <button
                   type="button"
@@ -2177,7 +2733,7 @@ const DuolingoLessonPlayer: React.FC<{
               </div>
 
               <div
-                className={`rounded-2xl px-3.5 py-2.5 border text-xs font-my-body leading-relaxed ${
+                className={`rounded-2xl px-3.5 py-2 border text-xs font-my-body leading-relaxed ${
                   grammarNoteMode === 'bridge'
                     ? 'bg-[#132A23]/75 border-[#28C295]/30 text-[#D7F5EA]'
                     : 'bg-[#2D151B]/80 border-[#E5534B]/35 text-[#FFD6D4]'
@@ -2188,18 +2744,27 @@ const DuolingoLessonPlayer: React.FC<{
                     grammarNoteMode === 'bridge'
                       ? step.card.burmese_bridge_my
                       : step.card.l1_trap_warning_my,
-                    148,
+                    136,
                   )}
                 </p>
               </div>
             </div>
 
-            {/* 1 Concise Workplace Example */}
+            {/* 1 Concise Workplace Example with Beginner Pronunciation */}
             {step.card.examples[0] && (
-              <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-3.5 py-2.5 space-y-1">
+              <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-3.5 py-2 space-y-0.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="font-jp text-sm font-bold text-[#F5F2EC] leading-snug">
-                    {conciseText(step.card.examples[0].ja, 68)}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-jp text-sm font-bold text-[#F5F2EC] leading-snug">
+                      {conciseText(step.card.examples[0].ja, 64)}
+                    </div>
+                    {step.card.examples[0].reading &&
+                      step.card.examples[0].reading !==
+                        step.card.examples[0].ja && (
+                        <div className="font-my-body text-[11px] font-semibold text-[#F0B44C] leading-snug">
+                          {conciseText(step.card.examples[0].reading, 74)}
+                        </div>
+                      )}
                   </div>
                   <button
                     type="button"
@@ -2214,28 +2779,60 @@ const DuolingoLessonPlayer: React.FC<{
                   </button>
                 </div>
                 <div className="font-my-body text-xs text-[#A1A6B4] leading-snug">
-                  {conciseText(step.card.examples[0].my, 80)}
+                  {conciseText(step.card.examples[0].my, 76)}
                 </div>
               </div>
             )}
           </div>
         )}
 
-        {/* ==================== STEP B: KANJI STROKE CANVAS ==================== */}
+        {/* ==================== STEP B: KANA / KANJI STROKE CANVAS ==================== */}
         {step.kind === 'kanji-stroke' && (
-          <JlptStrokeCanvas
-            key={step.id}
-            spec={step.spec}
-            compact
-            hideGradeButton
-            alreadyPassed={Boolean(
-              unitProgress?.kanjiPassed?.includes(step.spec.char),
+          <div className="w-full max-w-[440px] flex flex-col items-center gap-1.5">
+            {isKanaStrokeStep && (
+              <div
+                data-testid="jlpt-kana-sound-banner"
+                className="w-full rounded-2xl bg-[#1B1E27] border border-[#F0B44C]/45 px-3.5 py-1.5 flex items-center justify-between gap-2 shrink-0"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="font-jp text-2xl font-extrabold text-[#F5F2EC] leading-none shrink-0">
+                    {step.spec.char}
+                  </span>
+                  <span className="text-xs font-bold text-[#6E6C67] shrink-0">
+                    =
+                  </span>
+                  <span className="font-my-heading text-base sm:text-lg font-extrabold text-[#F0B44C] leading-snug">
+                    {getKanaSoundDisplay(step.spec)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    speakJapanese(step.spec.char, 0.8);
+                  }}
+                  className="h-8 px-2.5 rounded-xl bg-[#242836] hover:bg-[#2E3342] border border-[#28C295]/35 text-[#28C295] text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                  aria-label="Speak kana sound"
+                >
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={2.3} />
+                  <span className="font-my-heading">အသံ</span>
+                </button>
+              </div>
             )}
-            gradeSignal={kanjiGradeSignal}
-            clearSignal={kanjiClearSignal}
-            onStrokeCountChange={(cnt) => setKanjiStrokeCount(cnt)}
-            onGradeSummary={handleKanjiGradeSummary}
-          />
+            <JlptStrokeCanvas
+              key={step.id}
+              spec={step.spec}
+              compact
+              hideGradeButton
+              alreadyPassed={Boolean(
+                unitProgress?.kanjiPassed?.includes(step.spec.char),
+              )}
+              gradeSignal={kanjiGradeSignal}
+              clearSignal={kanjiClearSignal}
+              onStrokeCountChange={(cnt) => setKanjiStrokeCount(cnt)}
+              onGradeSummary={handleKanjiGradeSummary}
+            />
+          </div>
         )}
 
         {/* ==================== STEP C1: READING PASSAGE ==================== */}
@@ -2368,8 +2965,8 @@ const DuolingoLessonPlayer: React.FC<{
                       {tappedToken.surface}
                     </span>
                     {tappedToken.reading && (
-                      <span className="font-jp text-xs text-[#F0B44C] shrink-0">
-                        {tappedToken.pitch || tappedToken.reading}
+                      <span className="font-my-body text-xs font-semibold text-[#F0B44C] shrink-0">
+                        {conciseText(tappedToken.reading || tappedToken.pitch || '', 32)}
                       </span>
                     )}
                     <span className="font-my-body text-xs text-[#D7F5EA] leading-snug">
@@ -2642,7 +3239,11 @@ const DuolingoLessonPlayer: React.FC<{
               value={writingText}
               disabled={Boolean(feedback) || isGradingWriting}
               onChange={(e) => setWritingText(e.target.value)}
-              placeholder="日本語で入力してください..."
+              placeholder={
+                isZeroKanjiUnit
+                  ? 'ひらがな で かきましょう...'
+                  : '日本語で入力してください...'
+              }
               className="w-full min-h-[108px] overflow-hidden rounded-2xl bg-[#0D0F14] border-2 border-[#2E3342] focus:border-[#28C295] focus:outline-none px-3.5 py-2 font-jp text-[13px] sm:text-sm leading-relaxed text-[#F5F2EC] placeholder:text-[#6E6C67] resize-none"
             />
 
@@ -2678,6 +3279,12 @@ const DuolingoLessonPlayer: React.FC<{
                   <p className="font-jp text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
                     {conciseText(step.turn.npc_ja, 74)}
                   </p>
+                  {step.turn.npc_reading &&
+                    step.turn.npc_reading !== step.turn.npc_ja && (
+                      <p className="font-my-body text-[11px] font-semibold text-[#F0B44C] leading-snug">
+                        {conciseText(step.turn.npc_reading, 70)}
+                      </p>
+                    )}
                 </div>
                 <button
                   type="button"

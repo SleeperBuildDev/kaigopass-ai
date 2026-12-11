@@ -2658,7 +2658,8 @@ export function KaigoWorld3D({
 
           if (northPromenadeBlend > 0.001) {
             // Smooth elevated Northern University Promenade framing clearing Exam Hall (z >= -12.125) completely!
-            const northLookX = THREE.MathUtils.clamp(playerPos.x + leadX, -15.8, 15.8);
+            const northLookMaxX = portrait ? 16.8 : 15.8;
+            const northLookX = THREE.MathUtils.clamp(playerPos.x + leadX, -northLookMaxX, northLookMaxX);
             const northLookY = playerPos.y + (portrait ? 2.0 : 1.85);
             const northLookZ = THREE.MathUtils.clamp(
               playerPos.z + leadZ - (portrait ? 1.65 : 1.55),
@@ -3133,6 +3134,8 @@ export function KaigoWorld3D({
               const jlptSkill = obj.userData?.jlptStationSkill as Town0JlptStationSkill | undefined;
               const jlptLv = obj.userData?.jlptLevel as Town0JlptLevel | undefined;
               if (jlptSkill && jlptLv) {
+                clearLockedStickImmediate();
+                latchedBasis.active = false;
                 if (jlptSkill === 'exit') {
                   exitOpenWorldInterior();
                 } else {
@@ -3372,6 +3375,8 @@ export function KaigoWorld3D({
             const act = interiorEngine.getNearbyAction(playerPos.x, playerPos.z);
             if (act?.kind === 'jlpt_station') {
               e.preventDefault();
+              clearLockedStickImmediate();
+              latchedBasis.active = false;
               if (act.station.skill === 'exit') {
                 exitOpenWorldInterior();
               } else {
@@ -3936,8 +3941,10 @@ export function KaigoWorld3D({
           el.dataset.interiorActive = inInterior ? '1' : '0';
           el.dataset.interiorFloor = inInterior ? String(interiorEngine?.getCurrentFloor() ?? 1) : '0';
           el.dataset.jlptInteriorLevel = interiorEngine?.getJlptBuildingMeta()?.level ?? '';
+          el.dataset.jlptStationCount = String(interiorEngine?.getJlptStations().length ?? 0);
           el.dataset.nearbyJlptDoor = currentNearbyJlptDoor?.id ?? '';
           el.dataset.nearbyJlptStation = currentNearbyJlptStation?.id ?? '';
+          el.dataset.nearbyJlptSkill = currentNearbyJlptStation?.skill ?? '';
           el.dataset.loadedTowns = (owManager?.getLoadedTowns() ?? []).join(',');
           el.dataset.graphicsTier = activeQualityProfile.tier;
           el.dataset.cameraFar = String(Math.round(camera.far));

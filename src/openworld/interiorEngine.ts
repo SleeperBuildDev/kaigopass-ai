@@ -318,6 +318,10 @@ export class InteriorEngine {
     return this.jlptBuildingMeta;
   }
 
+  public getJlptStations(): readonly Town0JlptInteriorStation[] {
+    return this.jlptInterior?.stations ?? [];
+  }
+
   public getCurrentBuilding(): BuildingDoorDef | null {
     return this.currentBuilding;
   }
