@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   XCircle,
   Volume2,
+  VolumeX,
   BookOpen,
   Headphones,
   Mic,
@@ -75,13 +76,27 @@ import {
   type StudentProfile,
 } from '../lib/api';
 import {
-  speakJapanese,
   startKeigoVoiceSession,
-  stopSpeaking,
   transcribeJapaneseAudio,
   type KeigoVoiceSession,
   type VoiceErrorInfo,
 } from '../lib/speech';
+import {
+  audioKey,
+  ensureJlptPackLoaded,
+  getJlptAudioState,
+  getUnitPackId,
+  hasJapaneseText,
+  isJlptClipLoaded,
+  playJlptBurmese,
+  playJlptJapanese,
+  playJlptSequence,
+  preloadJlptAudioPack,
+  stopAllJlptAudio,
+  subscribeJlptAudioState,
+  unlockJlptAudio,
+  type JlptAudioState,
+} from '../lib/jlptAudio';
 import {
   playClick,
   playCorrect,
@@ -157,6 +172,7 @@ type LessonStep =
       docType: string;
       tokens: FuriganaToken[];
       fullTextJa: string;
+      unitTextJa: string;
       translationMy: string;
       pageIdx: number;
       totalPages: number;
@@ -202,10 +218,74 @@ interface StepFeedbackState {
   status: 'correct' | 'wrong';
   headlineMy: string;
   detailMy: string;
+  burmeseAudioText?: string;
   secondaryJa?: string;
   scorePct?: number;
   allowRetryInPlace?: boolean;
 }
+
+const TEACHER_VOICE_STORAGE_KEY = 'kp_jlpt_teacher_voice';
+
+function readTeacherVoicePref(): boolean {
+  try {
+    const raw = localStorage.getItem(TEACHER_VOICE_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function writeTeacherVoicePref(on: boolean): void {
+  try {
+    localStorage.setItem(TEACHER_VOICE_STORAGE_KEY, on ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function useJlptAudioState(): JlptAudioState {
+  const [audioState, setAudioState] = useState<JlptAudioState>(() =>
+    getJlptAudioState(),
+  );
+  useEffect(() => {
+    return subscribeJlptAudioState(setAudioState);
+  }, []);
+  return audioState;
+}
+
+const TeacherVoiceToggleButton: React.FC<{
+  teacherVoiceOn: boolean;
+  isSpeakingMy?: boolean;
+  onToggle: () => void;
+}> = ({ teacherVoiceOn, isSpeakingMy = false, onToggle }) => (
+  <button
+    type="button"
+    data-testid="jlpt-teacher-voice-toggle"
+    aria-pressed={teacherVoiceOn}
+    aria-label={
+      teacherVoiceOn
+        ? 'Turn off Burmese teacher voice'
+        : 'Turn on Burmese teacher voice'
+    }
+    onClick={onToggle}
+    className={`h-8 px-2.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition ${
+      teacherVoiceOn
+        ? isSpeakingMy
+          ? 'bg-[#18382E] border-[#4CE0B3] text-[#8AF5D5] shadow-[0_0_14px_rgba(40,194,149,0.5)]'
+          : 'bg-[#132A23] border-[#28C295]/70 text-[#6EE7C8] shadow-[0_0_10px_rgba(40,194,149,0.28)]'
+        : 'bg-[#1B1E27] border-[#2E3342] text-[#A1A6B4] hover:text-[#F5F2EC]'
+    }`}
+  >
+    {teacherVoiceOn ? (
+      <Volume2 className="w-3.5 h-3.5 text-[#28C295] shrink-0" strokeWidth={2.4} />
+    ) : (
+      <VolumeX className="w-3.5 h-3.5 text-[#6E6C67] shrink-0" strokeWidth={2.4} />
+    )}
+    <span className="font-my-heading leading-none">ဆရာမ</span>
+  </button>
+);
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const;
 const ZERO_BARS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -597,6 +677,7 @@ function buildLessonSteps(unit: JlptUnit, focus: LessonFocusMode): LessonStep[] 
         docType: unit.reading.doc_type,
         tokens,
         fullTextJa: tokens.map((t) => t.surface).join(''),
+        unitTextJa: unit.reading.text_ja,
         translationMy: unit.reading.translation_my,
         pageIdx,
         totalPages: pages.length,
@@ -678,6 +759,7 @@ function buildLessonSteps(unit: JlptUnit, focus: LessonFocusMode): LessonStep[] 
         docType: unit.reading.doc_type,
         tokens,
         fullTextJa: tokens.map((t) => t.surface).join(''),
+        unitTextJa: unit.reading.text_ja,
         translationMy: unit.reading.translation_my,
         pageIdx,
         totalPages: pages.length,
@@ -957,6 +1039,23 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
 }) => {
   const [activeLevel, setActiveLevel] = useState<JlptLevel>(initialLevel);
   const [screen, setScreen] = useState<ModalScreen>({ kind: 'path' });
+  const [teacherVoiceOn, setTeacherVoiceOn] = useState<boolean>(() =>
+    readTeacherVoicePref(),
+  );
+
+  const handleToggleTeacherVoice = useCallback(() => {
+    playClick();
+    setTeacherVoiceOn((prev) => {
+      const next = !prev;
+      writeTeacherVoicePref(next);
+      if (next) {
+        unlockJlptAudio();
+      } else {
+        stopAllJlptAudio();
+      }
+      return next;
+    });
+  }, []);
 
   const [progressByLevel, setProgressByLevel] = useState<
     Record<JlptLevel, JlptLevelProgress>
@@ -997,7 +1096,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
   // Auto-Guided Entry whenever modal opens with initialLevel / initialSkill
   useEffect(() => {
     if (!isOpen) {
-      stopSpeaking();
+      stopAllJlptAudio();
       return;
     }
     setActiveLevel(initialLevel);
@@ -1015,6 +1114,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
       initialSkill === 'speaking'
     ) {
       const targetUnit = pickActiveUnitForLevel(curr.units, lvlProg, owned);
+      void preloadJlptAudioPack(
+        getUnitPackId(initialLevel, targetUnit.unit_number),
+      );
+      void preloadJlptAudioPack('kanji');
       setScreen({
         kind: 'lesson',
         unitId: targetUnit.id,
@@ -1022,8 +1125,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
         openedDirectly: true,
       });
     } else if (initialSkill === 'mock') {
+      void preloadJlptAudioPack(getUnitPackId(initialLevel, 'mock'));
       setScreen({ kind: 'mock', openedDirectly: true });
     } else if (initialSkill === 'placement') {
+      void preloadJlptAudioPack('placement');
       setScreen({ kind: 'placement', openedDirectly: true });
     } else {
       setScreen({ kind: 'path' });
@@ -1035,7 +1140,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      stopSpeaking();
+      stopAllJlptAudio();
       if (screen.kind === 'path') {
         onClose();
       } else if (screen.openedDirectly) {
@@ -1146,8 +1251,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
         unitProgress={levelProgress.units[unit.id]}
         nextUnit={nextUnit}
         nextUnitLocked={nextUnitLocked}
+        teacherVoiceOn={teacherVoiceOn}
+        onToggleTeacherVoice={handleToggleTeacherVoice}
         onExit={() => {
-          stopSpeaking();
+          stopAllJlptAudio();
           if (screen.openedDirectly) {
             onClose();
           } else {
@@ -1155,12 +1262,14 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           }
         }}
         onBackToPath={() => {
-          stopSpeaking();
+          stopAllJlptAudio();
           setScreen({ kind: 'path' });
         }}
         onLaunchNextUnit={() => {
-          stopSpeaking();
+          unlockJlptAudio();
+          stopAllJlptAudio();
           if (!nextUnit) {
+            void preloadJlptAudioPack(getUnitPackId(activeLevel, 'mock'));
             setScreen({ kind: 'mock', openedDirectly: false });
             return;
           }
@@ -1168,6 +1277,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
             onOpenUpgrade(curriculum.track_code);
             return;
           }
+          void preloadJlptAudioPack(
+            getUnitPackId(activeLevel, nextUnit.unit_number),
+          );
+          void preloadJlptAudioPack('kanji');
           setScreen({
             kind: 'lesson',
             unitId: nextUnit.id,
@@ -1244,8 +1357,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
         level={activeLevel}
         questions={curriculum.timed_mock}
         passScore={curriculum.pass_score}
+        teacherVoiceOn={teacherVoiceOn}
+        onToggleTeacherVoice={handleToggleTeacherVoice}
         onExit={() => {
-          stopSpeaking();
+          stopAllJlptAudio();
           if (screen.openedDirectly) {
             onClose();
           } else {
@@ -1253,7 +1368,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           }
         }}
         onBackToPath={() => {
-          stopSpeaking();
+          stopAllJlptAudio();
           setScreen({ kind: 'path' });
         }}
         onFinished={(totalScore, sections, passed, missed) => {
@@ -1276,8 +1391,10 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
     return (
       <DuolingoPlacementPlayer
         key="placement"
+        teacherVoiceOn={teacherVoiceOn}
+        onToggleTeacherVoice={handleToggleTeacherVoice}
         onExit={() => {
-          stopSpeaking();
+          stopAllJlptAudio();
           if (screen.openedDirectly) {
             onClose();
           } else {
@@ -1285,10 +1402,15 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           }
         }}
         onStartRecommendedLevel={(recommendedLevel) => {
-          stopSpeaking();
+          unlockJlptAudio();
+          stopAllJlptAudio();
           setActiveLevel(recommendedLevel);
           const firstUnit = JLPT_CURRICULA[recommendedLevel].units[0];
           if (firstUnit) {
+            void preloadJlptAudioPack(
+              getUnitPackId(recommendedLevel, firstUnit.unit_number),
+            );
+            void preloadJlptAudioPack('kanji');
             setScreen({
               kind: 'lesson',
               unitId: firstUnit.id,
@@ -1351,11 +1473,16 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
   const pathTotalHeight = mockCenter.cy + PATH_BOTTOM_PAD + 36;
 
   const handleStartHero = () => {
+    unlockJlptAudio();
     playClick();
     if (activeUnitLocked) {
       onOpenUpgrade(curriculum.track_code);
       return;
     }
+    void preloadJlptAudioPack(
+      getUnitPackId(activeLevel, activeUnit.unit_number),
+    );
+    void preloadJlptAudioPack('kanji');
     setScreen({
       kind: 'lesson',
       unitId: activeUnit.id,
@@ -1378,7 +1505,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           type="button"
           onClick={() => {
             playClick();
-            stopSpeaking();
+            stopAllJlptAudio();
             onClose();
           }}
           className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer transition"
@@ -1432,7 +1559,9 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
           type="button"
           data-testid="jlpt-placement-link"
           onClick={() => {
+            unlockJlptAudio();
             playClick();
+            void preloadJlptAudioPack('placement');
             setScreen({ kind: 'placement', openedDirectly: false });
           }}
           className="px-2.5 h-9 rounded-xl bg-[#0D0F14] hover:bg-[#242836] border border-[#2E3342] text-[11px] font-semibold text-[#A1A6B4] hover:text-[#F0B44C] inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
@@ -1775,11 +1904,16 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
                       type="button"
                       data-testid={`jlpt-unit-node-${unit.unit_number}`}
                       onClick={() => {
+                        unlockJlptAudio();
                         playClick();
                         if (locked) {
                           onOpenUpgrade(curriculum.track_code);
                           return;
                         }
+                        void preloadJlptAudioPack(
+                          getUnitPackId(activeLevel, unit.unit_number),
+                        );
+                        void preloadJlptAudioPack('kanji');
                         setScreen({
                           kind: 'lesson',
                           unitId: unit.id,
@@ -1905,7 +2039,9 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
                   type="button"
                   data-testid="jlpt-mock-node"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
+                    void preloadJlptAudioPack(getUnitPackId(activeLevel, 'mock'));
                     setScreen({ kind: 'mock', openedDirectly: false });
                   }}
                   className="relative w-[84px] h-[84px] rounded-full bg-gradient-to-b from-[#F7C766] to-[#D99426] text-[#1F1504] border-2 border-[#FFE6A6] border-b-[6px] border-b-[#8C5B0D] flex flex-col items-center justify-center cursor-pointer transition-transform active:translate-y-[4px] active:border-b-[2px] hover:brightness-105 shadow-2xl"
@@ -1950,6 +2086,8 @@ const DuolingoLessonPlayer: React.FC<{
   unitProgress?: JlptUnitProgress;
   nextUnit: JlptUnit | null;
   nextUnitLocked: boolean;
+  teacherVoiceOn: boolean;
+  onToggleTeacherVoice: () => void;
   onExit: () => void;
   onBackToPath: () => void;
   onLaunchNextUnit: () => void;
@@ -1968,12 +2106,29 @@ const DuolingoLessonPlayer: React.FC<{
   unitProgress,
   nextUnit,
   nextUnitLocked,
+  teacherVoiceOn,
+  onToggleTeacherVoice,
   onExit,
   onBackToPath,
   onLaunchNextUnit,
   onRecordKanjiPassed,
   onLessonComplete,
 }) => {
+  const activePackId = useMemo(
+    () => getUnitPackId(level, unit.unit_number),
+    [level, unit.unit_number],
+  );
+  const packIds = useMemo(() => [activePackId, 'kanji'], [activePackId]);
+  const audioState = useJlptAudioState();
+  const teacherVoiceRef = useRef(teacherVoiceOn);
+  teacherVoiceRef.current = teacherVoiceOn;
+  const postCheckTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void preloadJlptAudioPack(activePackId);
+    void preloadJlptAudioPack('kanji');
+  }, [activePackId]);
+
   const [steps, setSteps] = useState<LessonStep[]>(() =>
     buildLessonSteps(unit, focus),
   );
@@ -2050,8 +2205,12 @@ const DuolingoLessonPlayer: React.FC<{
   // Stop all active audio/mic cleanly
   const stopAllMedia = useCallback(() => {
     audioCancelRef.current.cancelled = true;
+    if (postCheckTimerRef.current !== null) {
+      window.clearTimeout(postCheckTimerRef.current);
+      postCheckTimerRef.current = null;
+    }
     setIsPlayingAudio(false);
-    stopSpeaking();
+    stopAllJlptAudio();
     if (voiceSessionRef.current) {
       voiceSessionRef.current.abort();
       voiceSessionRef.current = null;
@@ -2060,6 +2219,22 @@ const DuolingoLessonPlayer: React.FC<{
     setVoiceBars(ZERO_BARS);
   }, []);
 
+  const scheduleTeacherBurmese = useCallback(
+    (text: string, customPacks?: string[], delayMs = 220) => {
+      if (!teacherVoiceRef.current || !text) return;
+      if (postCheckTimerRef.current !== null) {
+        window.clearTimeout(postCheckTimerRef.current);
+        postCheckTimerRef.current = null;
+      }
+      postCheckTimerRef.current = window.setTimeout(() => {
+        postCheckTimerRef.current = null;
+        if (!teacherVoiceRef.current) return;
+        playJlptBurmese(text, { packIds: customPacks || packIds });
+      }, delayMs);
+    },
+    [packIds],
+  );
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
@@ -2067,7 +2242,7 @@ const DuolingoLessonPlayer: React.FC<{
     };
   }, [stopAllMedia]);
 
-  // Animate soundwave bars gently while listening TTS is playing
+  // Animate soundwave bars gently while listening audio is playing
   useEffect(() => {
     if (!isPlayingAudio) return;
     const id = window.setInterval(() => {
@@ -2076,7 +2251,76 @@ const DuolingoLessonPlayer: React.FC<{
     return () => window.clearInterval(id);
   }, [isPlayingAudio]);
 
-  // Reset per-step state whenever step changes
+  const playListeningDialogue = useCallback(
+    (
+      exercise: ListeningExercise,
+      rate: number,
+      opts?: { silentClick?: boolean },
+    ) => {
+      if (!opts?.silentClick) {
+        unlockJlptAudio();
+        playClick();
+      }
+      audioCancelRef.current.cancelled = true;
+      const token = { cancelled: false };
+      audioCancelRef.current = token;
+      stopAllJlptAudio();
+      setIsPlayingAudio(true);
+
+      const dialogueKeyText = `DIALOGUE:${exercise.id}`;
+      const run = async () => {
+        await ensureJlptPackLoaded(activePackId, 'jp');
+        if (token.cancelled) return;
+
+        if (isJlptClipLoaded('jp', dialogueKeyText, [activePackId])) {
+          playJlptJapanese(dialogueKeyText, {
+            packIds: [activePackId],
+            rate,
+            disableTtsFallback: true,
+            onEnd: () => {
+              if (!token.cancelled) setIsPlayingAudio(false);
+            },
+          });
+          return;
+        }
+
+        const lines = exercise.speakers || [];
+        if (lines.length === 0) {
+          if (!token.cancelled) setIsPlayingAudio(false);
+          return;
+        }
+
+        const playLine = (idx: number) => {
+          if (token.cancelled || idx >= lines.length) {
+            if (!token.cancelled) setIsPlayingAudio(false);
+            return;
+          }
+          const line = lines[idx];
+          if (isJlptClipLoaded('jp', line.line_ja, [activePackId])) {
+            playJlptJapanese(line.line_ja, {
+              packIds: [activePackId],
+              rate,
+              onEnd: () => {
+                if (token.cancelled) return;
+                window.setTimeout(() => playLine(idx + 1), 220);
+              },
+            });
+          } else {
+            const pitch = line.voice === 'male' ? 0.88 : 1.08;
+            speakJapaneseWithPitch(line.line_ja, rate, pitch, () => {
+              if (token.cancelled) return;
+              window.setTimeout(() => playLine(idx + 1), 220);
+            });
+          }
+        };
+        playLine(0);
+      };
+      void run();
+    },
+    [activePackId],
+  );
+
+  // Reset per-step state & run Auto-Explaining Real Teacher Choreography on step enter
   useEffect(() => {
     stopAllMedia();
     setFeedback(null);
@@ -2111,39 +2355,68 @@ const DuolingoLessonPlayer: React.FC<{
         accuracyPct,
         missed: missedRef.current,
       });
-    }
-  }, [stepIdx, step.kind]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const playListeningDialogue = (exercise: ListeningExercise, rate: number) => {
-    playClick();
-    audioCancelRef.current.cancelled = true;
-    const token = { cancelled: false };
-    audioCancelRef.current = token;
-    setIsPlayingAudio(true);
-
-    const lines = exercise.speakers || [];
-    if (lines.length === 0) {
-      setIsPlayingAudio(false);
       return;
     }
 
-    const playLine = (idx: number) => {
-      if (token.cancelled || idx >= lines.length) {
-        if (!token.cancelled) setIsPlayingAudio(false);
-        return;
-      }
-      const line = lines[idx];
-      const pitch = line.voice === 'male' ? 0.88 : 1.08;
-      speakJapaneseWithPitch(line.line_ja, rate, pitch, () => {
-        if (token.cancelled) return;
-        window.setTimeout(() => playLine(idx + 1), 220);
+    // Auto-Explaining Teacher Choreography (ONLY when teacherVoiceOn is ON)
+    if (!teacherVoiceRef.current) return;
+
+    if (step.kind === 'teach-vocab') {
+      playJlptSequence(
+        [
+          { lang: 'jp', text: step.token.surface, delayAfterMs: 260 },
+          { lang: 'my', text: step.token.my },
+        ],
+        packIds,
+      );
+    } else if (step.kind === 'teach-grammar') {
+      playJlptSequence(
+        [
+          {
+            lang: 'jp',
+            text: step.card.examples[0]?.ja || step.card.pattern,
+            delayAfterMs: 280,
+          },
+          { lang: 'my', text: step.card.meaning_my, delayAfterMs: 200 },
+          { lang: 'my', text: step.card.burmese_bridge_my },
+        ],
+        packIds,
+      );
+    } else if (step.kind === 'kanji-stroke') {
+      playJlptSequence(
+        [
+          { lang: 'jp', text: step.spec.char, delayAfterMs: 250 },
+          { lang: 'my', text: step.spec.mnemonic_my },
+        ],
+        ['kanji', activePackId],
+      );
+    } else if (step.kind === 'listening-quiz') {
+      playListeningDialogue(step.exercise, step.exercise.speed_hint || 1.0, {
+        silentClick: true,
       });
-    };
-    playLine(0);
-  };
+    } else if (step.kind === 'writing') {
+      playJlptSequence(
+        [
+          { lang: 'my', text: step.task.scenario_my, delayAfterMs: 240 },
+          { lang: 'jp', text: step.task.prompt_ja },
+        ],
+        packIds,
+      );
+    } else if (step.kind === 'speaking') {
+      playJlptSequence(
+        [
+          { lang: 'jp', text: step.turn.npc_ja, delayAfterMs: 260 },
+          { lang: 'my', text: step.turn.goal_my },
+        ],
+        packIds,
+      );
+    }
+  }, [stepIdx, step.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleSpeakingMic = () => {
+    unlockJlptAudio();
     playClick();
+    stopAllJlptAudio();
     if (voiceState === 'listening' || voiceState === 'starting') {
       voiceSessionRef.current?.stop();
       return;
@@ -2286,8 +2559,10 @@ const DuolingoLessonPlayer: React.FC<{
           ? 'မှန်ကန်ပါတယ်!'
           : `အဖြေမှန်: ${options[answerIdx] || ''}`,
         detailMy: explainMy,
+        burmeseAudioText: explainMy,
         secondaryJa: transcriptSnippet,
       });
+      scheduleTeacherBurmese(explainMy, packIds, 220);
       return;
     }
 
@@ -2346,10 +2621,21 @@ const DuolingoLessonPlayer: React.FC<{
           ? `ကောင်းမွန်ပါတယ် (${result.score}%)`
           : `ပြန်လည်ပြင်ဆင်ကြည့်ပါ (${result.score}%)`,
         detailMy: result.key_fix_my || result.feedback_my,
+        burmeseAudioText: step.task.model_my,
         secondaryJa: result.corrected_ja || step.task.model_answer_ja,
         scorePct: result.score,
         allowRetryInPlace: !result.passed,
       });
+      if (teacherVoiceRef.current && step.task.model_answer_ja) {
+        if (postCheckTimerRef.current !== null) {
+          window.clearTimeout(postCheckTimerRef.current);
+        }
+        postCheckTimerRef.current = window.setTimeout(() => {
+          postCheckTimerRef.current = null;
+          if (!teacherVoiceRef.current) return;
+          playJlptJapanese(step.task.model_answer_ja, { packIds });
+        }, 240);
+      }
       return;
     }
 
@@ -2418,10 +2704,21 @@ const DuolingoLessonPlayer: React.FC<{
           ? `ကောင်းမွန်စွာ ပြန်ဖြေနိုင်ပါတယ် (${result.score}%)`
           : `ထပ်မံပြောကြည့်ပါ (${result.score}%)`,
         detailMy: result.coaching_my || result.reply_my,
+        burmeseAudioText: step.turn.model_reply_my,
         secondaryJa: result.reply_ja || step.turn.model_reply_ja,
         scorePct: result.score,
         allowRetryInPlace: !result.passed_turn,
       });
+      if (teacherVoiceRef.current && step.turn.model_reply_ja) {
+        if (postCheckTimerRef.current !== null) {
+          window.clearTimeout(postCheckTimerRef.current);
+        }
+        postCheckTimerRef.current = window.setTimeout(() => {
+          postCheckTimerRef.current = null;
+          if (!teacherVoiceRef.current) return;
+          playJlptJapanese(step.turn.model_reply_ja, { packIds });
+        }, 240);
+      }
     }
   };
 
@@ -2449,6 +2746,8 @@ const DuolingoLessonPlayer: React.FC<{
             : `ခန်ဂျိလက်ရေး အောင်မြင်ပါတယ် (${summary.score}%)`
           : `ထပ်မံရေးဆွဲကြည့်ပါ (${summary.score}%)`,
         detailMy: summary.feedback_my,
+        burmeseAudioText:
+          step.kind === 'kanji-stroke' ? step.spec.mnemonic_my : undefined,
         scorePct: summary.score,
         allowRetryInPlace: !summary.passed,
       });
@@ -2500,13 +2799,17 @@ const DuolingoLessonPlayer: React.FC<{
   return (
     <div
       data-testid="jlpt-lesson-fullscreen"
+      data-audio-plays={audioState.playCount}
+      data-audio-last-lang={audioState.lastLang || ''}
+      data-audio-last-pack={audioState.lastPack || ''}
+      data-audio-speaking={audioState.isPlaying ? 'true' : 'false'}
       className="fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#12141A] studio-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`JLPT ${level} Unit ${unit.unit_number} Lesson`}
     >
-      {/* ZONE 1: MINIMAL TOP BAR — ONLY Exit + Animated Duolingo Progress Bar + Step Counter */}
-      <header className="h-12 sm:h-14 shrink-0 px-3.5 sm:px-6 flex items-center gap-3 max-w-[720px] w-full mx-auto">
+      {/* ZONE 1: MINIMAL TOP BAR — Exit + Progress Bar + Teacher Voice Toggle + Step Counter */}
+      <header className="h-12 sm:h-14 shrink-0 px-3 sm:px-6 flex items-center gap-2 sm:gap-3 max-w-[720px] w-full mx-auto">
         <button
           type="button"
           data-testid="jlpt-lesson-exit-btn"
@@ -2524,7 +2827,7 @@ const DuolingoLessonPlayer: React.FC<{
         {/* Thick Animated Duolingo Progress Bar */}
         <div
           data-testid="jlpt-lesson-progress"
-          className="flex-1 h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
+          className="flex-1 min-w-[64px] h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
           role="progressbar"
           aria-valuenow={progressPct}
           aria-valuemin={0}
@@ -2536,8 +2839,15 @@ const DuolingoLessonPlayer: React.FC<{
           />
         </div>
 
+        {/* Compact Burmese Teacher Voice Toggle (Default ON) */}
+        <TeacherVoiceToggleButton
+          teacherVoiceOn={teacherVoiceOn}
+          isSpeakingMy={audioState.isPlaying && audioState.activeLang === 'my'}
+          onToggle={onToggleTeacherVoice}
+        />
+
         {/* Tiny Step Counter Pill */}
-        <div className="px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] shrink-0 tabular-nums">
+        <div className="px-2 sm:px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] shrink-0 tabular-nums">
           {step.kind === 'celebration'
             ? 'DONE'
             : `${displayStepNum} / ${totalInteractiveSteps}`}
@@ -2593,18 +2903,38 @@ const DuolingoLessonPlayer: React.FC<{
               step.token.pitch !== primaryReading &&
               step.token.pitch !== step.token.surface,
           );
+          const isSpeakingJp =
+            audioState.isPlaying &&
+            audioState.activeLang === 'jp' &&
+            audioState.activeKey === audioKey(step.token.surface);
+          const isSpeakingMy =
+            audioState.isPlaying &&
+            audioState.activeLang === 'my' &&
+            audioState.activeKey === audioKey(step.token.my);
           return (
             <div className="w-full max-w-[480px] rounded-[26px] bg-[#1B1E27] border border-[#2E3342] p-5 sm:p-6 shadow-2xl flex flex-col items-center text-center gap-3">
               <div className="flex flex-col items-center gap-2">
-                <div
-                  className={`font-jp font-extrabold text-[#F5F2EC] leading-snug ${
+                <button
+                  type="button"
+                  data-testid="jlpt-vocab-surface-audio-btn"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptJapanese(step.token.surface, { packIds });
+                  }}
+                  className={`font-jp font-extrabold leading-snug rounded-2xl px-3 py-0.5 cursor-pointer transition ${
                     isShortKana
                       ? 'text-5xl sm:text-6xl'
                       : 'text-3xl sm:text-4xl'
+                  } ${
+                    isSpeakingJp
+                      ? 'text-[#7BF0CC] bg-[#28C295]/12 ring-1 ring-[#28C295]/50'
+                      : 'text-[#F5F2EC] hover:text-[#7BF0CC]'
                   }`}
+                  aria-label="Replay Japanese pronunciation"
                 >
                   {step.token.surface}
-                </div>
+                </button>
 
                 {/* Prominent Beginner Pronunciation Aid (Reading + Burmese Phonetics) */}
                 {primaryReading && (
@@ -2628,10 +2958,15 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    speakJapanese(step.token.surface, 0.9);
+                    playJlptJapanese(step.token.surface, { packIds, rate: 1.0 });
                   }}
-                  className="btn-tactile btn-neutral px-5 min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center gap-2 border border-[#28C295]/40 text-[#28C295]"
+                  className={`btn-tactile btn-neutral px-5 min-h-[44px] rounded-2xl text-xs font-bold inline-flex items-center gap-2 border transition ${
+                    isSpeakingJp
+                      ? 'border-[#4CE0B3] text-[#7BF0CC]'
+                      : 'border-[#28C295]/40 text-[#28C295]'
+                  }`}
                 >
                   <Volume2 className="w-4 h-4" strokeWidth={2.3} />
                   <span className="font-my-heading">အသံနားထောင်</span>
@@ -2639,8 +2974,12 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    speakJapanese(step.token.surface, 0.68);
+                    playJlptJapanese(step.token.surface, {
+                      packIds,
+                      rate: 0.72,
+                    });
                   }}
                   className="px-3.5 min-h-[44px] rounded-2xl bg-[#0D0F14] hover:bg-[#242836] border border-[#2E3342] text-xs font-bold font-latin text-[#A1A6B4] hover:text-[#F5F2EC] cursor-pointer transition"
                 >
@@ -2648,143 +2987,247 @@ const DuolingoLessonPlayer: React.FC<{
                 </button>
               </div>
 
-              <div className="w-full rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-4 py-3 space-y-1">
-                <div className="font-my-heading text-base sm:text-lg font-bold text-[#F5F2EC] leading-snug">
-                  {conciseText(step.token.my, 72)}
+              <button
+                type="button"
+                data-testid="jlpt-vocab-burmese-audio-btn"
+                onClick={() => {
+                  unlockJlptAudio();
+                  playClick();
+                  playJlptBurmese(step.token.my, { packIds });
+                }}
+                className={`w-full rounded-2xl bg-[#0D0F14] border px-4 py-3 flex items-center justify-between gap-2.5 cursor-pointer transition ${
+                  isSpeakingMy
+                    ? 'border-[#28C295] ring-1 ring-[#28C295]/45'
+                    : 'border-[#2E3342] hover:border-[#28C295]/50'
+                }`}
+                aria-label="Replay Burmese teacher explanation"
+              >
+                <div className="min-w-0 flex-1 space-y-1 text-center">
+                  <div className="font-my-heading text-base sm:text-lg font-bold text-[#F5F2EC] leading-snug">
+                    {conciseText(step.token.my, 72)}
+                  </div>
+                  <div className="font-latin text-xs text-[#A1A6B4] leading-snug">
+                    {conciseText(step.token.en, 56)}
+                  </div>
                 </div>
-                <div className="font-latin text-xs text-[#A1A6B4] leading-snug">
-                  {conciseText(step.token.en, 56)}
-                </div>
-              </div>
+                <span
+                  aria-hidden="true"
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition ${
+                    isSpeakingMy
+                      ? 'bg-[#28C295] text-[#081C15]'
+                      : 'bg-[#1B1E27] text-[#28C295]'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={2.3} />
+                </span>
+              </button>
             </div>
           );
         })()}
 
         {/* ==================== STEP A2: TEACH GRAMMAR ==================== */}
-        {step.kind === 'teach-grammar' && (
-          <div className="w-full max-w-[520px] rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-3.5 sm:p-5 shadow-2xl space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 space-y-0.5">
-                <h2 className="font-jp text-lg sm:text-xl font-extrabold text-[#F5F2EC] leading-snug">
-                  {conciseText(step.card.pattern, 56)}
-                </h2>
-                {step.card.reading &&
-                  step.card.reading !== step.card.pattern && (
-                    <div
-                      data-testid="jlpt-grammar-pronunciation"
-                      className="font-my-body text-xs sm:text-sm font-bold text-[#F0B44C] leading-snug"
+        {step.kind === 'teach-grammar' && (() => {
+          const activeGrammarNoteMy =
+            grammarNoteMode === 'bridge'
+              ? step.card.burmese_bridge_my
+              : step.card.l1_trap_warning_my;
+          const isSpeakingGrammarNote =
+            audioState.isPlaying &&
+            audioState.activeLang === 'my' &&
+            audioState.activeKey === audioKey(activeGrammarNoteMy);
+          const grammarPrimaryJa =
+            step.card.examples[0]?.ja || step.card.pattern;
+          const isSpeakingGrammarJa =
+            audioState.isPlaying &&
+            audioState.activeLang === 'jp' &&
+            audioState.activeKey === audioKey(grammarPrimaryJa);
+          return (
+            <div className="w-full max-w-[520px] rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-3.5 sm:p-5 shadow-2xl space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-0.5">
+                  <h2 className="font-jp text-lg sm:text-xl font-extrabold text-[#F5F2EC] leading-snug">
+                    {conciseText(step.card.pattern, 56)}
+                  </h2>
+                  {step.card.reading &&
+                    step.card.reading !== step.card.pattern && (
+                      <div
+                        data-testid="jlpt-grammar-pronunciation"
+                        className="font-my-body text-xs sm:text-sm font-bold text-[#F0B44C] leading-snug"
+                      >
+                        {conciseText(step.card.reading, 74)}
+                      </div>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockJlptAudio();
+                      playClick();
+                      playJlptBurmese(step.card.meaning_my, { packIds });
+                    }}
+                    className="text-left font-my-heading text-xs sm:text-sm font-bold text-[#28C295] hover:text-[#6EE7C8] leading-snug cursor-pointer transition"
+                  >
+                    {conciseText(step.card.meaning_my, 82)}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptJapanese(grammarPrimaryJa, { packIds });
+                  }}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition ${
+                    isSpeakingGrammarJa
+                      ? 'bg-[#28C295] text-[#081C15]'
+                      : 'bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C]'
+                  }`}
+                  aria-label="Play grammar example"
+                >
+                  <Volume2 className="w-4 h-4" strokeWidth={2.3} />
+                </button>
+              </div>
+
+              {/* Compact Single-Card Switch: Burmese Bridge vs Red L1 Trap (Zero Overflow!) */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0D0F14] border border-[#2E3342]">
+                  <button
+                    type="button"
+                    data-testid="jlpt-grammar-tab-bridge"
+                    onClick={() => {
+                      unlockJlptAudio();
+                      playClick();
+                      setGrammarNoteMode('bridge');
+                      if (teacherVoiceOn) {
+                        playJlptBurmese(step.card.burmese_bridge_my, {
+                          packIds,
+                        });
+                      }
+                    }}
+                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                      grammarNoteMode === 'bridge'
+                        ? 'bg-[#132A23] text-[#28C295] border border-[#28C295]/40'
+                        : 'text-[#A1A6B4] hover:text-[#F5F2EC]'
+                    }`}
+                  >
+                    <Lightbulb className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    <span className="font-my-heading truncate">မြန်မာရှင်းလင်းချက်</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="jlpt-grammar-tab-trap"
+                    onClick={() => {
+                      unlockJlptAudio();
+                      playClick();
+                      setGrammarNoteMode('trap');
+                      if (teacherVoiceOn) {
+                        playJlptBurmese(step.card.l1_trap_warning_my, {
+                          packIds,
+                        });
+                      }
+                    }}
+                    className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                      grammarNoteMode === 'trap'
+                        ? 'bg-[#2D151B] text-[#FF8F8C] border border-[#E5534B]/45'
+                        : 'text-[#A1A6B4] hover:text-[#F5F2EC]'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                    <span className="font-my-heading truncate">အမှားသတိပေးချက်</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="jlpt-grammar-burmese-audio-btn"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptBurmese(activeGrammarNoteMy, { packIds });
+                  }}
+                  className={`w-full text-left rounded-2xl px-3.5 py-2 border text-xs font-my-body leading-relaxed flex items-start justify-between gap-2 cursor-pointer transition ${
+                    grammarNoteMode === 'bridge'
+                      ? isSpeakingGrammarNote
+                        ? 'bg-[#132A23] border-[#4CE0B3] text-[#D7F5EA]'
+                        : 'bg-[#132A23]/75 border-[#28C295]/30 text-[#D7F5EA] hover:border-[#28C295]/60'
+                      : isSpeakingGrammarNote
+                        ? 'bg-[#2D151B] border-[#FF8F8C] text-[#FFD6D4]'
+                        : 'bg-[#2D151B]/80 border-[#E5534B]/35 text-[#FFD6D4] hover:border-[#E5534B]/65'
+                  }`}
+                  aria-label="Replay Burmese grammar note"
+                >
+                  <p className="min-w-0 flex-1">
+                    {conciseText(activeGrammarNoteMy, 136)}
+                  </p>
+                  <span
+                    aria-hidden="true"
+                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition ${
+                      isSpeakingGrammarNote
+                        ? 'bg-[#28C295] text-[#081C15]'
+                        : grammarNoteMode === 'bridge'
+                          ? 'bg-[#0D0F14]/70 text-[#28C295]'
+                          : 'bg-[#0D0F14]/70 text-[#FF8F8C]'
+                    }`}
+                  >
+                    <Volume2 className="w-3 h-3" strokeWidth={2.4} />
+                  </span>
+                </button>
+              </div>
+
+              {/* 1 Concise Workplace Example with Beginner Pronunciation */}
+              {step.card.examples[0] && (
+                <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-3.5 py-2 space-y-0.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockJlptAudio();
+                          playClick();
+                          playJlptJapanese(step.card.examples[0].ja, {
+                            packIds,
+                          });
+                        }}
+                        className="text-left font-jp text-sm font-bold text-[#F5F2EC] hover:text-[#7BF0CC] leading-snug cursor-pointer transition"
+                      >
+                        {conciseText(step.card.examples[0].ja, 64)}
+                      </button>
+                      {step.card.examples[0].reading &&
+                        step.card.examples[0].reading !==
+                          step.card.examples[0].ja && (
+                          <div className="font-my-body text-[11px] font-semibold text-[#F0B44C] leading-snug">
+                            {conciseText(step.card.examples[0].reading, 74)}
+                          </div>
+                        )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unlockJlptAudio();
+                        playClick();
+                        playJlptJapanese(step.card.examples[0].ja, { packIds });
+                      }}
+                      className="w-7 h-7 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#28C295] flex items-center justify-center shrink-0 cursor-pointer transition"
+                      aria-label="Play example sentence"
                     >
-                      {conciseText(step.card.reading, 74)}
-                    </div>
-                  )}
-                <p className="font-my-heading text-xs sm:text-sm font-bold text-[#28C295] leading-snug">
-                  {conciseText(step.card.meaning_my, 82)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  speakJapanese(
-                    step.card.examples[0]?.ja || step.card.pattern,
-                    0.88,
-                  );
-                }}
-                className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
-                aria-label="Play grammar example"
-              >
-                <Volume2 className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </div>
-
-            {/* Compact Single-Card Switch: Burmese Bridge vs Red L1 Trap (Zero Overflow!) */}
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0D0F14] border border-[#2E3342]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    setGrammarNoteMode('bridge');
-                  }}
-                  className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                    grammarNoteMode === 'bridge'
-                      ? 'bg-[#132A23] text-[#28C295] border border-[#28C295]/40'
-                      : 'text-[#A1A6B4] hover:text-[#F5F2EC]'
-                  }`}
-                >
-                  <Lightbulb className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  <span className="font-my-heading truncate">မြန်မာရှင်းလင်းချက်</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    setGrammarNoteMode('trap');
-                  }}
-                  className={`h-8 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                    grammarNoteMode === 'trap'
-                      ? 'bg-[#2D151B] text-[#FF8F8C] border border-[#E5534B]/45'
-                      : 'text-[#A1A6B4] hover:text-[#F5F2EC]'
-                  }`}
-                >
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
-                  <span className="font-my-heading truncate">အမှားသတိပေးချက်</span>
-                </button>
-              </div>
-
-              <div
-                className={`rounded-2xl px-3.5 py-2 border text-xs font-my-body leading-relaxed ${
-                  grammarNoteMode === 'bridge'
-                    ? 'bg-[#132A23]/75 border-[#28C295]/30 text-[#D7F5EA]'
-                    : 'bg-[#2D151B]/80 border-[#E5534B]/35 text-[#FFD6D4]'
-                }`}
-              >
-                <p>
-                  {conciseText(
-                    grammarNoteMode === 'bridge'
-                      ? step.card.burmese_bridge_my
-                      : step.card.l1_trap_warning_my,
-                    136,
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {/* 1 Concise Workplace Example with Beginner Pronunciation */}
-            {step.card.examples[0] && (
-              <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] px-3.5 py-2 space-y-0.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="font-jp text-sm font-bold text-[#F5F2EC] leading-snug">
-                      {conciseText(step.card.examples[0].ja, 64)}
-                    </div>
-                    {step.card.examples[0].reading &&
-                      step.card.examples[0].reading !==
-                        step.card.examples[0].ja && (
-                        <div className="font-my-body text-[11px] font-semibold text-[#F0B44C] leading-snug">
-                          {conciseText(step.card.examples[0].reading, 74)}
-                        </div>
-                      )}
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(step.card.examples[0].ja, 0.88);
+                      playJlptBurmese(step.card.examples[0].my, { packIds });
                     }}
-                    className="w-7 h-7 rounded-full bg-[#242836] text-[#28C295] flex items-center justify-center shrink-0 cursor-pointer"
-                    aria-label="Play example sentence"
+                    className="text-left font-my-body text-xs text-[#A1A6B4] hover:text-[#F5F2EC] leading-snug cursor-pointer transition"
                   >
-                    <Volume2 className="w-3.5 h-3.5" />
+                    {conciseText(step.card.examples[0].my, 76)}
                   </button>
                 </div>
-                <div className="font-my-body text-xs text-[#A1A6B4] leading-snug">
-                  {conciseText(step.card.examples[0].my, 76)}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          );
+        })()}
 
         {/* ==================== STEP B: KANA / KANJI STROKE CANVAS ==================== */}
         {step.kind === 'kanji-stroke' && (
@@ -2808,8 +3251,11 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    speakJapanese(step.spec.char, 0.8);
+                    playJlptJapanese(step.spec.char, {
+                      packIds: ['kanji', activePackId],
+                    });
                   }}
                   className="h-8 px-2.5 rounded-xl bg-[#242836] hover:bg-[#2E3342] border border-[#28C295]/35 text-[#28C295] text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
                   aria-label="Speak kana sound"
@@ -2822,6 +3268,7 @@ const DuolingoLessonPlayer: React.FC<{
             <JlptStrokeCanvas
               key={step.id}
               spec={step.spec}
+              activePackId={activePackId}
               compact
               hideGradeButton
               alreadyPassed={Boolean(
@@ -2875,8 +3322,17 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    setShowPassageMy((v) => !v);
+                    setShowPassageMy((v) => {
+                      const next = !v;
+                      if (next && teacherVoiceOn) {
+                        playJlptBurmese(step.translationMy, { packIds });
+                      } else if (!next) {
+                        stopAllJlptAudio();
+                      }
+                      return next;
+                    });
                   }}
                   className={`h-8 px-2.5 rounded-xl text-[11px] font-bold font-my-heading cursor-pointer transition border ${
                     showPassageMy
@@ -2889,8 +3345,18 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    speakJapanese(step.fullTextJa, 0.9);
+                    if (showPassageMy) {
+                      playJlptBurmese(step.translationMy, { packIds });
+                    } else {
+                      playJlptJapanese(
+                        step.totalPages === 1
+                          ? step.unitTextJa
+                          : step.fullTextJa,
+                        { packIds },
+                      );
+                    }
                   }}
                   className="w-8 h-8 rounded-xl bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center cursor-pointer transition"
                   aria-label="Read passage aloud"
@@ -2903,9 +3369,17 @@ const DuolingoLessonPlayer: React.FC<{
             {/* Scannable Tap-Any-Word Passage Card */}
             <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] p-3.5 sm:p-4 min-h-[132px] flex items-center">
               {showPassageMy ? (
-                <p className="font-my-body text-xs sm:text-sm text-[#F5F2EC] leading-relaxed">
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptBurmese(step.translationMy, { packIds });
+                  }}
+                  className="text-left font-my-body text-xs sm:text-sm text-[#F5F2EC] hover:text-[#7BF0CC] leading-relaxed cursor-pointer transition"
+                >
                   {conciseText(step.translationMy, 220)}
-                </p>
+                </button>
               ) : (
                 <p
                   className={`font-jp text-[#F5F2EC] ${
@@ -2915,7 +3389,9 @@ const DuolingoLessonPlayer: React.FC<{
                   }`}
                 >
                   {step.tokens.map((tok, i) => {
-                    const interactive = Boolean(tok.reading || tok.my);
+                    const interactive = Boolean(
+                      tok.reading || tok.my || hasJapaneseText(tok.surface),
+                    );
                     const isSelected = tappedToken === tok;
                     if (!interactive) {
                       return (
@@ -2928,10 +3404,12 @@ const DuolingoLessonPlayer: React.FC<{
                       <button
                         key={i}
                         type="button"
+                        data-testid="jlpt-reading-word-btn"
                         onClick={() => {
+                          unlockJlptAudio();
                           playClick();
                           setTappedToken(tok);
-                          speakJapanese(tok.surface, 0.88);
+                          playJlptJapanese(tok.surface, { packIds });
                         }}
                         className={`inline rounded px-0.5 transition cursor-pointer ${
                           isSelected
@@ -2973,18 +3451,40 @@ const DuolingoLessonPlayer: React.FC<{
                       {conciseText(tappedToken.my || '', 34)}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => speakJapanese(tappedToken.surface, 0.85)}
-                    className="w-7 h-7 rounded-full bg-[#1B1E27] text-[#28C295] flex items-center justify-center shrink-0 cursor-pointer"
-                    aria-label="Speak tapped word"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unlockJlptAudio();
+                        playClick();
+                        playJlptJapanese(tappedToken.surface, { packIds });
+                      }}
+                      className="w-7 h-7 rounded-full bg-[#1B1E27] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+                      aria-label="Speak tapped Japanese word"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
+                    {tappedToken.my && (
+                      <button
+                        type="button"
+                        data-testid="jlpt-reading-tooltip-my-audio-btn"
+                        onClick={() => {
+                          unlockJlptAudio();
+                          playClick();
+                          playJlptBurmese(tappedToken.my!, { packIds });
+                        }}
+                        className="h-7 px-2 rounded-full bg-[#132A23] hover:bg-[#193B30] border border-[#28C295]/40 text-[#6EE7C8] text-[10px] font-bold font-my-heading inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                        aria-label="Speak Burmese word meaning"
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        <span>မြန်မာ</span>
+                      </button>
+                    )}
+                  </div>
                 </>
               ) : (
                 <div className="w-full text-center font-my-body text-[11px] text-[#A1A6B4] leading-snug">
-                  အောက်မျဉ်းပါ စကားလုံးကို နှိပ်၍ အဓိပ္ပာယ်ကြည့်ပါ
+                  အောက်မျဉ်းပါ စကားလုံးကို နှိပ်၍ အသံနှင့် အဓိပ္ပာယ်ကြည့်ပါ
                 </div>
               )}
             </div>
@@ -3015,10 +3515,11 @@ const DuolingoLessonPlayer: React.FC<{
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(step.question.q_ja, 0.9);
+                      playJlptJapanese(step.question.q_ja, { packIds });
                     }}
-                    className="w-8 h-8 rounded-full bg-[#242836] text-[#F0B44C] flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center cursor-pointer transition"
                     aria-label="Play question audio"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
@@ -3055,8 +3556,12 @@ const DuolingoLessonPlayer: React.FC<{
                     disabled={Boolean(feedback)}
                     data-state={tileState === 'idle' ? undefined : tileState}
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
                       setSelectedChoice(idx);
+                      if (hasJapaneseText(opt)) {
+                        playJlptJapanese(opt, { packIds });
+                      }
                     }}
                     className="choice-tile !min-h-[48px] px-3.5 py-2 flex items-center gap-3 text-left"
                   >
@@ -3171,8 +3676,12 @@ const DuolingoLessonPlayer: React.FC<{
                     disabled={Boolean(feedback)}
                     data-state={tileState === 'idle' ? undefined : tileState}
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
                       setSelectedChoice(idx);
+                      if (hasJapaneseText(opt)) {
+                        playJlptJapanese(opt, { packIds });
+                      }
                     }}
                     className="choice-tile !min-h-[46px] px-3.5 py-2 flex items-center gap-3 text-left"
                   >
@@ -3202,13 +3711,37 @@ const DuolingoLessonPlayer: React.FC<{
         {/* ==================== STEP E: WORK-WRITING MICRO-CARD ==================== */}
         {step.kind === 'writing' && (
           <div className="w-full max-w-[520px] rounded-[24px] bg-[#1B1E27] border border-[#2E3342] p-4 sm:p-5 shadow-2xl space-y-3">
-            <div className="space-y-1">
-              <p className="font-my-heading text-sm font-bold text-[#F5F2EC] leading-snug">
-                {conciseText(step.task.scenario_my, 112)}
-              </p>
-              <p className="font-jp text-xs text-[#F0B44C] leading-snug">
-                {conciseText(step.task.prompt_ja, 68)}
-              </p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 space-y-1">
+                <p className="font-my-heading text-sm font-bold text-[#F5F2EC] leading-snug">
+                  {conciseText(step.task.scenario_my, 112)}
+                </p>
+                <p className="font-jp text-xs text-[#F0B44C] leading-snug">
+                  {conciseText(step.task.prompt_ja, 68)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockJlptAudio();
+                  playClick();
+                  playJlptSequence(
+                    [
+                      {
+                        lang: 'my',
+                        text: step.task.scenario_my,
+                        delayAfterMs: 240,
+                      },
+                      { lang: 'jp', text: step.task.prompt_ja },
+                    ],
+                    packIds,
+                  );
+                }}
+                className="w-8 h-8 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+                aria-label="Replay writing task instructions"
+              >
+                <Volume2 className="w-3.5 h-3.5" strokeWidth={2.3} />
+              </button>
             </div>
 
             {/* Tap-to-Insert Japanese Hint Chips */}
@@ -3289,8 +3822,9 @@ const DuolingoLessonPlayer: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
+                    unlockJlptAudio();
                     playClick();
-                    speakJapanese(step.turn.npc_ja, 0.88);
+                    playJlptJapanese(step.turn.npc_ja, { packIds });
                   }}
                   className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
                   aria-label="Replay Sensei audio"
@@ -3298,9 +3832,17 @@ const DuolingoLessonPlayer: React.FC<{
                   <Volume2 className="w-4 h-4" strokeWidth={2.3} />
                 </button>
               </div>
-              <p className="font-my-body text-xs text-[#28C295] leading-snug">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockJlptAudio();
+                  playClick();
+                  playJlptBurmese(step.turn.goal_my, { packIds });
+                }}
+                className="text-left font-my-body text-xs text-[#28C295] hover:text-[#6EE7C8] leading-snug cursor-pointer transition"
+              >
                 {conciseText(step.turn.goal_my, 88)}
-              </p>
+              </button>
             </div>
 
             {/* Big Glowing Centered Tap-to-Speak OR Compact Inline Text Fallback */}
@@ -3544,7 +4086,7 @@ const DuolingoLessonPlayer: React.FC<{
                   strokeWidth={2.5}
                 />
               )}
-              <div className="min-w-0 space-y-0.5">
+              <div className="flex-1 min-w-0 space-y-0.5">
                 <div
                   className={`font-my-heading text-sm font-bold leading-snug ${
                     feedback.status === 'correct'
@@ -3563,6 +4105,29 @@ const DuolingoLessonPlayer: React.FC<{
                   </p>
                 )}
               </div>
+              {feedback.burmeseAudioText && (
+                <button
+                  type="button"
+                  data-testid="jlpt-feedback-audio-btn"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptBurmese(feedback.burmeseAudioText!, { packIds });
+                  }}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition border ${
+                    audioState.isPlaying &&
+                    audioState.activeLang === 'my' &&
+                    audioState.activeKey === audioKey(feedback.burmeseAudioText)
+                      ? 'bg-[#28C295] border-[#6EE7C8] text-[#081C15]'
+                      : feedback.status === 'correct'
+                        ? 'bg-[#0D211B] hover:bg-[#193B30] border-[#28C295]/45 text-[#6EE7C8]'
+                        : 'bg-[#220E13] hover:bg-[#3A171F] border-[#E5534B]/45 text-[#FFD6D4]'
+                  }`}
+                  aria-label="Replay Burmese teacher explanation"
+                >
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={2.4} />
+                </button>
+              )}
             </div>
           )}
 
@@ -3672,6 +4237,8 @@ const DuolingoMockExamPlayer: React.FC<{
   level: JlptLevel;
   questions: TimedMockQuestion[];
   passScore: number;
+  teacherVoiceOn: boolean;
+  onToggleTeacherVoice: () => void;
   onExit: () => void;
   onBackToPath: () => void;
   onFinished: (
@@ -3680,7 +4247,35 @@ const DuolingoMockExamPlayer: React.FC<{
     passed: boolean,
     missed: JlptMistakeItem[],
   ) => void;
-}> = ({ level, questions, passScore, onExit, onBackToPath, onFinished }) => {
+}> = ({
+  level,
+  questions,
+  passScore,
+  teacherVoiceOn,
+  onToggleTeacherVoice,
+  onExit,
+  onBackToPath,
+  onFinished,
+}) => {
+  const mockPackId = useMemo(() => getUnitPackId(level, 'mock'), [level]);
+  const packIds = useMemo(() => [mockPackId], [mockPackId]);
+  const audioState = useJlptAudioState();
+  const teacherVoiceRef = useRef(teacherVoiceOn);
+  teacherVoiceRef.current = teacherVoiceOn;
+  const postCheckTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void preloadJlptAudioPack(mockPackId);
+  }, [mockPackId]);
+
+  const clearMockAudio = useCallback(() => {
+    if (postCheckTimerRef.current !== null) {
+      window.clearTimeout(postCheckTimerRef.current);
+      postCheckTimerRef.current = null;
+    }
+    stopAllJlptAudio();
+  }, []);
+
   const [qIdx, setQIdx] = useState(0);
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Record<string, number>>({});
@@ -3706,7 +4301,7 @@ const DuolingoMockExamPlayer: React.FC<{
     (finalMap: Record<string, number>) => {
       if (finishedRef.current) return;
       finishedRef.current = true;
-      stopSpeaking();
+      clearMockAudio();
 
       const buckets = {
         language: { correct: 0, total: 0 },
@@ -3759,7 +4354,7 @@ const DuolingoMockExamPlayer: React.FC<{
       });
       onFinished(totalScore, sections, passed, missed);
     },
-    [onFinished, passScore, questions],
+    [clearMockAudio, onFinished, passScore, questions],
   );
 
   useEffect(() => {
@@ -3783,13 +4378,20 @@ const DuolingoMockExamPlayer: React.FC<{
   }, [finalize, remainingSec, result]);
 
   useEffect(() => {
-    return () => stopSpeaking();
-  }, []);
+    return () => clearMockAudio();
+  }, [clearMockAudio]);
 
   const currentQ = questions[Math.min(qIdx, Math.max(0, questions.length - 1))];
   const progressPct = result
     ? 100
     : Math.max(4, Math.round((qIdx / Math.max(1, questions.length)) * 100));
+
+  // Auto-play listening audio prompt when advancing to a listening mock item
+  useEffect(() => {
+    clearMockAudio();
+    if (result || !currentQ?.audio_ja || !teacherVoiceRef.current) return;
+    playJlptJapanese(currentQ.audio_ja, { packIds, rate: 1.0 });
+  }, [qIdx, currentQ?.id, result, clearMockAudio, packIds]);
 
   const handleCheck = () => {
     if (!currentQ || selectedChoice === null) return;
@@ -3803,11 +4405,21 @@ const DuolingoMockExamPlayer: React.FC<{
       explainMy: currentQ.explain_my,
       answerText: currentQ.options[currentQ.answer_idx] || '',
     });
+    if (teacherVoiceRef.current && currentQ.explain_my) {
+      if (postCheckTimerRef.current !== null) {
+        window.clearTimeout(postCheckTimerRef.current);
+      }
+      postCheckTimerRef.current = window.setTimeout(() => {
+        postCheckTimerRef.current = null;
+        if (!teacherVoiceRef.current) return;
+        playJlptBurmese(currentQ.explain_my, { packIds });
+      }, 220);
+    }
   };
 
   const handleContinue = () => {
     playClick();
-    stopSpeaking();
+    clearMockAudio();
     if (!currentQ) return;
     const nextMap =
       selectedChoice !== null
@@ -3825,19 +4437,23 @@ const DuolingoMockExamPlayer: React.FC<{
   return (
     <div
       data-testid="jlpt-lesson-fullscreen"
+      data-audio-plays={audioState.playCount}
+      data-audio-last-lang={audioState.lastLang || ''}
+      data-audio-last-pack={audioState.lastPack || ''}
+      data-audio-speaking={audioState.isPlaying ? 'true' : 'false'}
       className="fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#12141A] studio-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`JLPT ${level} Timed Mock Exam`}
     >
       {/* Minimal Top Bar */}
-      <header className="h-12 sm:h-14 shrink-0 px-3.5 sm:px-6 flex items-center gap-3 max-w-[720px] w-full mx-auto">
+      <header className="h-12 sm:h-14 shrink-0 px-3 sm:px-6 flex items-center gap-2 sm:gap-3 max-w-[720px] w-full mx-auto">
         <button
           type="button"
           data-testid="jlpt-lesson-exit-btn"
           onClick={() => {
             playClick();
-            stopSpeaking();
+            clearMockAudio();
             onExit();
           }}
           className="w-9 h-9 rounded-full bg-[#1B1E27] hover:bg-[#242836] border border-[#2E3342] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer transition"
@@ -3848,7 +4464,7 @@ const DuolingoMockExamPlayer: React.FC<{
 
         <div
           data-testid="jlpt-lesson-progress"
-          className="flex-1 h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
+          className="flex-1 min-w-[48px] h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
         >
           <div
             className="h-full rounded-full bg-gradient-to-r from-[#F0B44C] to-[#28C295] progress-sheen transition-all duration-300"
@@ -3856,7 +4472,13 @@ const DuolingoMockExamPlayer: React.FC<{
           />
         </div>
 
-        <div className="px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] inline-flex items-center gap-1.5 shrink-0 tabular-nums">
+        <TeacherVoiceToggleButton
+          teacherVoiceOn={teacherVoiceOn}
+          isSpeakingMy={audioState.isPlaying && audioState.activeLang === 'my'}
+          onToggle={onToggleTeacherVoice}
+        />
+
+        <div className="px-2 sm:px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] inline-flex items-center gap-1 shrink-0 tabular-nums">
           {result ? (
             <span>DONE</span>
           ) : (
@@ -3966,8 +4588,12 @@ const DuolingoMockExamPlayer: React.FC<{
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(currentQ.audio_ja!, 0.92);
+                      playJlptJapanese(currentQ.audio_ja!, {
+                        packIds,
+                        rate: 1.0,
+                      });
                     }}
                     className="btn-tactile btn-neutral px-4 min-h-[40px] rounded-xl text-xs font-bold text-[#28C295] inline-flex items-center gap-1.5"
                   >
@@ -3977,8 +4603,12 @@ const DuolingoMockExamPlayer: React.FC<{
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(currentQ.audio_ja!, 0.75);
+                      playJlptJapanese(currentQ.audio_ja!, {
+                        packIds,
+                        rate: 0.72,
+                      });
                     }}
                     className="h-10 px-3 rounded-xl bg-[#0D0F14] border border-[#2E3342] text-xs font-bold font-latin text-[#F0B44C] cursor-pointer"
                   >
@@ -3986,9 +4616,23 @@ const DuolingoMockExamPlayer: React.FC<{
                   </button>
                 </div>
               )}
-              <p className="font-jp text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
-                {conciseText(currentQ.q_ja, 125)}
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-jp text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
+                  {conciseText(currentQ.q_ja, 125)}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptJapanese(currentQ.q_ja, { packIds });
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+                  aria-label="Play mock question audio"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <p className="font-my-body text-xs text-[#A1A6B4] leading-snug">
                 {conciseText(currentQ.q_my, 90)}
               </p>
@@ -4013,8 +4657,12 @@ const DuolingoMockExamPlayer: React.FC<{
                     disabled={Boolean(feedback)}
                     data-state={tileState === 'idle' ? undefined : tileState}
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
                       setSelectedChoice(idx);
+                      if (hasJapaneseText(opt)) {
+                        playJlptJapanese(opt, { packIds });
+                      }
                     }}
                     className="choice-tile !min-h-[46px] px-3.5 py-2 flex items-center gap-3 text-left"
                   >
@@ -4066,7 +4714,7 @@ const DuolingoMockExamPlayer: React.FC<{
                   strokeWidth={2.5}
                 />
               )}
-              <div className="min-w-0">
+              <div className="flex-1 min-w-0">
                 <div
                   className={`font-my-heading text-sm font-bold leading-snug ${
                     feedback.correct ? 'text-[#6EE7C8]' : 'text-[#FFD6D4]'
@@ -4083,6 +4731,29 @@ const DuolingoMockExamPlayer: React.FC<{
                   {conciseText(feedback.explainMy, 110)}
                 </p>
               </div>
+              {feedback.explainMy && (
+                <button
+                  type="button"
+                  data-testid="jlpt-feedback-audio-btn"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptBurmese(feedback.explainMy, { packIds });
+                  }}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition border ${
+                    audioState.isPlaying &&
+                    audioState.activeLang === 'my' &&
+                    audioState.activeKey === audioKey(feedback.explainMy)
+                      ? 'bg-[#28C295] border-[#6EE7C8] text-[#081C15]'
+                      : feedback.correct
+                        ? 'bg-[#0D211B] hover:bg-[#193B30] border-[#28C295]/45 text-[#6EE7C8]'
+                        : 'bg-[#220E13] hover:bg-[#3A171F] border-[#E5534B]/45 text-[#FFD6D4]'
+                  }`}
+                  aria-label="Replay Burmese teacher explanation"
+                >
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={2.4} />
+                </button>
+              )}
             </div>
           )}
 
@@ -4134,9 +4805,34 @@ const DuolingoMockExamPlayer: React.FC<{
 // =============================================================================
 
 const DuolingoPlacementPlayer: React.FC<{
+  teacherVoiceOn: boolean;
+  onToggleTeacherVoice: () => void;
   onExit: () => void;
   onStartRecommendedLevel: (level: JlptLevel) => void;
-}> = ({ onExit, onStartRecommendedLevel }) => {
+}> = ({
+  teacherVoiceOn,
+  onToggleTeacherVoice,
+  onExit,
+  onStartRecommendedLevel,
+}) => {
+  const packIds = useMemo(() => ['placement'], []);
+  const audioState = useJlptAudioState();
+  const teacherVoiceRef = useRef(teacherVoiceOn);
+  teacherVoiceRef.current = teacherVoiceOn;
+  const postCheckTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    void preloadJlptAudioPack('placement');
+  }, []);
+
+  const clearPlacementAudio = useCallback(() => {
+    if (postCheckTimerRef.current !== null) {
+      window.clearTimeout(postCheckTimerRef.current);
+      postCheckTimerRef.current = null;
+    }
+    stopAllJlptAudio();
+  }, []);
+
   const questions: PlacementQuestion[] = PLACEMENT_TEST_QUESTIONS;
   const [qIdx, setQIdx] = useState(0);
   const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
@@ -4150,13 +4846,19 @@ const DuolingoPlacementPlayer: React.FC<{
     useState<PlacementEvaluationResult | null>(null);
 
   useEffect(() => {
-    return () => stopSpeaking();
-  }, []);
+    return () => clearPlacementAudio();
+  }, [clearPlacementAudio]);
 
   const currentQ = questions[Math.min(qIdx, questions.length - 1)];
   const progressPct = evaluation
     ? 100
     : Math.max(4, Math.round((qIdx / Math.max(1, questions.length)) * 100));
+
+  useEffect(() => {
+    clearPlacementAudio();
+    if (evaluation || !currentQ?.audio_ja || !teacherVoiceRef.current) return;
+    playJlptJapanese(currentQ.audio_ja, { packIds, rate: 1.0 });
+  }, [qIdx, currentQ?.id, evaluation, clearPlacementAudio, packIds]);
 
   const handleCheck = () => {
     if (!currentQ || selectedChoice === null) return;
@@ -4170,11 +4872,21 @@ const DuolingoPlacementPlayer: React.FC<{
       explainMy: currentQ.explain_my,
       answerText: currentQ.options[currentQ.answer_idx] || '',
     });
+    if (teacherVoiceRef.current && currentQ.explain_my) {
+      if (postCheckTimerRef.current !== null) {
+        window.clearTimeout(postCheckTimerRef.current);
+      }
+      postCheckTimerRef.current = window.setTimeout(() => {
+        postCheckTimerRef.current = null;
+        if (!teacherVoiceRef.current) return;
+        playJlptBurmese(currentQ.explain_my, { packIds });
+      }, 220);
+    }
   };
 
   const handleContinue = () => {
     playClick();
-    stopSpeaking();
+    clearPlacementAudio();
     const nextMap =
       currentQ && selectedChoice !== null
         ? { ...answers, [currentQ.id]: selectedChoice }
@@ -4192,19 +4904,23 @@ const DuolingoPlacementPlayer: React.FC<{
   return (
     <div
       data-testid="jlpt-lesson-fullscreen"
+      data-audio-plays={audioState.playCount}
+      data-audio-last-lang={audioState.lastLang || ''}
+      data-audio-last-pack={audioState.lastPack || ''}
+      data-audio-speaking={audioState.isPlaying ? 'true' : 'false'}
       className="fixed inset-0 z-50 h-[100dvh] w-screen overflow-hidden flex flex-col bg-[#12141A] studio-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="JLPT Placement Test"
     >
       {/* Minimal Top Bar */}
-      <header className="h-12 sm:h-14 shrink-0 px-3.5 sm:px-6 flex items-center gap-3 max-w-[720px] w-full mx-auto">
+      <header className="h-12 sm:h-14 shrink-0 px-3 sm:px-6 flex items-center gap-2 sm:gap-3 max-w-[720px] w-full mx-auto">
         <button
           type="button"
           data-testid="jlpt-lesson-exit-btn"
           onClick={() => {
             playClick();
-            stopSpeaking();
+            clearPlacementAudio();
             onExit();
           }}
           className="w-9 h-9 rounded-full bg-[#1B1E27] hover:bg-[#242836] border border-[#2E3342] text-[#A1A6B4] hover:text-[#F5F2EC] flex items-center justify-center shrink-0 cursor-pointer transition"
@@ -4215,7 +4931,7 @@ const DuolingoPlacementPlayer: React.FC<{
 
         <div
           data-testid="jlpt-lesson-progress"
-          className="flex-1 h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
+          className="flex-1 min-w-[64px] h-3.5 rounded-full bg-[#242836] border border-[#2E3342] overflow-hidden p-0.5"
         >
           <div
             className="h-full rounded-full bg-gradient-to-r from-[#28C295] to-[#F0B44C] progress-sheen transition-all duration-300"
@@ -4223,7 +4939,13 @@ const DuolingoPlacementPlayer: React.FC<{
           />
         </div>
 
-        <div className="px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] shrink-0 tabular-nums">
+        <TeacherVoiceToggleButton
+          teacherVoiceOn={teacherVoiceOn}
+          isSpeakingMy={audioState.isPlaying && audioState.activeLang === 'my'}
+          onToggle={onToggleTeacherVoice}
+        />
+
+        <div className="px-2 sm:px-2.5 py-1 rounded-full bg-[#1B1E27] border border-[#2E3342] text-[11px] font-extrabold font-latin text-[#F5F2EC] shrink-0 tabular-nums">
           {evaluation ? 'DONE' : `${qIdx + 1} / ${questions.length}`}
         </div>
       </header>
@@ -4300,8 +5022,12 @@ const DuolingoPlacementPlayer: React.FC<{
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(currentQ.audio_ja!, 0.9);
+                      playJlptJapanese(currentQ.audio_ja!, {
+                        packIds,
+                        rate: 1.0,
+                      });
                     }}
                     className="btn-tactile btn-neutral px-4 min-h-[40px] rounded-xl text-xs font-bold text-[#28C295] inline-flex items-center gap-1.5"
                   >
@@ -4311,8 +5037,12 @@ const DuolingoPlacementPlayer: React.FC<{
                   <button
                     type="button"
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
-                      speakJapanese(currentQ.audio_ja!, 0.72);
+                      playJlptJapanese(currentQ.audio_ja!, {
+                        packIds,
+                        rate: 0.72,
+                      });
                     }}
                     className="h-10 px-3 rounded-xl bg-[#0D0F14] border border-[#2E3342] text-xs font-bold font-latin text-[#F0B44C] cursor-pointer"
                   >
@@ -4320,9 +5050,23 @@ const DuolingoPlacementPlayer: React.FC<{
                   </button>
                 </div>
               )}
-              <p className="font-jp text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
-                {conciseText(currentQ.q_ja, 125)}
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-jp text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
+                  {conciseText(currentQ.q_ja, 125)}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptJapanese(currentQ.q_ja, { packIds });
+                  }}
+                  className="w-8 h-8 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+                  aria-label="Play placement question audio"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <p className="font-my-body text-xs text-[#A1A6B4] leading-snug">
                 {conciseText(currentQ.q_my, 90)}
               </p>
@@ -4347,8 +5091,12 @@ const DuolingoPlacementPlayer: React.FC<{
                     disabled={Boolean(feedback)}
                     data-state={tileState === 'idle' ? undefined : tileState}
                     onClick={() => {
+                      unlockJlptAudio();
                       playClick();
                       setSelectedChoice(idx);
+                      if (hasJapaneseText(opt)) {
+                        playJlptJapanese(opt, { packIds });
+                      }
                     }}
                     className="choice-tile !min-h-[46px] px-3.5 py-2 flex items-center gap-3 text-left"
                   >
@@ -4400,7 +5148,7 @@ const DuolingoPlacementPlayer: React.FC<{
                   strokeWidth={2.5}
                 />
               )}
-              <div className="min-w-0">
+              <div className="flex-1 min-w-0">
                 <div
                   className={`font-my-heading text-sm font-bold leading-snug ${
                     feedback.correct ? 'text-[#6EE7C8]' : 'text-[#FFD6D4]'
@@ -4417,6 +5165,29 @@ const DuolingoPlacementPlayer: React.FC<{
                   {conciseText(feedback.explainMy, 110)}
                 </p>
               </div>
+              {feedback.explainMy && (
+                <button
+                  type="button"
+                  data-testid="jlpt-feedback-audio-btn"
+                  onClick={() => {
+                    unlockJlptAudio();
+                    playClick();
+                    playJlptBurmese(feedback.explainMy, { packIds });
+                  }}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition border ${
+                    audioState.isPlaying &&
+                    audioState.activeLang === 'my' &&
+                    audioState.activeKey === audioKey(feedback.explainMy)
+                      ? 'bg-[#28C295] border-[#6EE7C8] text-[#081C15]'
+                      : feedback.correct
+                        ? 'bg-[#0D211B] hover:bg-[#193B30] border-[#28C295]/45 text-[#6EE7C8]'
+                        : 'bg-[#220E13] hover:bg-[#3A171F] border-[#E5534B]/45 text-[#FFD6D4]'
+                  }`}
+                  aria-label="Replay Burmese teacher explanation"
+                >
+                  <Volume2 className="w-3.5 h-3.5" strokeWidth={2.4} />
+                </button>
+              )}
             </div>
           )}
 

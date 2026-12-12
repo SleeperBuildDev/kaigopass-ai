@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kaigopass-pwa-v18';
+const CACHE_NAME = 'kaigopass-pwa-v19';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -69,6 +69,31 @@ self.addEventListener('fetch', (event) => {
       fetch(req).catch(() => new Response(JSON.stringify({ ok: false, offline: true }), {
         headers: { 'Content-Type': 'application/json' }
       }))
+    );
+    return;
+  }
+
+  // Runtime lazy cache-first for per-unit JLPT audio sprite packs (.mp3 + .json)
+  // Never precached on install; any unit opened once works offline thereafter.
+  if (
+    url.pathname.includes('/audio/jlpt/') &&
+    (url.pathname.endsWith('.mp3') || url.pathname.endsWith('.json'))
+  ) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((networkRes) => {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return networkRes;
+        }).catch(() =>
+          url.pathname.endsWith('.json')
+            ? new Response('{}', { status: 503, headers: { 'Content-Type': 'application/json' } })
+            : new Response('', { status: 503, statusText: 'Offline' })
+        );
+      })
     );
     return;
   }

@@ -13,7 +13,15 @@ import {
   BookOpen,
 } from 'lucide-react';
 import type { KanjiStrokeSpec } from '../data/jlptTypes';
-import { speakJapanese } from '../lib/speech';
+import {
+  audioKey,
+  getJlptAudioState,
+  playJlptBurmese,
+  playJlptJapanese,
+  subscribeJlptAudioState,
+  unlockJlptAudio,
+  type JlptAudioState,
+} from '../lib/jlptAudio';
 import { playClick, playCorrect, playWrong } from '../lib/gameAudio';
 
 export interface StrokeCanvasGradeSummary {
@@ -37,6 +45,7 @@ export interface JlptStrokeCanvasProps {
   alreadyPassed?: boolean;
   compact?: boolean;
   hideGradeButton?: boolean;
+  activePackId?: string;
 }
 
 type Pt = [number, number];
@@ -428,10 +437,27 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
   alreadyPassed = false,
   compact = false,
   hideGradeButton = false,
+  activePackId,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [canvasSize, setCanvasSize] = useState(compact ? 220 : 280);
+  const [audioState, setAudioState] = useState<JlptAudioState>(() =>
+    getJlptAudioState(),
+  );
+  const passAudioTimerRef = useRef<number | null>(null);
+
+  const packIds = useMemo(
+    () =>
+      activePackId && activePackId !== 'kanji'
+        ? ['kanji', activePackId]
+        : ['kanji'],
+    [activePackId],
+  );
+
+  useEffect(() => {
+    return subscribeJlptAudioState(setAudioState);
+  }, []);
 
   const [userStrokes, setUserStrokes] = useState<Pt[][]>([]);
   const [activeStroke, setActiveStroke] = useState<Pt[] | null>(null);
@@ -467,6 +493,10 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
   // Reset state whenever the kanji character changes
   useEffect(() => {
     stopAnimation();
+    if (passAudioTimerRef.current !== null) {
+      window.clearTimeout(passAudioTimerRef.current);
+      passAudioTimerRef.current = null;
+    }
     setUserStrokes([]);
     setActiveStroke(null);
     setGradeResult(null);
@@ -489,6 +519,10 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
         animRef.current = null;
+      }
+      if (passAudioTimerRef.current !== null) {
+        window.clearTimeout(passAudioTimerRef.current);
+        passAudioTimerRef.current = null;
       }
     };
   }, []);
@@ -846,6 +880,15 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
     setGradeResult(result);
     if (result.passed) {
       playCorrect(2);
+      if (result.score >= 75 && (spec.work_word_ja || spec.char)) {
+        if (passAudioTimerRef.current !== null) {
+          window.clearTimeout(passAudioTimerRef.current);
+        }
+        passAudioTimerRef.current = window.setTimeout(() => {
+          passAudioTimerRef.current = null;
+          playJlptJapanese(spec.work_word_ja || spec.char, { packIds });
+        }, 220);
+      }
     } else {
       playWrong();
     }
@@ -859,7 +902,7 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
       reversedStrokes: result.reversedStrokes,
       weakStrokes: result.weakStrokes,
     });
-  }, [onGradeSummary, onGraded, spec.strokes, stopAnimation, userStrokes]);
+  }, [onGradeSummary, onGraded, packIds, spec.char, spec.strokes, spec.work_word_ja, stopAnimation, userStrokes]);
 
   // Allow parent Duolingo sticky bottom bar to trigger Check / Clear cleanly
   useEffect(() => {
@@ -880,13 +923,43 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
     }
   }, [clearSignal, handleClear]);
 
+  const charKey = useMemo(() => audioKey(spec.char), [spec.char]);
+  const workWordKey = useMemo(
+    () => (spec.work_word_ja ? audioKey(spec.work_word_ja) : ''),
+    [spec.work_word_ja],
+  );
+  const mnemonicKey = useMemo(
+    () => (spec.mnemonic_my ? audioKey(spec.mnemonic_my) : ''),
+    [spec.mnemonic_my],
+  );
+
+  const isSpeakingChar =
+    audioState.isPlaying && audioState.activeKey === charKey;
+  const isSpeakingWord =
+    audioState.isPlaying && Boolean(workWordKey) && audioState.activeKey === workWordKey;
+  const isSpeakingMnemonic =
+    audioState.isPlaying && Boolean(mnemonicKey) && audioState.activeKey === mnemonicKey;
+
   if (compact) {
     return (
       <div className="w-full max-w-[440px] mx-auto rounded-[22px] bg-[#1B1E27] border border-[#2E3342] px-3.5 py-3 sm:px-4 sm:py-3.5 flex flex-col items-center gap-2.5 shadow-xl">
         {/* Compact Character Header */}
         <div className="w-full flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#0D0F14] border border-[#2E3342] flex items-center justify-center shrink-0 relative">
+            <button
+              type="button"
+              onClick={() => {
+                unlockJlptAudio();
+                playClick();
+                playJlptJapanese(spec.char, { packIds });
+              }}
+              className={`w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-[#0D0F14] border flex items-center justify-center shrink-0 relative cursor-pointer transition ${
+                isSpeakingChar
+                  ? 'border-[#28C295] ring-2 ring-[#28C295]/40'
+                  : 'border-[#2E3342] hover:border-[#F0B44C]/60'
+              }`}
+              aria-label="Speak character"
+            >
               <span className="font-jp text-2xl sm:text-3xl font-extrabold text-[#F5F2EC] leading-none">
                 {spec.char}
               </span>
@@ -895,11 +968,19 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
                   <CheckCircle2 className="w-3 h-3" strokeWidth={2.6} />
                 </span>
               )}
-            </div>
+            </button>
             <div className="min-w-0">
-              <div className="font-my-heading text-sm sm:text-base font-bold text-[#F5F2EC] leading-snug">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockJlptAudio();
+                  playClick();
+                  playJlptBurmese(spec.meaning_my, { packIds });
+                }}
+                className="text-left font-my-heading text-sm sm:text-base font-bold text-[#F5F2EC] hover:text-[#6EE7C8] leading-snug cursor-pointer transition"
+              >
                 {conciseMy(spec.meaning_my, 32)}
-              </div>
+              </button>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#A1A6B4]">
                 <span className="font-jp">
                   <strong className="text-[#28C295] font-latin mr-0.5">On:</strong>
@@ -919,10 +1000,15 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
           <button
             type="button"
             onClick={() => {
+              unlockJlptAudio();
               playClick();
-              speakJapanese(spec.work_word_ja || spec.char, 0.85);
+              playJlptJapanese(spec.char, { packIds });
             }}
-            className="w-9 h-9 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition ${
+              isSpeakingChar
+                ? 'bg-[#28C295] text-[#081C15]'
+                : 'bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C]'
+            }`}
             aria-label="Play kanji audio"
           >
             <Volume2 className="w-4 h-4" strokeWidth={2.2} />
@@ -1029,24 +1115,53 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
           </button>
         </div>
 
-        {/* Concise 1-Line Radical / Work Word Caption */}
-        <div className="w-full rounded-xl bg-[#0D0F14] border border-[#2E3342] px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-my-body text-[#A1A6B4] leading-snug">
-            <span className="text-[#F0B44C] font-semibold">
-              {conciseMy(spec.radical_my, 24)}
+        {/* Concise 1-Line Tap-to-Speak Mnemonic & Work Word Caption (Zero Overflow!) */}
+        <div className="w-full rounded-xl bg-[#0D0F14] border border-[#2E3342] px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+          <button
+            type="button"
+            data-testid="kanji-mnemonic-audio-btn"
+            onClick={() => {
+              unlockJlptAudio();
+              playClick();
+              playJlptBurmese(spec.mnemonic_my, { packIds });
+            }}
+            className={`min-w-0 flex-1 inline-flex items-center gap-1 text-left rounded-md px-1 py-0.5 cursor-pointer transition ${
+              isSpeakingMnemonic
+                ? 'bg-[#28C295]/20 text-[#6EE7C8]'
+                : 'text-[#F0B44C] hover:bg-[#1B1E27]'
+            }`}
+            aria-label="Play Burmese memory trick"
+          >
+            <Volume2 className="w-3 h-3 shrink-0" strokeWidth={2.3} />
+            <span className="font-my-body font-semibold truncate">
+              {conciseMy(spec.radical_my, 20)}
             </span>
-            {spec.work_word_ja ? (
-              <>
-                <span className="mx-1.5 text-[#6E6C67]">·</span>
-                <span className="font-jp font-bold text-[#F5F2EC]">
-                  {spec.work_word_ja}
-                </span>
-                <span className="ml-1 text-[#28C295]">
-                  ({conciseMy(spec.work_word_my, 18)})
-                </span>
-              </>
-            ) : null}
-          </span>
+          </button>
+          {spec.work_word_ja ? (
+            <button
+              type="button"
+              data-testid="kanji-work-word-audio-btn"
+              onClick={() => {
+                unlockJlptAudio();
+                playClick();
+                playJlptJapanese(spec.work_word_ja, { packIds });
+              }}
+              className={`min-w-0 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 shrink-0 cursor-pointer transition ${
+                isSpeakingWord
+                  ? 'bg-[#28C295]/25 text-[#7BF0CC]'
+                  : 'hover:bg-[#1B1E27] text-[#F5F2EC]'
+              }`}
+              aria-label="Play work compound audio"
+            >
+              <span className="font-jp font-bold truncate max-w-[96px]">
+                {spec.work_word_ja}
+              </span>
+              <span className="font-my-body text-[#28C295] truncate max-w-[78px]">
+                ({conciseMy(spec.work_word_my, 12)})
+              </span>
+              <Volume2 className="w-3 h-3 text-[#28C295] shrink-0" strokeWidth={2.3} />
+            </button>
+          ) : null}
         </div>
 
         {!hideGradeButton && (
@@ -1112,10 +1227,15 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
         <button
           type="button"
           onClick={() => {
+            unlockJlptAudio();
             playClick();
-            speakJapanese(spec.work_word_ja || spec.char, 0.85);
+            playJlptJapanese(spec.char, { packIds });
           }}
-          className="w-10 h-10 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C] flex items-center justify-center shrink-0 cursor-pointer transition"
+          className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition ${
+            isSpeakingChar
+              ? 'bg-[#28C295] text-[#081C15]'
+              : 'bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C]'
+          }`}
           aria-label="Play kanji audio"
         >
           <Volume2 className="w-4 h-4" strokeWidth={2.2} />
@@ -1292,19 +1412,45 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
 
           {/* Radical Breakdown & Burmese Mnemonic */}
           <div className="rounded-2xl bg-[#0D0F14] border border-[#2E3342] p-4 space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#F0B44C]">
-              <BookOpen className="w-3.5 h-3.5" strokeWidth={2.2} />
-              <span className="font-my-heading">
-                အခြေခံအစိတ်အပိုင်း (Radical) နှင့် မှတ်ဉာဏ်နည်းလမ်း
-              </span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#F0B44C]">
+                <BookOpen className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <span className="font-my-heading">
+                  အခြေခံအစိတ်အပိုင်း (Radical) နှင့် မှတ်ဉာဏ်နည်းလမ်း
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  unlockJlptAudio();
+                  playClick();
+                  playJlptBurmese(spec.mnemonic_my, { packIds });
+                }}
+                className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition ${
+                  isSpeakingMnemonic
+                    ? 'bg-[#28C295] text-[#081C15]'
+                    : 'bg-[#242836] hover:bg-[#2E3342] text-[#F0B44C]'
+                }`}
+                aria-label="Play Burmese mnemonic"
+              >
+                <Volume2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+              </button>
             </div>
             <div className="text-xs font-my-body text-[#F5F2EC]">
               <span className="text-[#A1A6B4]">Radical - </span>
               <span className="font-semibold text-[#F0B44C]">{spec.radical_my}</span>
             </div>
-            <p className="font-my-body text-xs text-[#A1A6B4] leading-relaxed">
+            <button
+              type="button"
+              onClick={() => {
+                unlockJlptAudio();
+                playClick();
+                playJlptBurmese(spec.mnemonic_my, { packIds });
+              }}
+              className="text-left font-my-body text-xs text-[#A1A6B4] hover:text-[#F5F2EC] leading-relaxed cursor-pointer transition"
+            >
               {spec.mnemonic_my}
-            </p>
+            </button>
           </div>
 
           {/* Real Japan Work Compound Card */}
@@ -1316,23 +1462,36 @@ export const JlptStrokeCanvas: React.FC<JlptStrokeCanvasProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  unlockJlptAudio();
                   playClick();
-                  speakJapanese(spec.work_word_ja, 0.88);
+                  playJlptJapanese(spec.work_word_ja, { packIds });
                 }}
-                className="px-2.5 py-1 rounded-full bg-[#242836] hover:bg-[#2E3342] text-[#28C295] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                  isSpeakingWord
+                    ? 'bg-[#28C295] text-[#081C15]'
+                    : 'bg-[#242836] hover:bg-[#2E3342] text-[#28C295]'
+                }`}
               >
                 <Volume2 className="w-3.5 h-3.5" strokeWidth={2.2} />
                 <span className="font-my-heading">နားထောင်</span>
               </button>
             </div>
-            <div className="flex flex-wrap items-baseline gap-2">
-              <span className="font-jp text-lg font-extrabold text-[#F5F2EC]">
+            <button
+              type="button"
+              onClick={() => {
+                unlockJlptAudio();
+                playClick();
+                playJlptJapanese(spec.work_word_ja, { packIds });
+              }}
+              className="flex flex-wrap items-baseline gap-2 text-left cursor-pointer"
+            >
+              <span className="font-jp text-lg font-extrabold text-[#F5F2EC] hover:text-[#7BF0CC] transition">
                 {spec.work_word_ja}
               </span>
               <span className="font-jp text-xs text-[#F0B44C]">
                 {spec.work_word_reading}
               </span>
-            </div>
+            </button>
             <p className="font-my-body text-xs text-[#D7F5EA]">{spec.work_word_my}</p>
           </div>
         </div>
