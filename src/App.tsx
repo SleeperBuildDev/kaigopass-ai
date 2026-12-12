@@ -27,6 +27,7 @@ import {
   MessageCircle,
   Navigation,
   ExternalLink,
+  Zap,
 } from 'lucide-react';
 import type { SSWQuestion } from './data/questionsKaigo';
 import {
@@ -178,6 +179,13 @@ import {
   JlptAcademyModal,
   type JlptAcademySkillTab,
 } from './components/JlptAcademyModal';
+import { DailyTrapQuizModal } from './components/DailyTrapQuizModal';
+import {
+  QuickGoalModal,
+  hasSeenQuickGoal,
+  markQuickGoalSeen,
+  type QuickGoalChoice,
+} from './components/QuickGoalModal';
 import {
   TOWN0_JLPT_BUILDINGS,
   type Town0JlptBuildingMeta,
@@ -489,10 +497,23 @@ export default function App() {
   const [installOpen, setInstallOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [dailyQuizOpen, setDailyQuizOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).has('dailyquiz');
+  });
+  const [quickGoalOpen, setQuickGoalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('dailyquiz')) return false;
+    if (params.has('goalhub')) return true;
+    if (params.has('nointro')) return false;
+    return !hasSeenQuickGoal();
+  });
   const [jlptModal, setJlptModal] = useState<{
     open: boolean;
     level: Town0JlptLevel;
     skill: JlptAcademySkillTab;
+    nodeId?: string;
   }>({ open: false, level: 'N5', skill: 'overview' });
   const [upgradeFocusTrack, setUpgradeFocusTrack] = useState<UpgradeTrackTab>('ssw_pro');
   const [nearbyJlptDoor, setNearbyJlptDoor] = useState<Town0JlptBuildingMeta | null>(null);
@@ -737,10 +758,12 @@ export default function App() {
     kyotoBgm.setPeriod(resolvedPeriod);
   }, [resolvedPeriod]);
 
-  // Keep BGM softer while inside study rooms, JLPT Academy modal, or active timed exams
+  // Keep BGM softer while inside study rooms, JLPT Academy modal, Daily Quiz, or active timed exams
   useEffect(() => {
-    kyotoBgm.setQuietMode(station !== 'home' || examQuizActive || jlptModal.open);
-  }, [station, examQuizActive, jlptModal.open]);
+    kyotoBgm.setQuietMode(
+      station !== 'home' || examQuizActive || jlptModal.open || dailyQuizOpen || quickGoalOpen,
+    );
+  }, [station, examQuizActive, jlptModal.open, dailyQuizOpen, quickGoalOpen]);
 
   const showToastNotice = useCallback((nextToast: Omit<ToastNotice, 'id'>, durationMs = 2400) => {
     if (toastTimerRef.current !== null) {
@@ -823,7 +846,11 @@ export default function App() {
   );
 
   const handleOpenJlptAcademy = useCallback(
-    (level: Town0JlptLevel = 'N5', skill: JlptAcademySkillTab = 'overview') => {
+    (
+      level: Town0JlptLevel = 'N5',
+      skill: JlptAcademySkillTab = 'overview',
+      nodeId?: string,
+    ) => {
       unlockAudio();
       playClick();
       stopOpenWorldVoice();
@@ -838,9 +865,67 @@ export default function App() {
       setLeaderboardOpen(false);
       setChatOpen(false);
       setProfileOpen(false);
-      setJlptModal({ open: true, level, skill });
+      setDailyQuizOpen(false);
+      setQuickGoalOpen(false);
+      setJlptModal({ open: true, level, skill, nodeId });
     },
     [],
+  );
+
+  const handleOpenDailyQuiz = useCallback(() => {
+    unlockAudio();
+    playClick();
+    stopOpenWorldVoice();
+    setActiveNpc(null);
+    setActiveOpenNpc(null);
+    setActiveLandmark(null);
+    setActiveEventChallenge(null);
+    setActiveBlockade(null);
+    setBusMapOpen(false);
+    setBoutiqueOpen(false);
+    setPreviewOutfitId(null);
+    setLeaderboardOpen(false);
+    setChatOpen(false);
+    setProfileOpen(false);
+    setQuickGoalOpen(false);
+    setHasJoinedTown(true);
+    setDailyQuizOpen(true);
+  }, []);
+
+  const handleCloseQuickGoal = useCallback(() => {
+    markQuickGoalSeen();
+    setQuickGoalOpen(false);
+    setHasJoinedTown(true);
+    unlockAudio();
+  }, []);
+
+  const handleSelectQuickGoal = useCallback(
+    (choice: QuickGoalChoice) => {
+      markQuickGoalSeen();
+      setQuickGoalOpen(false);
+      if (choice === 'zero_jlpt') {
+        setHasJoinedTown(true);
+        handleOpenJlptAcademy('N5', 'overview', 'n5-u1-learn');
+        return;
+      }
+      if (choice === 'daily_quiz') {
+        setHasJoinedTown(true);
+        handleOpenDailyQuiz();
+        return;
+      }
+      if (choice === 'keigo_dojo') {
+        setHasJoinedTown(true);
+        handleEnterBuilding('keigo');
+        return;
+      }
+      // explore_3d -> smoothly enter the live 3D Kyoto world with sound unlocked
+      if (!hasJoinedTown) {
+        handleJoinTown(true);
+      } else {
+        unlockAudio();
+      }
+    },
+    [handleOpenJlptAcademy, handleOpenDailyQuiz, handleEnterBuilding, hasJoinedTown, handleJoinTown],
   );
 
   const handleOpenUpgradeForTrack = useCallback(
@@ -1502,7 +1587,9 @@ export default function App() {
       leaderboardOpen ||
       activeDuel ||
       activeInterior ||
-      jlptModal.open,
+      jlptModal.open ||
+      dailyQuizOpen ||
+      quickGoalOpen,
   );
 
   useEffect(() => {
@@ -1821,7 +1908,9 @@ export default function App() {
             !boutiqueOpen &&
             !leaderboardOpen &&
             !activeDuel &&
-            !jlptModal.open
+            !jlptModal.open &&
+            !dailyQuizOpen &&
+            !quickGoalOpen
           }
           renderPaused={Boolean(
             installOpen ||
@@ -1834,6 +1923,7 @@ export default function App() {
             activeBlockade ||
             activeLandmark ||
             jlptModal.open ||
+            dailyQuizOpen ||
             (boutiqueOpen && !previewOutfitId)
           )}
           onEnterBuilding={handleEnterBuilding}
@@ -2598,8 +2688,8 @@ export default function App() {
             </div>
           )}
 
-          {/* 3D. First-Entry Welcome Sound Curtain (unlocks audio + plays Burmese greeting voice) */}
-          {!hasJoinedTown && (
+          {/* 3D. First-Entry Welcome Sound Curtain (hidden while QuickGoalModal is open so first-time visitors see ONE clean hub) */}
+          {!hasJoinedTown && !quickGoalOpen && !dailyQuizOpen && (
             <div className="fixed inset-x-0 bottom-5 z-40 px-4 safe-bottom no-print flex justify-center pointer-events-none">
               <div className="pointer-events-auto feedback-drawer-enter w-full max-w-[380px] rounded-[26px] bg-[#161922]/94 sm:backdrop-blur-md border border-[#F0B44C]/30 p-5 shadow-2xl text-center space-y-3.5">
                 <div className="flex items-center justify-center gap-3">
@@ -2655,7 +2745,7 @@ export default function App() {
           )}
 
           {/* 4. Bottom Town 0 Walk Dock (hidden in Open World, 3D Interiors, GTA mode, or when dialogs are open) */}
-          {hasJoinedTown && !vpnWarningOpen && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && !jlptModal.open && (
+          {hasJoinedTown && !vpnWarningOpen && !activeNpc && !inOpenWorld && !activeInterior && effectiveCamera === 'birdseye' && !busMapOpen && !activeBlockade && !activeLandmark && !boutiqueOpen && !leaderboardOpen && !activeDuel && !jlptModal.open && !dailyQuizOpen && !quickGoalOpen && (
             <div className="fixed bottom-0 inset-x-0 z-30 safe-bottom pointer-events-none no-print px-2.5 pt-1">
               <div className="max-w-[540px] mx-auto space-y-2">
                 {!hasMoved && !nearbyMeta && !nearbyNpc && (
@@ -2746,7 +2836,15 @@ export default function App() {
               chatMessages={chatMessages}
               unreadChatCount={unreadChatCount}
               chatOpen={chatOpen}
-              externalModalOpen={boutiqueOpen || leaderboardOpen || Boolean(activeDuel) || vpnWarningOpen || jlptModal.open}
+              externalModalOpen={
+                boutiqueOpen ||
+                leaderboardOpen ||
+                Boolean(activeDuel) ||
+                vpnWarningOpen ||
+                jlptModal.open ||
+                dailyQuizOpen ||
+                quickGoalOpen
+              }
               student={student}
               nearbyJlptDoor={nearbyJlptDoor}
               nearbyOpenDoor={nearbyOpenDoor}
@@ -2817,6 +2915,11 @@ export default function App() {
                 sendOpenWorldCmd({ type: 'enter_jlpt_interior', jlptLevel: level });
               }}
               onOpenJlptAcademy={(level, skill) => handleOpenJlptAcademy(level, skill ?? 'overview')}
+              onOpenDailyQuiz={handleOpenDailyQuiz}
+              onOpenQuickGoal={() => {
+                playClick();
+                setQuickGoalOpen(true);
+              }}
             />
           )}
 
@@ -2854,7 +2957,7 @@ export default function App() {
               </button>
 
               {activeBuildingMeta && (
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="hidden sm:flex items-center gap-2 min-w-0">
                   <span
                     className={`text-xs sm:text-sm font-bold text-[#F5F2EC] truncate ${
                       isMy ? 'font-my-heading' : ''
@@ -2869,6 +2972,14 @@ export default function App() {
               )}
 
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleOpenDailyQuiz}
+                  className="h-9 px-2.5 rounded-xl bg-[#132A23] hover:bg-[#193A30] border border-[#28C295]/55 text-xs font-extrabold font-latin text-[#6EE7C8] flex items-center gap-1 cursor-pointer transition shrink-0"
+                >
+                  <Zap className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.4} />
+                  <span>60s</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleOpenJlptAcademy('N5', 'overview')}
@@ -3308,10 +3419,31 @@ export default function App() {
         isOpen={jlptModal.open}
         initialLevel={jlptModal.level}
         initialSkill={jlptModal.skill}
+        initialNodeId={jlptModal.nodeId}
         student={student}
-        onClose={() => setJlptModal((prev) => ({ ...prev, open: false }))}
+        onClose={() => setJlptModal((prev) => ({ ...prev, open: false, nodeId: undefined }))}
         onOpenUpgrade={(trackCode) => handleOpenUpgradeForTrack(trackCode)}
         onRewardEarned={handleJlptRewardEarned}
+      />
+
+      {/* v22 Zero-Friction Daily 60-Second Trap Quiz + Shareable Score Card */}
+      <DailyTrapQuizModal
+        isOpen={dailyQuizOpen}
+        lang={lang}
+        questions={allQuestions}
+        playerName={playerDisplayName}
+        onClose={() => setDailyQuizOpen(false)}
+        onGameEvent={handleGameEvent}
+        onOpenFullExam={() => handleEnterBuilding('exam')}
+      />
+
+      {/* v22 First-Visit "Pick Your Goal" Study Hub */}
+      <QuickGoalModal
+        isOpen={quickGoalOpen}
+        lang={lang}
+        onToggleLang={() => setLang((prev) => (prev === 'my' ? 'en' : 'my'))}
+        onSelectGoal={handleSelectQuickGoal}
+        onClose={handleCloseQuickGoal}
       />
 
       {/* Modals */}

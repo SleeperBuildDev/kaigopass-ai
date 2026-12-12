@@ -134,6 +134,7 @@ export interface JlptAcademyModalProps {
   isOpen: boolean;
   initialLevel?: JlptLevel;
   initialSkill?: JlptAcademySkillTab;
+  initialNodeId?: string;
   student?: StudentProfile | null;
   onClose: () => void;
   onOpenUpgrade: (
@@ -701,6 +702,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
   isOpen,
   initialLevel = 'N5',
   initialSkill = 'overview',
+  initialNodeId,
   student,
   onClose,
   onOpenUpgrade,
@@ -841,7 +843,22 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
       storedCompleted,
     );
 
-    if (
+    if (initialNodeId) {
+      const exactNode = nodes.find((n) => n.id === initialNodeId) || nodes[0];
+      if (exactNode) {
+        void Promise.all(
+          exactNode.packIds.map((p) => preloadJlptAudioPack(p)),
+        );
+        setScreen({
+          kind: 'lesson',
+          nodeId: exactNode.id,
+          isGoldMode: false,
+          openedDirectly: false,
+        });
+      } else {
+        setScreen({ kind: 'path' });
+      }
+    } else if (
       initialSkill === 'reading' ||
       initialSkill === 'writing' ||
       initialSkill === 'listening' ||
@@ -871,7 +888,7 @@ export const JlptAcademyModal: React.FC<JlptAcademyModalProps> = ({
     } else {
       setScreen({ kind: 'path' });
     }
-  }, [isOpen, initialLevel, initialSkill, courseNodesByLevel]);
+  }, [isOpen, initialLevel, initialSkill, initialNodeId, courseNodesByLevel]);
 
   // Escape key exits cleanly
   useEffect(() => {

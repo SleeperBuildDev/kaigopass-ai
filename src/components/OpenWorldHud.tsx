@@ -388,6 +388,9 @@ export interface OpenWorldHudProps {
     level: Town0JlptLevel,
     skill?: 'overview' | 'reading' | 'writing' | 'listening' | 'speaking' | 'mock' | 'placement',
   ) => void;
+  // v22 Quick-Start Study Hub & Daily 60s Trap Quiz HUD Actions
+  onOpenDailyQuiz?: () => void;
+  onOpenQuickGoal?: () => void;
 }
 
 const PORTRAIT_CACHE = new Map<string, string>();
@@ -537,6 +540,8 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
   onWalkToJlptBuilding,
   onEnterJlptBuilding,
   onOpenJlptAcademy,
+  onOpenDailyQuiz,
+  onOpenQuickGoal,
 }) => {
   const isMy = lang === 'my';
   const townMeta = TOWN_MAP[currentTown];
@@ -1205,6 +1210,24 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
               </div>
             </button>
 
+            {onOpenDailyQuiz && (
+              <button
+                type="button"
+                data-testid="ow-daily-quiz-btn"
+                onClick={() => {
+                  playClick();
+                  setEmoteWheelOpen(false);
+                  if (chatOpen) onToggleChat?.(false);
+                  onOpenDailyQuiz();
+                }}
+                className="h-8 px-2 rounded-xl bg-gradient-to-r from-[#132F26]/95 to-[#2B2212]/95 hover:brightness-110 sm:backdrop-blur-md border border-[#28C295]/65 shadow-[0_0_14px_rgba(40,194,149,0.28)] flex items-center gap-1 text-[10px] font-extrabold text-[#F5F2EC] shrink-0 cursor-pointer transition active:scale-95"
+                title={isMy ? 'နေ့စဉ် 60s Trap Quiz စိန်ခေါ်မှု' : 'Daily 60s Trap Quiz'}
+              >
+                <Zap className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
+                <span className="font-latin text-[#6EE7C8]">60s</span>
+              </button>
+            )}
+
             {onOpenTutorial && (
               <button
                 type="button"
@@ -1319,9 +1342,61 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
         </div>
       )}
 
-      {/* Town 0 South Road Open-World Invitation Pill + JLPT N5-N1 Campus Directory Pill + View Distance */}
+      {/* Town 0 Quick-Action v22 Strip + South Road Open-World Pill + JLPT Campus Directory + View Distance */}
       {showSouthInvitePill && (
         <div className="fixed top-[60px] left-2.5 z-25 flex flex-col items-start gap-1.5 pointer-events-none no-print max-w-[calc(100vw-96px)]">
+          {/* Row 1 (v22 Featured): Glowing Emerald-Gold 60s Trap Quiz + Study Hub Reopen Pill */}
+          {(onOpenDailyQuiz || onOpenQuickGoal) && (
+            <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+              {onOpenDailyQuiz && (
+                <button
+                  type="button"
+                  data-testid="hud-daily-quiz-btn"
+                  onClick={() => {
+                    playClick();
+                    setCampusDirOpen(false);
+                    onOpenDailyQuiz();
+                  }}
+                  className="h-9 px-3 rounded-2xl bg-gradient-to-r from-[#132E26]/96 via-[#172822]/96 to-[#2C2211]/96 hover:brightness-110 active:scale-95 sm:backdrop-blur-md border border-[#28C295]/70 shadow-[0_0_18px_rgba(40,194,149,0.32),0_4px_12px_rgba(0,0,0,0.45)] flex items-center gap-1.5 cursor-pointer transition"
+                  title={isMy ? 'နေ့စဉ် 60s Trap Quiz (အကောင့်မလို)' : 'Daily 60s Trap Quiz (No Login)'}
+                >
+                  <Zap className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
+                  <span
+                    className={`text-[11px] font-extrabold text-[#F5F2EC] whitespace-nowrap ${
+                      isMy ? 'font-my-heading' : 'font-latin'
+                    }`}
+                  >
+                    {isMy ? 'နေ့စဉ် 60s Quiz' : '60s Quiz'}
+                  </span>
+                </button>
+              )}
+
+              {onOpenQuickGoal && (
+                <button
+                  type="button"
+                  data-testid="hud-study-hub-btn"
+                  onClick={() => {
+                    playClick();
+                    setCampusDirOpen(false);
+                    onOpenQuickGoal();
+                  }}
+                  className="h-9 px-2.5 rounded-2xl bg-[#161A26]/94 hover:bg-[#1F2434] active:scale-95 sm:backdrop-blur-md border border-[#F0B44C]/45 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+                  title={isMy ? 'လေ့လာရန် ပန်းတိုင်ရွေးချယ်မှု ပြန်ဖွင့်မည်' : 'Open Study Goal Hub'}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.3} />
+                  <span
+                    className={`text-[11px] font-bold text-[#F5F2EC] whitespace-nowrap ${
+                      isMy ? 'font-my-heading' : 'font-latin'
+                    }`}
+                  >
+                    {isMy ? 'လေ့လာရန်' : 'Study Hub'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Row 2: Open World South + Town 0 JLPT N5-N1 Campus Directory */}
           <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
             <button
               type="button"
@@ -1331,13 +1406,13 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 setCampusDirOpen(false);
                 onWalkSouthToOpenWorld?.();
               }}
-              className="h-9 px-3 rounded-2xl bg-[#132A23]/92 hover:bg-[#193A30] sm:backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+              className="h-8 px-2.5 rounded-xl bg-[#132A23]/92 hover:bg-[#193A30] sm:backdrop-blur-md border border-[#28C295]/50 shadow-lg flex items-center gap-1.5 cursor-pointer transition"
             >
-              <Compass className="w-4 h-4 text-[#28C295] shrink-0" strokeWidth={2.3} />
-              <span className={`text-[11px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
-                {isMy ? 'တောင်ဘက် မြို့ကြီး (FREE)' : 'Open World South'}
+              <Compass className="w-3.5 h-3.5 text-[#28C295] shrink-0" strokeWidth={2.3} />
+              <span className={`text-[10.5px] font-bold text-[#F5F2EC] ${isMy ? 'font-my-heading' : ''}`}>
+                {isMy ? 'တောင်ဘက် မြို့ကြီး' : 'Open World'}
               </span>
-              <ArrowDown className="w-3.5 h-3.5 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
+              <ArrowDown className="w-3 h-3 text-[#F0B44C] shrink-0" strokeWidth={2.5} />
             </button>
 
             <button
@@ -1347,17 +1422,17 @@ export const OpenWorldHud: React.FC<OpenWorldHudProps> = ({
                 playClick();
                 setCampusDirOpen((prev) => !prev);
               }}
-              className={`h-9 px-3 rounded-2xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1.5 cursor-pointer transition ${
+              className={`h-8 px-2.5 rounded-xl sm:backdrop-blur-md border shadow-lg flex items-center gap-1.5 cursor-pointer transition ${
                 campusDirOpen
                   ? 'bg-[#F0B44C] text-[#1A1305] border-[#FFE09E]'
                   : 'bg-[#1A1624]/94 hover:bg-[#231E32] text-[#F5F2EC] border-[#F0B44C]/55'
               }`}
             >
               <GraduationCap
-                className={`w-4 h-4 shrink-0 ${campusDirOpen ? 'text-[#1A1305]' : 'text-[#F0B44C]'}`}
+                className={`w-3.5 h-3.5 shrink-0 ${campusDirOpen ? 'text-[#1A1305]' : 'text-[#F0B44C]'}`}
                 strokeWidth={2.3}
               />
-              <span className={`text-[11px] font-bold ${isMy ? 'font-my-heading' : 'font-latin'}`}>
+              <span className={`text-[10.5px] font-bold ${isMy ? 'font-my-heading' : 'font-latin'}`}>
                 {isMy ? 'JLPT တက္ကသိုလ်' : 'JLPT Campus'}
               </span>
             </button>
