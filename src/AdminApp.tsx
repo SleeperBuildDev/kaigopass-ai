@@ -31,6 +31,7 @@ import {
   adminToggleCoupon,
   adminUpdateStudentPlan,
   compressImageToDataUrl,
+  FALLBACK_SETTINGS,
   fetchAdminDashboard,
   formatMmk,
   grantStudentSubscription,
@@ -131,7 +132,8 @@ export default function AdminApp() {
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [coupons, setCoupons] = useState<CouponRecord[]>([]);
   const [customQuestions, setCustomQuestions] = useState<SSWQuestion[]>([]);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [settings, setSettings] = useState<AppSettings>({ ...FALLBACK_SETTINGS });
+  const [syncError, setSyncError] = useState('');
 
   // Payment review UI
   const [payFilter, setPayFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
@@ -177,12 +179,15 @@ export default function AdminApp() {
   async function loadDashboard(activeToken = token) {
     if (!activeToken) return;
     setLoading(true);
+    setSyncError('');
     try {
       const res = await fetchAdminDashboard(activeToken);
       if (!res.ok) {
         if (res.error === 'Unauthorized Admin') {
           setToken('');
           localStorage.removeItem('kp_admin_token');
+        } else {
+          setSyncError(res.error || 'Could not sync live Cloudflare D1 settings.');
         }
         return;
       }
@@ -191,17 +196,13 @@ export default function AdminApp() {
       setStudents(res.students || []);
       setCoupons(res.coupons || []);
       setCustomQuestions((res.custom_questions as SSWQuestion[]) || []);
-      setSettings(res.settings);
+      setSettings({ ...FALLBACK_SETTINGS, ...(res.settings || {}) });
+    } catch {
+      setSyncError('Offline or API blocked — turn on VPN and tap Refresh to load/save live D1 prices.');
     } finally {
       setLoading(false);
     }
   }
-
-  useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
-  }, []);
 
   useEffect(() => {
     if (token) loadDashboard(token);
@@ -345,17 +346,22 @@ export default function AdminApp() {
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
-    if (!settings) return;
     const payload = { ...settings, ...(newAdminPin.trim().length >= 4 ? { new_admin_pin: newAdminPin.trim() } : {}) };
-    const res = await adminSaveSettings(token, payload);
-    if (res.ok) {
-      if (res.new_token) {
-        setToken(res.new_token);
-        localStorage.setItem('kp_admin_token', res.new_token);
-        setNewAdminPin('');
+    try {
+      const res = await adminSaveSettings(token, payload);
+      if (res.ok) {
+        if (res.new_token) {
+          setToken(res.new_token);
+          localStorage.setItem('kp_admin_token', res.new_token);
+          setNewAdminPin('');
+        }
+        flash('All prices & settings saved live to Cloudflare D1');
+        loadDashboard(res.new_token || token);
+      } else {
+        flash(res.error || 'Failed to save settings');
       }
-      flash('Settings saved live to Cloudflare D1');
-      loadDashboard(res.new_token || token);
+    } catch {
+      flash('Network error — turn on VPN and try saving again');
     }
   }
 
@@ -417,7 +423,7 @@ export default function AdminApp() {
     { id: 'payments', icon: CreditCard, label: 'KBZPay', badge: kpis.pending_count },
     { id: 'students', icon: Users, label: 'CRM' },
     { id: 'questions', icon: BookOpen, label: 'CMS' },
-    { id: 'settings', icon: Settings, label: 'Config' },
+    { id: 'settings', icon: Settings, label: 'Prices' },
   ];
 
   return (
@@ -429,7 +435,7 @@ export default function AdminApp() {
             <img src="./icons/admin-icon-192.png" alt="Admin" className="w-9 h-9 rounded-lg border border-[#EAB354]/40" />
             <div>
               <div className="font-extrabold text-sm text-white">KaigoPass Admin</div>
-              <div className="text-[10px] text-[#EAB354]">Cloudflare D1 Live Sync</div>
+              <div className="text-[10px] text-[#EAB354]">Cloudflare D1 Live Sync · v21</div>
             </div>
           </div>
 
@@ -459,7 +465,12 @@ export default function AdminApp() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => loadDashboard()}
+              onClick={() => {
+                if ('serviceWorker' in navigator) {
+                  navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+                }
+                loadDashboard();
+              }}
               className="p-2 rounded-lg bg-[#0E1525] border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
               aria-label="Refresh"
             >
@@ -484,9 +495,38 @@ export default function AdminApp() {
       )}
 
       <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
+        {syncError && (
+          <div className="rounded-xl border border-[#E64860]/50 bg-[#1B1018] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#ff8fa0]">
+            <span>{syncError}</span>
+            <button
+              type="button"
+              onClick={() => loadDashboard()}
+              className="px-3 py-1 rounded-lg bg-[#E64860] text-white font-bold cursor-pointer"
+            >
+              Retry Sync
+            </button>
+          </div>
+        )}
+
         {/* ===== OVERVIEW TAB ===== */}
         {tab === 'overview' && (
           <div className="space-y-6">
+            <button
+              type="button"
+              data-testid="admin-quick-prices-btn"
+              onClick={() => setTab('settings')}
+              className="w-full rounded-2xl border border-[#EAB354]/50 bg-gradient-to-r from-[#1A160D] to-[#11192B] p-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:border-[#EAB354]"
+            >
+              <div>
+                <div className="text-sm font-extrabold text-[#EAB354]">Edit Prices (JLPT N5–N1, SSW &amp; VIP)</div>
+                <div className="text-xs text-slate-300 mt-0.5">
+                  N5 {formatMmk(settings.price_jlpt_n5_30_mmk || 15000)} · N4 {formatMmk(settings.price_jlpt_n4_30_mmk || 20000)} · N3 {formatMmk(settings.price_jlpt_n3_30_mmk || 29000)} · N2 {formatMmk(settings.price_jlpt_n2_30_mmk || 39000)} · N1 {formatMmk(settings.price_jlpt_n1_30_mmk || 49000)}
+                </div>
+              </div>
+              <span className="shrink-0 px-3 py-1.5 rounded-xl bg-[#EAB354] text-[#070B14] font-bold text-xs">
+                Edit Prices
+              </span>
+            </button>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className="desk-card rounded-2xl p-4">
                 <div className="text-xs text-slate-400">Today Revenue</div>
@@ -980,12 +1020,66 @@ export default function AdminApp() {
           </div>
         )}
 
-        {/* ===== SETTINGS TAB (KBZPay QR, Prices, Gemini Key, Admin PIN) ===== */}
-        {tab === 'settings' && settings && (
+        {/* ===== SETTINGS TAB (Prices First, KBZPay QR, Gemini Key, Admin PIN) ===== */}
+        {tab === 'settings' && (
           <form onSubmit={handleSaveSettings} className="desk-card rounded-2xl p-5 sm:p-6 space-y-5">
-            <h2 className="text-base font-bold text-white">KBZPay Receiving Account, Pricing &amp; Live App Config</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white">Subscription Pricing (MMK) &amp; Live Config</h2>
+                <p className="text-xs text-slate-400 mt-0.5">Edit any N5–N1, VIP, or SSW price below and tap Save to update live KBZPay checkout.</p>
+              </div>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-[#22C59B] hover:bg-[#1cb38c] text-[#070B14] font-bold text-xs cursor-pointer">
+                Save All Prices
+              </button>
+            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Modular JLPT N5-N1 & VIP All-Access Pricing (Top of Tab for Instant Mobile Access) */}
+            <div className="p-4 rounded-xl bg-[#0B1120] border border-[#EAB354]/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#EAB354]">Work-in-Japan JLPT N5–N1 &amp; VIP All-Access Pricing (MMK)</h3>
+                <span className="text-[11px] text-slate-400">Live synced to KBZPay Checkout</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {JLPT_PRICE_FIELDS.map((pf) => (
+                  <div key={pf.key}>
+                    <label className="block text-xs text-slate-300 mb-1">{pf.label}</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      data-testid={`admin-setting-${pf.key}`}
+                      value={String(settings[pf.key] ?? pf.fallback)}
+                      onChange={(e) => setSettings({ ...settings, [pf.key]: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-700 text-white text-sm font-semibold focus:border-[#EAB354] focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* SSW Pricing */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-[#22C59B]">SSW Pro &amp; School Pricing (MMK)</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">SSW Monthly (MMK)</label>
+                  <input type="number" inputMode="numeric" value={settings.price_monthly_mmk} onChange={(e) => setSettings({ ...settings, price_monthly_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">SSW 60-Day Pass (MMK)</label>
+                  <input type="number" inputMode="numeric" value={settings.price_exam60_mmk} onChange={(e) => setSettings({ ...settings, price_exam60_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Diaspora 90d (MMK)</label>
+                  <input type="number" inputMode="numeric" value={settings.price_diaspora_mmk} onChange={(e) => setSettings({ ...settings, price_diaspora_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">School 30-Seat (MMK)</label>
+                  <input type="number" inputMode="numeric" value={settings.price_school_mmk} onChange={(e) => setSettings({ ...settings, price_school_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Your KBZPay Phone Number</label>
                 <input value={settings.kpay_phone} onChange={(e) => setSettings({ ...settings, kpay_phone: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#070B14] border border-slate-700 text-white text-sm" />
@@ -1007,46 +1101,6 @@ export default function AdminApp() {
                 {settings.kpay_qr_image && (
                   <img src={settings.kpay_qr_image} alt="QR" className="h-20 w-20 rounded-lg bg-white p-1" />
                 )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">SSW Monthly (MMK)</label>
-                <input value={settings.price_monthly_mmk} onChange={(e) => setSettings({ ...settings, price_monthly_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">SSW 60-Day Pass (MMK)</label>
-                <input value={settings.price_exam60_mmk} onChange={(e) => setSettings({ ...settings, price_exam60_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Diaspora 90d (MMK)</label>
-                <input value={settings.price_diaspora_mmk} onChange={(e) => setSettings({ ...settings, price_diaspora_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">School 30-Seat (MMK)</label>
-                <input value={settings.price_school_mmk} onChange={(e) => setSettings({ ...settings, price_school_mmk: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm" />
-              </div>
-            </div>
-
-            {/* Modular JLPT N5-N1 & VIP All-Access Pricing */}
-            <div className="pt-3 border-t border-slate-800 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#EAB354]">Work-in-Japan JLPT N5–N1 &amp; VIP All-Access Pricing (MMK)</h3>
-                <span className="text-[11px] text-slate-400">Live synced to KBZPay Checkout</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                {JLPT_PRICE_FIELDS.map((pf) => (
-                  <div key={pf.key}>
-                    <label className="block text-xs text-slate-400 mb-1">{pf.label}</label>
-                    <input
-                      data-testid={`admin-setting-${pf.key}`}
-                      value={String(settings[pf.key] ?? pf.fallback)}
-                      onChange={(e) => setSettings({ ...settings, [pf.key]: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-white text-sm"
-                    />
-                  </div>
-                ))}
               </div>
             </div>
 
