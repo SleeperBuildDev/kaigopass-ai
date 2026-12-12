@@ -1,0 +1,248 @@
+{
+  "kanji": {
+    "audio": "kanji_jp.mp3",
+    "index": "kanji_jp.json",
+    "count": 180,
+    "bytes": 543884
+  },
+  "n5_u01": {
+    "audio": "n5_u01_jp.mp3",
+    "index": "n5_u01_jp.json",
+    "count": 50,
+    "bytes": 201644
+  },
+  "n5_u02": {
+    "audio": "n5_u02_jp.mp3",
+    "index": "n5_u02_jp.json",
+    "count": 61,
+    "bytes": 286412
+  },
+  "n5_u03": {
+    "audio": "n5_u03_jp.mp3",
+    "index": "n5_u03_jp.json",
+    "count": 64,
+    "bytes": 386636
+  },
+  "n5_u04": {
+    "audio": "n5_u04_jp.mp3",
+    "index": "n5_u04_jp.json",
+    "count": 65,
+    "bytes": 398156
+  },
+  "n5_u05": {
+    "audio": "n5_u05_jp.mp3",
+    "index": "n5_u05_jp.json",
+    "count": 80,
+    "bytes": 479660
+  },
+  "n5_u06": {
+    "audio": "n5_u06_jp.mp3",
+    "index": "n5_u06_jp.json",
+    "count": 79,
+    "bytes": 494540
+  },
+  "n5_u07": {
+    "audio": "n5_u07_jp.mp3",
+    "index": "n5_u07_jp.json",
+    "count": 78,
+    "bytes": 506348
+  },
+  "n5_u08": {
+    "audio": "n5_u08_jp.mp3",
+    "index": "n5_u08_jp.json",
+    "count": 79,
+    "bytes": 584012
+  },
+  "n5_mock": {
+    "audio": "n5_mock_jp.mp3",
+    "index": "n5_mock_jp.json",
+    "count": 107,
+    "bytes": 669740
+  },
+  "n4_u01": {
+    "audio": "n4_u01_jp.mp3",
+    "index": "n4_u01_jp.json",
+    "count": 101,
+    "bytes": 1057580
+  },
+  "n4_u02": {
+    "audio": "n4_u02_jp.mp3",
+    "index": "n4_u02_jp.json",
+    "count": 93,
+    "bytes": 1055564
+  },
+  "n4_u03": {
+    "audio": "n4_u03_jp.mp3",
+    "index": "n4_u03_jp.json",
+    "count": 101,
+    "bytes": 1040588
+  },
+  "n4_u04": {
+    "audio": "n4_u04_jp.mp3",
+    "index": "n4_u04_jp.json",
+    "count": 99,
+    "bytes": 995564
+  },
+  "n4_u05": {
+    "audio": "n4_u05_jp.mp3",
+    "index": "n4_u05_jp.json",
+    "count": 99,
+    "bytes": 1090892
+  },
+  "n4_u06": {
+    "audio": "n4_u06_jp.mp3",
+    "index": "n4_u06_jp.json",
+    "count": 98,
+    "bytes": 1168172
+  },
+  "n4_u07": {
+    "audio": "n4_u07_jp.mp3",
+    "index": "n4_u07_jp.json",
+    "count": 116,
+    "bytes": 1415756
+  },
+  "n4_u08": {
+    "audio": "n4_u08_jp.mp3",
+    "index": "n4_u08_jp.json",
+    "count": 126,
+    "bytes": 1930796
+  },
+  "n4_mock": {
+    "audio": "n4_mock_jp.mp3",
+    "index": "n4_mock_jp.json",
+    "count": 90,
+    "bytes": 1160012
+  },
+  "n3_u01": {
+    "audio": "n3_u01_jp.mp3",
+    "index": "n3_u01_jp.json",
+    "count": 149,
+    "bytes": 1650860
+  },
+  "n3_u02": {
+    "audio": "n3_u02_jp.mp3",
+    "index": "n3_u02_jp.json",
+    "count": 162,
+    "bytes": 1794284
+  },
+  "n3_u03": {
+    "audio": "n3_u03_jp.mp3",
+    "index": "n3_u03_jp.json",
+    "count": 166,
+    "bytes": 1786028
+  },
+  "n3_u04": {
+    "audio": "n3_u04_jp.mp3",
+    "index": "n3_u04_jp.json",
+    "count": 165,
+    "bytes": 1816268
+  },
+  "n3_u05": {
+    "audio": "n3_u05_jp.mp3",
+    "index": "n3_u05_jp.json",
+    "count": 171,
+    "bytes": 2037548
+  },
+  "n3_u06": {
+    "audio": "n3_u06_jp.mp3",
+    "index": "n3_u06_jp.json",
+    "count": 176,
+    "bytes": 2188940
+  },
+  "n3_mock": {
+    "audio": "n3_mock_jp.mp3",
+    "index": "n3_mock_jp.json",
+    "count": 89,
+    "bytes": 1200140
+  },
+  "n2_u01": {
+    "audio": "n2_u01_jp.mp3",
+    "index": "n2_u01_jp.json",
+    "count": 169,
+    "bytes": 2249612
+  },
+  "n2_u02": {
+    "audio": "n2_u02_jp.mp3",
+    "index": "n2_u02_jp.json",
+    "count": 163,
+    "bytes": 1954892
+  },
+  "n2_u03": {
+    "audio": "n2_u03_jp.mp3",
+    "index": "n2_u03_jp.json",
+    "count": 153,
+    "bytes": 1964684
+  },
+  "n2_u04": {
+    "audio": "n2_u04_jp.mp3",
+    "index": "n2_u04_jp.json",
+    "count": 150,
+    "bytes": 2470124
+  },
+  "n2_u05": {
+    "audio": "n2_u05_jp.mp3",
+    "index": "n2_u05_jp.json",
+    "count": 149,
+    "bytes": 2270156
+  },
+  "n2_u06": {
+    "audio": "n2_u06_jp.mp3",
+    "index": "n2_u06_jp.json",
+    "count": 131,
+    "bytes": 2413196
+  },
+  "n2_mock": {
+    "audio": "n2_mock_jp.mp3",
+    "index": "n2_mock_jp.json",
+    "count": 91,
+    "bytes": 1318604
+  },
+  "n1_u01": {
+    "audio": "n1_u01_jp.mp3",
+    "index": "n1_u01_jp.json",
+    "count": 145,
+    "bytes": 2276588
+  },
+  "n1_u02": {
+    "audio": "n1_u02_jp.mp3",
+    "index": "n1_u02_jp.json",
+    "count": 126,
+    "bytes": 2044460
+  },
+  "n1_u03": {
+    "audio": "n1_u03_jp.mp3",
+    "index": "n1_u03_jp.json",
+    "count": 112,
+    "bytes": 1984844
+  },
+  "n1_u04": {
+    "audio": "n1_u04_jp.mp3",
+    "index": "n1_u04_jp.json",
+    "count": 118,
+    "bytes": 2211116
+  },
+  "n1_u05": {
+    "audio": "n1_u05_jp.mp3",
+    "index": "n1_u05_jp.json",
+    "count": 127,
+    "bytes": 2364044
+  },
+  "n1_u06": {
+    "audio": "n1_u06_jp.mp3",
+    "index": "n1_u06_jp.json",
+    "count": 124,
+    "bytes": 2489516
+  },
+  "n1_mock": {
+    "audio": "n1_mock_jp.mp3",
+    "index": "n1_mock_jp.json",
+    "count": 90,
+    "bytes": 1549004
+  },
+  "placement": {
+    "audio": "placement_jp.mp3",
+    "index": "placement_jp.json",
+    "count": 100,
+    "bytes": 1037612
+  }
+}
